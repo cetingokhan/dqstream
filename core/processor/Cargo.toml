@@ -1,0 +1,13 @@
+[package]
+name = "dqstream_processor"
+description = "Arrow conversion, schema validation and sorting for dqstream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dqstream_common = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+serde = { workspace = true }
+arrow = { workspace = true }

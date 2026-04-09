@@ -1,0 +1,64 @@
+# Licensed under the Apache License, Version 2.0
+# See LICENSE file for details.
+
+[workspace]
+members = [
+    "core/common",
+    "core/ingestion",
+    "core/processor",
+    "core/checks",
+    "core/state",
+    "core/output",
+    "core/server",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/user/dqstream"
+
+[workspace.dependencies]
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+
+# Error handling
+thiserror = "2"
+anyhow = "1"
+
+# Logging & tracing
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter", "ansi"] }
+
+# Configuration
+figment = { version = "0.10", features = ["toml", "env"] }
+dotenvy = "0.15"
+
+# Kafka
+rdkafka = { version = "0.36", features = ["cmake-build", "tokio"] }
+
+# Apache Arrow
+arrow = { version = "53", features = ["prettyprint"] }
+arrow-flight = { version = "53" }
+
+# RocksDB
+rocksdb = "0.22"
+
+# Internal crates
+dqstream_common = { path = "core/common" }
+dqstream_ingestion = { path = "core/ingestion" }
+dqstream_processor = { path = "core/processor" }
+dqstream_checks = { path = "core/checks" }
+dqstream_state = { path = "core/state" }
+dqstream_output = { path = "core/output" }
+
+[profile.release]
+lto = true
+codegen-units = 1
