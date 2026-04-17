@@ -6,13 +6,7 @@ use crate::check::CheckResult;
 
 /// Trait for publishing check results to a streaming sink.
 ///
-/// Each broker integration (Kafka producer, Redis Streams,
-/// Apache Iggy, Arrow Flight, etc.) implements this trait.
-///
-/// # Adding a new sink
-/// 1. Create a file in `core/output/src/` (e.g., `redis.rs`).
-/// 2. Define a struct and implement this trait.
-/// 3. Register the sink in the server pipeline via config `sink.kind`.
+/// Each broker-specific output backend implements this trait.
 pub trait Sink: Send + Sync {
     /// A unique identifier for this sink type (e.g. `"kafka"`, `"redis_stream"`).
     fn kind(&self) -> &str;

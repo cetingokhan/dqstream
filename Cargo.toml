@@ -10,6 +10,7 @@ members = [
     "core/state",
     "core/output",
     "core/server",
+    "tools/kafka_publisher",
 ]
 resolver = "2"
 

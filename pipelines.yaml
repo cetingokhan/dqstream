@@ -10,7 +10,7 @@ pipelines:
       connection: "localhost:9092"
       topic: "dqstream-orders-results"
     processing:
-      batch_size: 1000
+      window_size: 1000
     targets:
       - field: "amount"
         extract:
@@ -33,33 +33,37 @@ pipelines:
               threshold: 0.3
           - kind: schema
 
-  - name: "events-validation"
-    source:
-      kind: redis_stream
-      connection: "localhost:6379"
-      topic: "events"
-      group_id: "dqstream-events"
-    sink:
-      kind: kafka
-      connection: "localhost:9092"
-      topic: "dqstream-events-results"
-    processing:
-      batch_size: 500
-    targets:
-      - field: "timestamp"
-        extract:
-          mode: json_root
-          rule: "$.event.timestamp"
-        checks:
-          - kind: schema
-          - kind: outlier
-            config:
-              z_score_threshold: 3.0
-      - field: "event_type"
-        extract:
-          mode: regex
-          rule: "event_type=([A-Za-z0-9_]+)"
-        checks:
-          - kind: null_ratio
-            config:
-              max_null_ratio: 0.01
+  # events-validation pipeline is defined here as a reference for when
+  # redis_stream support is implemented. It is commented out because
+  # redis_stream is not yet in SUPPORTED_SOURCE_KINDS and would fail startup.
+  #
+  # - name: "events-validation"
+  #   source:
+  #     kind: redis_stream
+  #     connection: "localhost:6379"
+  #     topic: "events"
+  #     group_id: "dqstream-events"
+  #   sink:
+  #     kind: kafka
+  #     connection: "localhost:9092"
+  #     topic: "dqstream-events-results"
+  #   processing:
+  #     window_size: 500
+  #   targets:
+  #     - field: "timestamp"
+  #       extract:
+  #         mode: json_root
+  #         rule: "$.event.timestamp"
+  #       checks:
+  #         - kind: schema
+  #         - kind: outlier
+  #           config:
+  #             z_score_threshold: 3.0
+  #     - field: "event_type"
+  #       extract:
+  #         mode: regex
+  #         rule: "event_type=([A-Za-z0-9_]+)"
+  #       checks:
+  #         - kind: null_ratio
+  #           config:
+  #             max_null_ratio: 0.01
