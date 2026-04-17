@@ -1,5 +1,8 @@
 # DQStream
 
+> **Status:** This project is under active development. Not all features described here are fully implemented yet.
+> See the [development plan](docs/projectplan.en.md) for the current roadmap and progress.
+
 A high-performance, memory-efficient **streaming data quality engine** written in Rust. DQStream runs N concurrent pipelines, each consuming high-volume data from a configurable broker, executing a pluggable set of data quality checks on each batch, and publishing results to an output sink — all with a minimal and bounded memory footprint.
 
 ## Features
