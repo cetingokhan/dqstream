@@ -1,141 +1,154 @@
-// Licensed under the Apache License, Version 2.0
-// See LICENSE file for details.
-
-use std::sync::Arc;
-
-use dqstream_common::{Check, CheckResult, DqsError};
-use tokio::task::JoinSet;
+use dqstream_common::{DqsError, RawMessage, Source};
+use dqstream_state::{PipelineState};
 use tokio_util::sync::CancellationToken;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
+
 
 use crate::config::PipelineConfig;
 
-/// A target field paired with its built check instances.
-pub struct TargetChecks {
-    pub field: String,
-    pub checks: Vec<Arc<dyn Check>>,
-}
+ 
 
-/// Runs a single pipeline's consume → process → check → publish loop.
-pub struct PipelineRunner {
+pub struct PipelineRunner<S: Source> {
     pub config: PipelineConfig,
-    pub targets: Vec<TargetChecks>,
+    pub source: S,
     pub cancel_token: CancellationToken,
 }
 
-impl PipelineRunner {
+
+impl<S: Source> PipelineRunner<S> {
     pub fn new(
         config: PipelineConfig,
-        targets: Vec<TargetChecks>,
+        source: S,
         cancel_token: CancellationToken,
     ) -> Self {
         Self {
             config,
-            targets,
+            source,
             cancel_token,
         }
     }
 
-    /// Main pipeline loop.
-    ///
-    /// Runs until the cancellation token is triggered (graceful shutdown).
-    /// Each iteration:
-    ///   1. Fetch a batch from the source.
-    ///   2. Extract target fields via YAML rules and convert to columnar format.
-    ///   3. Run all checks concurrently (spawn_blocking).
-    ///   4. Publish aggregated results to the sink.
+    /// Start the pipeline stream loop.
     pub async fn run(&self) -> Result<(), DqsError> {
         let name = &self.config.name;
-        info!(pipeline = %name, "Pipeline started");
+        let window_size = self.config.processing.window_size;
 
-        // TODO: Construct Source and Sink from self.config.source / self.config.sink.
-        // For now, simulate the loop structure without real broker connections.
+
+        info!(
+            pipeline                = %name,
+            source_kind             = %self.source.kind(),
+            window_size,
+            messages_processed      = 0, // Initial value
+            windows_completed       = 0, // Initial value
+            current_window_progress = 0, // Initial value
+            "Pipeline started"
+        );
+
+
+        let mut window_buffer: Vec<RawMessage> = Vec::with_capacity(window_size);
+        let mut state = PipelineState {
+            pipeline_name: name.clone(),
+            messages_processed: 0,
+            windows_completed: 0,
+            current_window_progress: 0,
+        };
 
         loop {
             tokio::select! {
+                biased;
+
+                // ── Graceful shutdown ────────────────────────────────────────────
                 _ = self.cancel_token.cancelled() => {
                     info!(pipeline = %name, "Shutdown signal received, stopping pipeline");
+
+                    if !window_buffer.is_empty() {
+                        warn!(
+                            pipeline      = %name,
+                            buffered_msgs = window_buffer.len(),
+                            window_size,
+                            "Partial window discarded on shutdown"
+                        );
+                    }
+
                     break;
                 }
-                // In the real implementation this arm awaits source.fetch_batch().
-                // For now we yield to demonstrate the loop + cancellation structure.
-                _ = tokio::task::yield_now() => {
-                    // TODO: Replace with actual fetch_batch call.
-                    // let messages = source.fetch_batch(self.config.processing.batch_size).await?;
-                    // if messages.is_empty() { continue; }
 
-                    // TODO: Convert stage (extract + normalize + columnar transform).
-                    // for target in &self.config.targets {
-                    //     // Apply target.extract.mode and target.extract.rule
-                    // }
-                    // TODO: Convert extracted values to Arrow (processor crate).
-                    // let batch_summary = processor::process(&messages)?;
+                // ── Stream iteration ─────────────────────────────────────────────
+                fetch_result = self.source.fetch_one() => {
+                    match fetch_result {
+                        Err(e) => {
+                            error!(pipeline = %name, error = %e, "Source fetch error — pipeline stopping");
+                            return Err(e);
+                        }
 
-                    // Run checks for every target field concurrently.
-                    // let results = self.run_all_targets(&serde_json::Value::Null).await?;
+                        Ok(None) => {
+                            debug!(pipeline = %name, "Source idle, polling again");
+                        }
 
-                    // TODO: Publish results via sink.
-                    // sink.publish(&results).await?;
+                        Ok(Some(msg)) => {
+                            let payload_str = String::from_utf8_lossy(&msg.payload);
+                            let msg_topic: String = msg.topic
+                                .as_deref()
+                                .unwrap_or(&self.config.source.topic)
+                                .to_owned();
+                            let msg_partition = msg.partition.unwrap_or(0);
+                            let msg_offset    = msg.offset.unwrap_or(-1);
 
-                    // Placeholder: exit immediately since no real source exists yet.
-                    break;
+                            info!(
+                                pipeline  = %name,
+                                topic     = %msg_topic,
+                                partition = msg_partition,
+                                offset    = msg_offset,
+                                bytes     = msg.payload.len(),
+                                payload   = %payload_str,
+                                "Message received"
+                            );
+
+                            
+
+                            // ── Update counters ──────────────────────────────────────
+                            state.messages_processed      += 1;
+                            state.current_window_progress += 1;
+
+                            // ── TODO: Convert layer ──────────────────────────────────
+                            // Extract field values per target rules, run per-message
+                            // checks (e.g. schema) immediately on the extracted value.
+
+                            window_buffer.push(msg);
+
+                            // ── Window complete ──────────────────────────────────────
+                            if window_buffer.len() >= window_size {
+                                state.windows_completed       += 1;
+                                state.current_window_progress  = 0;
+
+                                info!(
+                                    pipeline          = %name,
+                                    window_size,
+                                    windows_completed = state.windows_completed,
+                                    messages_total    = state.messages_processed,
+                                    "Window complete — windowed checks will run here"
+                                );
+
+                                // ── TODO: Windowed checks ────────────────────────────
+                                // Convert window_buffer to columnar format, run
+                                // windowed checks (PSI, null_ratio, outlier),
+                                // merge results, publish to output sink.
+
+                                window_buffer.clear();
+                            }
+
+                        }
+                    }
                 }
             }
         }
 
-        info!(pipeline = %name, "Pipeline stopped");
+        info!(
+            pipeline           = %name,
+            messages_processed = state.messages_processed,
+            windows_completed  = state.windows_completed,
+            "Pipeline stopped"
+        );
         Ok(())
-    }
-
-    /// Execute checks for **every** target field, running each target's checks
-    /// in parallel using blocking threads.
-    ///
-    /// All targets are processed concurrently. Within each target, every check
-    /// runs on its own OS thread via [`tokio::task::spawn_blocking`] since
-    /// check logic is CPU-bound (Arrow math, statistical computations).
-    #[allow(dead_code)]
-    async fn run_all_targets(
-        &self,
-        batch: &serde_json::Value,
-    ) -> Result<Vec<CheckResult>, DqsError> {
-        let mut join_set = JoinSet::new();
-
-        for target in &self.targets {
-            let field = target.field.clone();
-            for check in &target.checks {
-                let check = Arc::clone(check);
-                let batch = batch.clone();
-                let field = field.clone();
-                join_set.spawn_blocking(move || {
-                    check.run(&batch).map(|results| {
-                        results
-                            .into_iter()
-                            .map(|mut r| {
-                                // Tag each result with the target field.
-                                r.details["target_field"] =
-                                    serde_json::Value::String(field.clone());
-                                r
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                });
-            }
-        }
-
-        let mut all_results: Vec<CheckResult> = Vec::new();
-
-        while let Some(join_result) = join_set.join_next().await {
-            match join_result {
-                Ok(Ok(results)) => all_results.extend(results),
-                Ok(Err(e)) => {
-                    warn!(error = %e, "Check returned an error");
-                }
-                Err(e) => {
-                    error!(error = %e, "Check task panicked");
-                }
-            }
-        }
-
-        Ok(all_results)
     }
 }

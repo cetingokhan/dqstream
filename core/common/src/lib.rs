@@ -6,7 +6,7 @@ pub mod error;
 pub mod sink;
 pub mod source;
 
-pub use check::{Check, CheckResult, CheckSeverity};
+pub use check::{Check, CheckMode, CheckResult, CheckSeverity};
 pub use error::DqsError;
 pub use sink::Sink;
 pub use source::{RawMessage, Source};

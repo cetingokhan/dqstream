@@ -13,10 +13,19 @@ pub enum CheckSeverity {
     Critical,
 }
 
-/// The outcome of a single data quality check on one batch.
+/// Determines when a check runs relative to the message stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckMode {
+    /// Runs immediately on each individual message.
+    PerMessage,
+    /// Runs once per completed window (count-based).
+    Windowed,
+}
+
+/// The outcome of a single data quality check.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CheckResult {
-    /// Name of the check that produced this result (e.g. "psi", "schema", "null_ratio").
+    /// Name of the check that produced this result (e.g. `"psi"`, `"schema"`, `"null_ratio"`).
     pub check_name: String,
     /// Whether the check passed.
     pub passed: bool,
@@ -29,23 +38,33 @@ pub struct CheckResult {
 }
 
 /// Trait that every data quality check must implement.
-///
-/// The pipeline collects all registered `Check` implementations and
-/// runs them sequentially on each processed batch. Each check receives
-/// the batch payload as a JSON value and returns zero or more
-/// [`CheckResult`]s.
-///
-/// # Adding a new check
-/// 1. Create a struct in `core/checks/src/`.
-/// 2. Implement this trait.
-/// 3. Register the struct in the server pipeline.
+/// Implementations choose execution mode with [`Check::mode`].
 pub trait Check: Send + Sync {
     /// A unique, lowercase identifier for this check (e.g. `"psi"`, `"schema"`).
     fn name(&self) -> &str;
 
-    /// Execute the check against a processed batch.
+    /// Declares whether this check is per-message or windowed.
+    fn mode(&self) -> CheckMode;
+
+    /// Execute the check for one extracted field value.
     ///
-    /// `batch` is the Arrow-processed, JSON-serialized batch summary.
-    /// Returns a list of results (may be empty if nothing to report).
-    fn run(&self, batch: &serde_json::Value) -> Result<Vec<CheckResult>, DqsError>;
+    /// Override this for [`CheckMode::PerMessage`] checks.
+    fn run_single(&self, value: &serde_json::Value) -> Result<Vec<CheckResult>, DqsError> {
+        let _ = value;
+        Err(DqsError::Check(format!(
+            "check '{}' does not support per-message execution",
+            self.name()
+        )))
+    }
+
+    /// Execute the check for a completed window of extracted values.
+    ///
+    /// Override this for [`CheckMode::Windowed`] checks.
+    fn run_window(&self, window: &serde_json::Value) -> Result<Vec<CheckResult>, DqsError> {
+        let _ = window;
+        Err(DqsError::Check(format!(
+            "check '{}' does not support windowed execution",
+            self.name()
+        )))
+    }
 }

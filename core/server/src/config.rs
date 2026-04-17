@@ -11,13 +11,8 @@ use serde::{Deserialize, Serialize};
 pub struct AppConfig {
     /// Path to the pipelines YAML definition file.
     pub pipelines_path: String,
-    pub rocksdb: RocksDbConfig,
 }
 
-#[derive(Debug, Deserialize, Serialize, Clone)]
-pub struct RocksDbConfig {
-    pub path: String,
-}
 
 // ---------------------------------------------------------------------------
 // Pipeline definitions — loaded from pipelines.yaml
@@ -67,7 +62,10 @@ pub struct SinkConfig {
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct ProcessingConfig {
-    pub batch_size: usize,
+    /// Number of messages to accumulate before running windowed checks
+    /// (e.g. PSI, null_ratio, outlier). Per-message checks (e.g. schema)
+    /// run immediately on every message regardless of this setting.
+    pub window_size: usize,
 }
 
 /// Supported extraction strategy for target fields.
@@ -111,3 +109,7 @@ pub struct CheckEntry {
 fn default_check_config() -> serde_yaml::Value {
     serde_yaml::Value::Mapping(serde_yaml::Mapping::new())
 }
+
+
+/// Source `kind` values that have a concrete [`dqstream_ingestion`] implementation.
+pub const SUPPORTED_SOURCE_KINDS: &[&str] = &["kafka"];

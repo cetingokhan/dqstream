@@ -5,3 +5,4 @@ pub mod bootstrap;
 pub mod check_factory;
 pub mod config;
 pub mod pipeline;
+pub mod source_factory;

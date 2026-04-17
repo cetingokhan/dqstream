@@ -17,3 +17,8 @@
 //! When the upstream data is already in Apache Arrow format,
 //! the `flight` source uses Arrow Flight RPC to fetch batches
 //! with zero serialization overhead.
+
+
+pub mod kafka;
+
+pub use kafka::{KafkaSource, KafkaSourceConfig};

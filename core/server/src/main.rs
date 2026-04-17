@@ -2,7 +2,7 @@
 // See LICENSE file for details.
 
 use anyhow::Result;
-use dqstream_server::{bootstrap, check_factory, pipeline::{PipelineRunner, TargetChecks}};
+use dqstream_server::{bootstrap, source_factory};
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
 
@@ -34,39 +34,21 @@ async fn main() -> Result<()> {
     // STEP 7: Spawn each pipeline as a concurrent tokio task
     let mut handles = Vec::new();
 
-    for pipeline_config in pipelines_file.pipelines {
-        let pipeline_name = pipeline_config.name.clone();
-
-        // Build checks for each target field.
-        let mut target_checks = Vec::new();
-        let mut total_checks = 0usize;
-        for target in &pipeline_config.targets {
-            let checks = check_factory::build_checks(&target.checks)?;
-            total_checks += checks.len();
-            target_checks.push(TargetChecks {
-                field: target.field.clone(),
-                checks,
-            });
-        }
-
-        info!(
-            pipeline = %pipeline_name,
-            targets = target_checks.len(),
-            checks = total_checks,
-            source = %pipeline_config.source.kind,
-            sink = %pipeline_config.sink.kind,
-            "Pipeline configured"
-        );
-
-        let runner = PipelineRunner::new(
+   for pipeline_config in pipelines_file.pipelines {
+        if let Some((name, handle)) = source_factory::spawn_pipeline(
             pipeline_config,
-            target_checks,
             cancel_token.child_token(),
-        );
-
-        let handle = tokio::spawn(async move { runner.run().await });
-        handles.push((pipeline_name, handle));
+        ) {
+            handles.push((name, handle));
+        }
     }
+
+    if handles.is_empty() {
+        error!("No pipelines could be started — exiting");
+        return Ok(());
+    }
+
+    info!(pipelines = handles.len(), "All pipelines started");
 
     // STEP 8: Wait for shutdown signal (Ctrl+C)
     tokio::signal::ctrl_c()

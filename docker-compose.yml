@@ -1,0 +1,122 @@
+# DQStream — Docker Compose for local development & testing
+#
+# Starts a single-node Kafka cluster in KRaft mode (no Zookeeper) using the
+# official apache/kafka image, plus a one-shot topic-init container that
+# creates all topics needed by the pipelines defined in pipelines.yaml.
+#
+# Usage:
+#   docker compose up -d          # start Kafka in background
+#   docker compose logs -f kafka  # follow Kafka logs
+#   docker compose down -v        # stop and remove volumes
+#
+# Publisher starts automatically after Kafka is healthy and topics exist.
+#
+# Kafka UI is available at http://localhost:8080
+#
+# The dqstream application connects to localhost:9092 as configured in
+# pipelines.yaml (source.connection: "localhost:9092").
+
+services:
+
+  # ── Single-node Kafka (KRaft — no Zookeeper) ──────────────────────────────
+  kafka:
+    image: apache/kafka:3.9.0
+    container_name: dqstream-kafka
+    ports:
+      # Expose the PLAINTEXT_HOST listener on localhost:9092 for the host
+      # application and the publisher script.
+      - "9092:9092"
+    environment:
+      # KRaft mode — no Zookeeper
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka:9093"
+
+      # Listeners
+      # PLAINTEXT      — used inside the Docker network (e.g. topic-init)
+      # PLAINTEXT_HOST — exposed to the host machine on 9092
+      # CONTROLLER     — KRaft controller traffic (not exposed)
+      KAFKA_LISTENERS: "PLAINTEXT://:29092,PLAINTEXT_HOST://:9092,CONTROLLER://:9093"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT,CONTROLLER:PLAINTEXT"
+      KAFKA_INTER_BROKER_LISTENER_NAME: "PLAINTEXT"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+
+      # Auto-create topics (convenience for dev; topic-init below ensures
+      # the required topics exist before dqstream starts consuming).
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+
+      # Single-node replication settings
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_MIN_INSYNC_REPLICAS: "1"
+      KAFKA_DEFAULT_REPLICATION_FACTOR: "1"
+
+      # Reduce default log retention for local dev
+      KAFKA_LOG_RETENTION_HOURS: "4"
+      KAFKA_LOG_SEGMENT_BYTES: "10485760"    # 10 MB
+      KAFKA_LOG_RETENTION_BYTES: "104857600" # 100 MB
+
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  # ── Topic initialisation (runs once, then exits) ───────────────────────────
+  topic-init:
+    image: apache/kafka:3.9.0
+    container_name: dqstream-topic-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    # Create all topics that pipelines.yaml references.
+    # Add new lines here as you add pipelines.
+    command: >
+      bash -c "
+        echo '==> Creating topics...' &&
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic orders --partitions 3 --replication-factor 1 &&
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --list
+      "
+    restart: "no"
+
+  # ── Automatic test publisher (Rust) ───────────────────────────────────────
+  kafka-publisher:
+    build:
+      context: .
+      dockerfile: tools/kafka_publisher/Dockerfile
+    image: dqstream/kafka-publisher:local
+    container_name: dqstream-kafka-publisher
+    environment:
+      KAFKA_BROKERS: kafka:29092
+      PUBLISH_TOPIC: orders
+      PUBLISH_RATE: "5"
+      PUBLISH_COUNT: "0"
+      PUBLISH_NULL_RATIO: "0.05"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      topic-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # ── Kafka UI (optional — comment out if not needed) ───────────────────────
+  kafka-ui:
+    image: provectuslabs/kafka-ui:v0.7.2
+    container_name: dqstream-kafka-ui
+    ports:
+      - "8080:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: dqstream-local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+volumes:
+  kafka-data:
+    driver: local

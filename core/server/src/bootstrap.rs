@@ -1,7 +1,7 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
-use crate::config::{AppConfig, PipelinesFile};
+use crate::config::{AppConfig, PipelinesFile, SUPPORTED_SOURCE_KINDS};
 use dqstream_common::DqsError;
 use figment::{Figment, providers::{Env, Format, Serialized, Toml}};
 use tracing::info;
@@ -18,9 +18,6 @@ pub fn init_logging() {
 pub fn load_config() -> Result<AppConfig, figment::Error> {
     let default_config = AppConfig {
         pipelines_path: "pipelines.yaml".to_string(),
-        rocksdb: crate::config::RocksDbConfig {
-            path: "./data/rocksdb".to_string(),
-        },
     };
 
     let config: AppConfig = Figment::new()
@@ -55,6 +52,26 @@ pub fn load_pipelines(path: &str) -> Result<PipelinesFile, DqsError> {
             return Err(DqsError::Config(format!(
                 "Duplicate pipeline name: '{}'",
                 p.name
+            )));
+        }
+    }
+
+
+
+    for p in &file.pipelines {
+        let name = &p.name;
+
+        if !SUPPORTED_SOURCE_KINDS.contains(&p.source.kind.as_str()) {
+            return Err(DqsError::Config(format!(
+                "Pipeline '{name}': unsupported source kind '{}'. Supported: [{}]",
+                p.source.kind,
+                SUPPORTED_SOURCE_KINDS.join(", ")
+            )));
+        }
+
+        if p.processing.window_size == 0 {
+            return Err(DqsError::Config(format!(
+                "Pipeline '{name}': window_size must be greater than 0"
             )));
         }
     }
