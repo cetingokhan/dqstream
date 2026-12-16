@@ -22,6 +22,14 @@ use tracing::info;
 /// How long [`KafkaSource`] waits for the first message of a poll.
 const POLL_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Most kibibytes `librdkafka` reads ahead. Its default of 64 MiB fills up whenever the engine is
+/// behind, and would be most of the memory the process uses.
+const PREFETCH_KIB: &str = "16384";
+
+/// How long `librdkafka` waits before reading ahead again once that limit is reached. With its
+/// default of a second, a small limit would starve the engine.
+const PREFETCH_BACKOFF_MS: &str = "10";
+
 /// Settings of a `kind: kafka` source.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -79,6 +87,8 @@ impl KafkaSource {
             .set("group.id", &config.group_id)
             // Positions are committed by the engine, after it has published the results.
             .set("enable.auto.commit", "false")
+            .set("queued.max.messages.kbytes", PREFETCH_KIB)
+            .set("fetch.queue.backoff.ms", PREFETCH_BACKOFF_MS)
             // Start from earliest unread offset on first run.
             .set("auto.offset.reset", "earliest")
             // Reasonable session/heartbeat timeouts for local dev.

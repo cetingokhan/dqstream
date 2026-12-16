@@ -86,14 +86,16 @@ Data and platform engineers whose messages are individually valid but drift over
 
 ## 7. Memory and Performance Targets
 
-These are targets to validate in M1, not measurements.
-
 Reference load: 1 pipeline, 3 partitions, 5 fields, 1 KB messages, 100,000 messages per second.
+Measured on 2026-12-17, see [benchmarks](benchmarks.md).
 
-- Peak resident memory under 100 MB
-- Resident memory flat when window size grows 100 times
-- A configurable memory budget
-- Benchmarks and a memory regression check run in CI, and results are published with the hardware used
+| Target | State |
+|---|---|
+| Peak resident memory under 100 MB | Confirmed: 11 MiB on Linux at the reference load, 37 MiB while catching up |
+| Resident memory flat when window size grows 100 times | Confirmed |
+| Results published with the hardware used | Done |
+| A configurable memory budget | Not done; moved to M2 |
+| A memory regression check in CI | Not done; moved to M2 |
 
 ## 8. Milestones
 
@@ -115,14 +117,14 @@ Reference load: 1 pipeline, 3 partitions, 5 fields, 1 KB messages, 100,000 messa
 - [x] Provider SDK and registry
 - [x] Core library boundary with no broker dependency
 - [x] Move Kafka into its provider
-- [ ] Standard provider with file source and output
+- [x] Standard provider with file source and output
 - [x] Incremental check API
 - [x] `json_root` extraction
 - [x] `null_ratio` with per-partition windows
 - [x] Kafka sink and results topic
 - [x] Commit offsets after publish
 - [x] Integration test against a real Kafka broker
-- [ ] Benchmarks and a first memory and throughput measurement
+- [x] Benchmarks and a first memory and throughput measurement
 
 ### M2 - Trust
 - [ ] Reject empty `targets` or `checks`, unknown sink kinds and invalid rules, with actionable messages
@@ -136,6 +138,7 @@ Reference load: 1 pipeline, 3 partitions, 5 fields, 1 KB messages, 100,000 messa
 - [ ] Property tests for the statistics, fuzzing for the parsers
 - [ ] `StateStore` and consecutive-window alerting
 - [ ] Restart and replay tests
+- [ ] A configurable memory budget, and a memory regression check in CI
 
 ### M3 - Checks and drift
 - [ ] Type/schema, range and set, volume and freshness checks

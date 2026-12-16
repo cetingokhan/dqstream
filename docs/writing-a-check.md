@@ -1,0 +1,138 @@
+# Writing a check, or a provider
+
+A check looks at one field over a window of records and says whether the data is as expected. You
+can write one without reading any ingestion or output code.
+
+Read these two files next to this guide:
+
+- [`null_ratio.rs`](../providers/standard/src/null_ratio.rs): the built-in reference check
+- [`check_template.rs`](../providers/standard/tests/check_template.rs): a complete check with its
+  provider and tests, to copy from
+
+## The interface
+
+```rust,ignore
+pub trait Check: Send {
+    /// Adds one value to the current window.
+    fn observe(&mut self, value: Value<'_>);
+
+    /// Returns the verdict for the window and starts the next one.
+    fn finish(&mut self) -> Outcome;
+}
+```
+
+The engine extracts the configured field from each record and calls `observe` with it. When the
+window is complete it calls `finish`. Each partition has its own instance of your check.
+
+| `Value` | The record has |
+|---|---|
+| `Missing` | no such field |
+| `Null` | `null` |
+| `Bool`, `Number`, `Text` | a plain value; `Text` is lent for this call only |
+| `Composite` | an object or an array |
+
+Records that are not valid JSON never reach a check; the engine counts them.
+
+## A check, step by step
+
+**1. Name it.** The `kind` is what users write in the pipeline file, in `snake_case`. Open an
+[issue](https://github.com/cetingokhan/dqstream/issues) first, or take one that describes the check.
+
+**2. Define its settings** as a struct with `#[serde(deny_unknown_fields)]`, so that a mistyped
+key is refused instead of ignored.
+
+**3. Validate them in the constructor** and return `Error::Config` with a message that says what
+is allowed. The engine adds the field and check name, and does not start.
+
+**4. Keep a summary, never the records.** Counters, a minimum, a fixed histogram. Anything that
+grows with the number of distinct values needs a limit.
+
+**5. `observe` runs for every record.** No allocation, no I/O, no logging of values.
+
+**6. `finish` decides and resets.** Take your counters (`std::mem::take`), so the next window
+starts empty.
+
+| `status` | Use it when |
+|---|---|
+| `Passed` | the window is within the limit |
+| `Failed` | it is not |
+| `Error` | the check cannot decide, for example the window had no readable record |
+
+`observed` is what you measured and `threshold` the limit. `message` is one sentence for people.
+Put anything else in `details`, except the key `extraction`, which the engine fills. **Never put
+field values in a result**: results must not carry record data.
+
+**7. Register it** in a provider. A built-in check goes into
+[`providers/standard`](../providers/standard/src/lib.rs):
+
+```rust,ignore
+registry.add_check("empty_ratio", |settings| {
+    Ok(Box::new(EmptyRatio::new(&settings.parse()?)?))
+})?;
+```
+
+**8. Test it**: passing at the limit, failing above it, an empty window, a second window after the
+first, and refused settings.
+
+```bash
+./dqdev test -- empty_ratio
+```
+
+**9. Use it** in a pipeline file, and document the `kind` and its settings in the README:
+
+```yaml
+targets:
+  - field: comment
+    extract: { mode: json_root, rule: $.comment }
+    checks:
+      - kind: empty_ratio
+        config: { max_empty_ratio: 0.2 }
+```
+
+## A provider of your own
+
+A provider is a crate that registers checks, sources or outputs. It is compiled into the binary;
+DQStream never loads code at run time ([why](standards.md#extension-model)).
+
+1. Create `providers/<name>` with `dqstream_sdk` as a dependency and, in its `Cargo.toml`:
+
+   ```toml
+   [lints]
+   workspace = true
+   ```
+
+2. Implement `Provider`: `name`, and `register` with one `add_check`, `add_source` or
+   `add_output` call per `kind`.
+3. Add the crate to the workspace `members`, and to the binary in
+   [`bin/dqstream/src/main.rs`](../bin/dqstream/src/main.rs):
+
+   ```rust,ignore
+   Engine::builder()
+       .provider(&StandardProvider)
+       .provider(&MyProvider)
+       .run()
+   ```
+
+`cargo xtask arch` checks the rules a provider has to follow.
+
+A provider outside this repository does the same in its own binary.
+
+### Sources and outputs
+
+The smallest examples are the file [source](../providers/standard/src/file_source.rs) and
+[output](../providers/standard/src/file_output.rs).
+
+- A **source** lends each payload to the engine. A record has a `lane` (an ordered part, such as a
+  partition) and a `position` that only grows and can be read again. `commit` stores how far the
+  results are published. `poll` waits a while when there is nothing to read, and must not lose
+  records if it is cancelled.
+- An **output** returns `Ok` from `publish` only when the results are stored.
+
+Return `Error::Transient` for a failure that trying again may fix, and `Error::Permanent`
+otherwise.
+
+## Before you open a pull request
+
+- [ ] `./dqdev all` passes
+- [ ] The behavior has tests
+- [ ] The `kind` and its settings are documented

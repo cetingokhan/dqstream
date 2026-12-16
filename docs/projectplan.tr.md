@@ -86,14 +86,16 @@ Mesajları tek tek geçerli olduğu halde zamanla bozulan (null oranı artan, da
 
 ## 7. Bellek ve Performans Hedefleri
 
-Bunlar M1'de doğrulanacak hedeflerdir, ölçüm değildir.
-
 Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mesaj.
+17 Aralık 2026'da ölçüldü, bkz. [benchmark'lar](benchmarks.md).
 
-- En yüksek bellek kullanımı (RSS) 100 MB'ın altında
-- Pencere boyutu 100 kat büyüdüğünde bellek sabit kalır
-- Ayarlanabilir bellek bütçesi
-- Benchmark ve bellek regresyon kontrolü CI'da çalışır; sonuçlar kullanılan donanımla birlikte yayınlanır
+| Hedef | Durum |
+|---|---|
+| En yüksek bellek kullanımı (RSS) 100 MB'ın altında | Doğrulandı: Linux'ta referans yükte 11 MiB, birikmiş veriyi işlerken 37 MiB |
+| Pencere boyutu 100 kat büyüdüğünde bellek sabit kalır | Doğrulandı |
+| Sonuçlar kullanılan donanımla birlikte yayınlanır | Yapıldı |
+| Ayarlanabilir bellek bütçesi | Yapılmadı; M2'ye taşındı |
+| CI'da bellek regresyon kontrolü | Yapılmadı; M2'ye taşındı |
 
 ## 8. Kilometre Taşları
 
@@ -115,14 +117,14 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 - [x] Provider SDK'sı ve kayıt mekanizması
 - [x] Broker bağımlılığı olmayan çekirdek kütüphane sınırı
 - [x] Kafka'yı kendi provider'ına taşı
-- [ ] Dosya kaynağı ve çıkışı olan standart provider
+- [x] Dosya kaynağı ve çıkışı olan standart provider
 - [x] Artımlı kontrol API'si
 - [x] `json_root` ile çıkarma
 - [x] Partition bazlı pencerelerle `null_ratio`
 - [x] Kafka çıkışı ve sonuç topic'i
 - [x] Yayından sonra offset commit
 - [x] Gerçek Kafka broker'ı ile entegrasyon testi
-- [ ] Benchmark'lar ve ilk bellek/hız ölçümü
+- [x] Benchmark'lar ve ilk bellek/hız ölçümü
 
 ### M2 - Güven
 - [ ] Boş `targets` ya da `checks`, bilinmeyen çıkış türü ve geçersiz kuralları anlaşılır mesajlarla reddet
@@ -136,6 +138,7 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 - [ ] İstatistikler için property testleri, ayrıştırıcılar için fuzzing
 - [ ] `StateStore` ve art arda pencere alarmı
 - [ ] Yeniden başlatma ve yeniden okuma testleri
+- [ ] Ayarlanabilir bellek bütçesi ve CI'da bellek regresyon kontrolü
 
 ### M3 - Kontroller ve drift
 - [ ] Tip/şema, aralık ve küme, hacim ve tazelik kontrolleri

@@ -24,6 +24,7 @@ For anything larger than a small fix, open an issue first so the approach can be
 
 ## Read next
 
+- [Writing a check, or a provider](docs/writing-a-check.md): step by step, with a template
 - [Development guide](docs/development.md): commands, environment, writing tests
 - [Project standards](docs/standards.md): the rules your change is reviewed against
 - [Code of Conduct](CODE_OF_CONDUCT.md) and [Security Policy](SECURITY.md)
