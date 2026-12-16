@@ -1,0 +1,29 @@
+// Licensed under the Apache License, Version 2.0
+// See LICENSE file for details.
+
+//! The interfaces between DQStream and its providers.
+//!
+//! A provider is a crate that implements some of these traits and registers them through
+//! [`Provider`]. It is compiled into the binary; DQStream never loads code at run time.
+//! This crate knows no external system.
+
+mod check;
+mod error;
+mod output;
+mod registry;
+mod result;
+mod source;
+
+pub use check::{Check, Outcome, Value};
+pub use error::Error;
+pub use output::{Alert, EngineEvent, Notifier, Output, Telemetry};
+pub use registry::{Factory, Provider, Registry, Settings};
+pub use result::{
+    CheckId, CheckResult, CloseReason, RESULT_SCHEMA_VERSION, Records, Severity, Status, Window,
+};
+pub use source::{Record, RecordHandler, Source};
+
+use std::{future::Future, pin::Pin};
+
+/// The future returned by the asynchronous methods, so that the traits can be trait objects.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;

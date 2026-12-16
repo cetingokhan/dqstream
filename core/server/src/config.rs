@@ -47,18 +47,15 @@ pub struct PipelineConfig {
     pub targets: Vec<TargetConfig>,
 }
 
-/// Which broker to consume from and its connection details.
+/// Which source to read, and its settings.
+///
+/// The settings belong to the provider of `kind`, which validates them.
 #[derive(Debug, Deserialize, Serialize, Clone)]
-#[serde(deny_unknown_fields)]
 pub struct SourceConfig {
-    /// Source type: `"kafka"`, `"redis_stream"`, `"iggy"`, `"flight"`, `"pubsub"`.
+    /// Source type offered by a provider, for example `"kafka"`.
     pub kind: String,
-    /// Broker connection string (e.g. "localhost:9092" for Kafka).
-    pub connection: String,
-    /// Topic, stream key, or Flight endpoint to consume from.
-    pub topic: String,
-    /// Consumer group identifier (broker-specific).
-    pub group_id: String,
+    #[serde(flatten)]
+    pub settings: serde_yaml::Mapping,
 }
 
 /// Where to publish check results.
@@ -129,6 +126,3 @@ fn default_check_config() -> serde_yaml::Value {
 
 /// The pipeline file format this build reads.
 pub const CONFIG_VERSION: u32 = 1;
-
-/// Source `kind` values that have a concrete [`dqstream_ingestion`] implementation.
-pub const SUPPORTED_SOURCE_KINDS: &[&str] = &["kafka"];

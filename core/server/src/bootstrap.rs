@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use dqstream_common::DqsError;
+use dqstream_sdk::Error;
 use figment::{
     Figment,
     providers::{Env, Format, Serialized, Toml},
@@ -13,7 +13,7 @@ use figment::{
 use tracing::info;
 use tracing_subscriber::{EnvFilter, fmt};
 
-use crate::config::{AppConfig, CONFIG_VERSION, PipelinesFile, SUPPORTED_SOURCE_KINDS};
+use crate::config::{AppConfig, CONFIG_VERSION, PipelinesFile};
 
 /// Prefix of the environment variables that override `config.toml`.
 const ENV_PREFIX: &str = "DQSTREAM_";
@@ -37,14 +37,14 @@ pub fn init_logging() {
 ///
 /// # Errors
 ///
-/// Returns [`DqsError::Config`] if a source cannot be parsed or has a wrong type.
-pub fn load_config() -> Result<AppConfig, DqsError> {
+/// Returns [`Error::Config`] if a source cannot be parsed or has a wrong type.
+pub fn load_config() -> Result<AppConfig, Error> {
     let config: AppConfig = Figment::new()
         .merge(Serialized::defaults(AppConfig::default()))
         .merge(Toml::file("config.toml"))
         .merge(Env::prefixed(ENV_PREFIX).split(ENV_NESTING_SEPARATOR))
         .extract()
-        .map_err(|e| DqsError::Config(e.to_string()))?;
+        .map_err(|e| Error::Config(e.to_string()))?;
 
     info!("Configuration loaded successfully");
     Ok(config)
@@ -54,10 +54,10 @@ pub fn load_config() -> Result<AppConfig, DqsError> {
 ///
 /// # Errors
 ///
-/// Returns [`DqsError::Config`] if the file cannot be read or is invalid.
-pub fn load_pipelines(path: &str) -> Result<PipelinesFile, DqsError> {
+/// Returns [`Error::Config`] if the file cannot be read or is invalid.
+pub fn load_pipelines(path: &str) -> Result<PipelinesFile, Error> {
     let content = std::fs::read_to_string(path)
-        .map_err(|e| DqsError::Config(format!("Failed to read pipelines file '{path}': {e}")))?;
+        .map_err(|e| Error::Config(format!("Failed to read pipelines file '{path}': {e}")))?;
 
     let file = parse_pipelines(&content)?;
 
@@ -69,21 +69,21 @@ pub fn load_pipelines(path: &str) -> Result<PipelinesFile, DqsError> {
 }
 
 /// Parses and validates pipeline definitions from YAML text.
-fn parse_pipelines(content: &str) -> Result<PipelinesFile, DqsError> {
+fn parse_pipelines(content: &str) -> Result<PipelinesFile, Error> {
     reject_runtime_plugins(content)?;
 
     let file: PipelinesFile = serde_yaml::from_str(content)
-        .map_err(|e| DqsError::Config(format!("Failed to parse pipelines YAML: {e}")))?;
+        .map_err(|e| Error::Config(format!("Failed to parse pipelines YAML: {e}")))?;
 
     if file.version != CONFIG_VERSION {
-        return Err(DqsError::Config(format!(
+        return Err(Error::Config(format!(
             "Unsupported pipeline file version {}; this build reads version {CONFIG_VERSION}",
             file.version
         )));
     }
 
     if file.pipelines.is_empty() {
-        return Err(DqsError::Config(
+        return Err(Error::Config(
             "pipelines.yaml must define at least one pipeline".to_string(),
         ));
     }
@@ -93,21 +93,11 @@ fn parse_pipelines(content: &str) -> Result<PipelinesFile, DqsError> {
         let name = &pipeline.name;
 
         if !seen.insert(name) {
-            return Err(DqsError::Config(format!(
-                "Duplicate pipeline name: '{name}'"
-            )));
-        }
-
-        if !SUPPORTED_SOURCE_KINDS.contains(&pipeline.source.kind.as_str()) {
-            return Err(DqsError::Config(format!(
-                "Pipeline '{name}': unsupported source kind '{}'. Supported: [{}]",
-                pipeline.source.kind,
-                SUPPORTED_SOURCE_KINDS.join(", ")
-            )));
+            return Err(Error::Config(format!("Duplicate pipeline name: '{name}'")));
         }
 
         if pipeline.processing.window_size == 0 {
-            return Err(DqsError::Config(format!(
+            return Err(Error::Config(format!(
                 "Pipeline '{name}': window_size must be greater than 0"
             )));
         }
@@ -119,7 +109,7 @@ fn parse_pipelines(content: &str) -> Result<PipelinesFile, DqsError> {
 /// Fails with an explanation when the file asks to load a plugin.
 ///
 /// The `config` of a check belongs to the check and is not inspected.
-fn reject_runtime_plugins(content: &str) -> Result<(), DqsError> {
+fn reject_runtime_plugins(content: &str) -> Result<(), Error> {
     fn find(value: &serde_yaml::Value) -> Option<&str> {
         match value {
             serde_yaml::Value::Mapping(map) => {
@@ -139,7 +129,7 @@ fn reject_runtime_plugins(content: &str) -> Result<(), DqsError> {
         return Ok(());
     };
     match find(&document) {
-        Some(key) => Err(DqsError::Config(format!(
+        Some(key) => Err(Error::Config(format!(
             "'{key}': DQStream does not load plugins at run time. Compile the provider into \
              the binary; see docs/standards.md, \"Extension model\""
         ))),
@@ -227,12 +217,6 @@ mod tests {
             matches!(&error, Err(e) if e.contains("shared_object")),
             "{error:?}"
         );
-    }
-
-    #[test]
-    fn rejects_unsupported_source_kind() {
-        let entries = [pipeline("a", "carrier_pigeon", 1)];
-        assert!(error_of(&entries).contains("unsupported source kind"));
     }
 
     #[test]

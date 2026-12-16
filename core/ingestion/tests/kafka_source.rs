@@ -8,8 +8,8 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use dqstream_common::Source;
 use dqstream_ingestion::{KafkaSource, KafkaSourceConfig};
+use dqstream_sdk::{Record, RecordHandler, Source};
 use rdkafka::{
     ClientConfig,
     producer::{BaseProducer, BaseRecord, Producer},
@@ -42,6 +42,17 @@ fn produce(topic: &str, payloads: &[&str]) {
         .expect("the messages are delivered");
 }
 
+/// Keeps what it is shown, which only a test may do.
+#[derive(Default)]
+struct Seen(Vec<(u32, u128, String)>);
+
+impl RecordHandler for Seen {
+    fn record(&mut self, record: Record<'_>) {
+        let text = String::from_utf8(record.payload.to_vec()).expect("UTF-8");
+        self.0.push((record.lane, record.position, text));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs Kafka: run with ./dqdev it"]
 async fn reads_produced_messages_in_order_with_offsets() {
@@ -49,23 +60,27 @@ async fn reads_produced_messages_in_order_with_offsets() {
     let payloads = ["first", "second", "third"];
     produce(&topic, &payloads);
 
-    let source = KafkaSource::new(KafkaSourceConfig {
-        brokers: brokers(),
+    let mut source = KafkaSource::new(KafkaSourceConfig {
+        connection: brokers(),
         topic: topic.clone(),
         group_id: unique("it-group"),
     })
     .expect("a source");
 
     let deadline = Instant::now() + Duration::from_secs(60);
-    let mut received = Vec::new();
-    while received.len() < payloads.len() {
-        assert!(Instant::now() < deadline, "timed out, got {received:?}");
-        if let Some(message) = source.fetch_one().await.expect("no consumer error") {
-            let text = String::from_utf8(message.payload).expect("UTF-8");
-            received.push((message.offset, text));
-        }
+    let mut seen = Seen::default();
+    while seen.0.len() < payloads.len() {
+        assert!(Instant::now() < deadline, "timed out, got {:?}", seen.0);
+        source
+            .poll(payloads.len(), &mut seen)
+            .await
+            .expect("no consumer error");
     }
 
-    let expected: Vec<_> = (0..).map(Some).zip(payloads.map(String::from)).collect();
-    assert_eq!(received, expected);
+    let expected: Vec<_> = (0..)
+        .zip(payloads)
+        .map(|(position, text)| (0, position, text.to_string()))
+        .collect();
+    assert_eq!(seen.0, expected);
+    source.commit(0, 2).await.expect("the offset is committed");
 }

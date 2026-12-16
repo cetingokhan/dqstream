@@ -3,31 +3,49 @@
 
 //! Kafka source implementation for dqstream.
 //!
-//! Reads messages from Kafka with `rdkafka::StreamConsumer` and returns one
-//! message per [`Source::fetch_one`] call.
+//! Reads messages from Kafka with `rdkafka::StreamConsumer` and lends them to the engine
+//! without copying.
 
 use std::time::Duration;
 
-use dqstream_common::{DqsError, RawMessage, Source};
+use dqstream_sdk::{BoxFuture, Error, Provider, Record, RecordHandler, Registry, Source};
 use rdkafka::{
-    ClientConfig, Message,
-    consumer::{Consumer, StreamConsumer},
+    ClientConfig, Message, Offset, TopicPartitionList,
+    consumer::{CommitMode, Consumer, StreamConsumer},
+    message::BorrowedMessage,
 };
-use tracing::{debug, error, info};
+use serde::Deserialize;
+use tracing::info;
 
-/// How long [`KafkaSource::fetch_one`] waits for a message before returning
-/// `Ok(None)`. Keeps the pipeline loop responsive to shutdown signals.
-const POLL_TIMEOUT_MS: u64 = 5_000;
+/// How long [`KafkaSource`] waits for the first message of a poll.
+const POLL_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Configuration required to build a [`KafkaSource`].
-#[derive(Debug, Clone)]
+/// Settings of a `kind: kafka` source.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct KafkaSourceConfig {
-    /// Kafka broker list (e.g. `"localhost:9092"` or `"b1:9092,b2:9092"`).
-    pub brokers: String,
+    /// Broker list (e.g. `"localhost:9092"` or `"b1:9092,b2:9092"`).
+    pub connection: String,
     /// Topic to consume from.
     pub topic: String,
     /// Consumer group identifier.
     pub group_id: String,
+}
+
+/// Offers the `kafka` source.
+#[derive(Debug, Clone, Copy)]
+pub struct KafkaProvider;
+
+impl Provider for KafkaProvider {
+    fn name(&self) -> &'static str {
+        "kafka"
+    }
+
+    fn register(&self, registry: &mut Registry) -> Result<(), Error> {
+        registry.add_source("kafka", |settings| {
+            Ok(Box::new(KafkaSource::new(settings.parse()?)?))
+        })
+    }
 }
 
 /// A Kafka source backed by an `rdkafka` [`StreamConsumer`].
@@ -49,12 +67,12 @@ impl KafkaSource {
     ///
     /// # Errors
     ///
-    /// Returns [`DqsError::Ingestion`] if the consumer cannot be created or subscribed.
-    pub fn new(config: KafkaSourceConfig) -> Result<Self, DqsError> {
+    /// Returns [`Error::Permanent`] if the consumer cannot be created or subscribed.
+    pub fn new(config: KafkaSourceConfig) -> Result<Self, Error> {
         let consumer: StreamConsumer = ClientConfig::new()
-            .set("bootstrap.servers", &config.brokers)
+            .set("bootstrap.servers", &config.connection)
             .set("group.id", &config.group_id)
-            // Auto-commit disabled — offset tracking is handled by the checkpoint backend.
+            // Positions are committed by the engine, after it has published the results.
             .set("enable.auto.commit", "false")
             // Start from earliest unread offset on first run.
             .set("auto.offset.reset", "earliest")
@@ -63,21 +81,21 @@ impl KafkaSource {
             .set("heartbeat.interval.ms", "3000")
             .create()
             .map_err(|e| {
-                DqsError::Ingestion(format!(
+                Error::Permanent(format!(
                     "Failed to create Kafka consumer for brokers '{}': {e}",
-                    config.brokers
+                    config.connection
                 ))
             })?;
 
         consumer.subscribe(&[config.topic.as_str()]).map_err(|e| {
-            DqsError::Ingestion(format!(
+            Error::Permanent(format!(
                 "Failed to subscribe to Kafka topic '{}': {e}",
                 config.topic
             ))
         })?;
 
         info!(
-            brokers = %config.brokers,
+            brokers = %config.connection,
             topic   = %config.topic,
             group   = %config.group_id,
             "KafkaSource subscribed"
@@ -88,64 +106,79 @@ impl KafkaSource {
             topic: config.topic,
         })
     }
+
+    /// Lends one message to the handler; the payload stays in the buffer of `librdkafka`.
+    fn hand_over(
+        &self,
+        received: Result<BorrowedMessage<'_>, rdkafka::error::KafkaError>,
+        handler: &mut dyn RecordHandler,
+    ) -> Result<(), Error> {
+        let message = received
+            .map_err(|e| Error::Transient(format!("Kafka error on topic '{}': {e}", self.topic)))?;
+        let (Ok(lane), Ok(position)) = (
+            u32::try_from(message.partition()),
+            u128::try_from(message.offset()),
+        ) else {
+            return Err(Error::Permanent(format!(
+                "Kafka returned a negative partition or offset on topic '{}'",
+                self.topic
+            )));
+        };
+        handler.record(Record {
+            lane,
+            position,
+            timestamp_ms: message.timestamp().to_millis(),
+            payload: message.payload().unwrap_or_default(),
+        });
+        Ok(())
+    }
 }
 
 impl Source for KafkaSource {
-    fn kind(&self) -> &'static str {
-        "kafka"
-    }
-
-    /// Fetch the next single message from Kafka.
-    ///
-    /// Polls for up to [`POLL_TIMEOUT_MS`] ms.
-    async fn fetch_one(&self) -> Result<Option<RawMessage>, DqsError> {
-        use tokio::time::timeout;
-
-        let poll_timeout = Duration::from_millis(POLL_TIMEOUT_MS);
-
-        match timeout(poll_timeout, self.consumer.recv()).await {
-            // Timed out — no message available right now.
-            Err(_elapsed) => {
-                debug!(topic = %self.topic, "Poll timeout — source idle");
-                Ok(None)
+    fn poll<'a>(
+        &'a mut self,
+        max: usize,
+        handler: &'a mut dyn RecordHandler,
+    ) -> BoxFuture<'a, Result<usize, Error>> {
+        Box::pin(async move {
+            if max == 0 {
+                return Ok(0);
+            }
+            match tokio::time::timeout(POLL_TIMEOUT, self.consumer.recv()).await {
+                Err(_idle) => return Ok(0),
+                Ok(received) => self.hand_over(received, handler)?,
             }
 
-            // rdkafka delivered something.
-            Ok(kafka_result) => match kafka_result {
-                Err(e) => {
-                    error!(topic = %self.topic, error = %e, "Kafka consumer error");
-                    Err(DqsError::Ingestion(format!(
-                        "Kafka error on topic '{}': {e}",
-                        self.topic
-                    )))
+            // Then take what is already there, without waiting.
+            let mut count = 1;
+            while count < max {
+                tokio::select! {
+                    biased;
+                    received = self.consumer.recv() => self.hand_over(received, handler)?,
+                    () = std::future::ready(()) => break,
                 }
+                count += 1;
+            }
+            Ok(count)
+        })
+    }
 
-                Ok(borrowed_msg) => {
-                    let key = borrowed_msg.key().map(<[u8]>::to_vec);
-
-                    let payload = borrowed_msg.payload().unwrap_or(b"").to_vec();
-
-                    let offset = borrowed_msg.offset();
-                    let partition = borrowed_msg.partition();
-                    let topic = borrowed_msg.topic().to_owned();
-
-                    debug!(
-                        topic     = %topic,
-                        partition = partition,
-                        offset    = offset,
-                        bytes     = payload.len(),
-                        "Message received from Kafka"
-                    );
-
-                    Ok(Some(RawMessage {
-                        key,
-                        payload,
-                        offset: Some(offset),
-                        topic: Some(topic),
-                        partition: Some(partition),
-                    }))
-                }
-            },
-        }
+    fn commit(&mut self, lane: u32, position: u128) -> BoxFuture<'_, Result<(), Error>> {
+        Box::pin(async move {
+            // Kafka stores the next offset to read, not the last one read.
+            let next = i64::try_from(position).ok().and_then(|p| p.checked_add(1));
+            let (Ok(partition), Some(next)) = (i32::try_from(lane), next) else {
+                return Err(Error::Permanent(format!(
+                    "lane {lane} position {position} is not a Kafka offset"
+                )));
+            };
+            let mut offsets = TopicPartitionList::new();
+            offsets
+                .add_partition_offset(&self.topic, partition, Offset::Offset(next))
+                .and_then(|()| self.consumer.commit(&offsets, CommitMode::Async))
+                .map_err(|e| {
+                    Error::Transient(format!("cannot commit on topic '{}': {e}", self.topic))
+                })
+        })
     }
 }

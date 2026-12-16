@@ -1,15 +1,15 @@
 [package]
-name = "dqstream_common"
-description = "Shared types, error handling and traits for dqstream"
+name = "dqstream_sdk"
+description = "The interfaces that DQStream providers implement"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [dependencies]
-thiserror = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+thiserror = { workspace = true }
 
 [lints]
 workspace = true

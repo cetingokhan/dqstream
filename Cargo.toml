@@ -3,7 +3,7 @@
 
 [workspace]
 members = [
-    "core/common",
+    "sdk",
     "core/ingestion",
     "core/processor",
     "core/checks",
@@ -47,7 +47,7 @@ dotenvy = "0.15"
 rdkafka = { version = "0.36", features = ["cmake-build", "tokio"] }
 
 # Internal crates
-dqstream_common = { path = "core/common" }
+dqstream_sdk = { path = "sdk" }
 dqstream_ingestion = { path = "core/ingestion" }
 dqstream_state = { path = "core/state" }
 

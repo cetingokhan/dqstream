@@ -4,5 +4,5 @@
 //! Pluggable data quality checks module.
 //!
 //! This crate hosts data-quality check implementations.
-//! Add new checks by implementing [`dqstream_common::Check`] and
-//! registering them in the server check factory.
+//! Add new checks by implementing the `Check` trait of `dqstream_sdk` and
+//! registering them through a provider.

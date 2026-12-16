@@ -3,7 +3,7 @@
 
 //! Pluggable streaming sink implementations.
 //!
-//! This crate houses all broker-specific [`Sink`](dqstream_common::Sink)
+//! This crate houses all broker-specific `Output`
 //! implementations for publishing check results. Each broker
 //! lives in its own submodule, mirroring the `ingestion` crate.
 //!

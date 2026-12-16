@@ -1,8 +1,22 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
+//! The DQStream engine. Add providers to it and run it:
+//!
+//! ```no_run
+//! # struct MyProvider;
+//! # impl dqstream_sdk::Provider for MyProvider {
+//! #     fn name(&self) -> &'static str { "mine" }
+//! #     fn register(&self, _: &mut dqstream_sdk::Registry) -> Result<(), dqstream_sdk::Error> { Ok(()) }
+//! # }
+//! fn main() -> std::process::ExitCode {
+//!     dqstream_server::Engine::builder().provider(&MyProvider).run()
+//! }
+//! ```
+
 pub mod bootstrap;
-pub mod check_factory;
 pub mod config;
+mod engine;
 pub mod pipeline;
-pub mod source_factory;
+
+pub use engine::{Engine, EngineBuilder, Running};

@@ -112,7 +112,7 @@ Reference load: 1 pipeline, 3 partitions, 5 fields, 1 KB messages, 100,000 messa
 
 ### M1 - Thin end-to-end slice
 - [x] Define the public contracts: result message schema, configuration version ([contracts](contracts.md))
-- [ ] Provider SDK and registry
+- [x] Provider SDK and registry
 - [ ] Core library boundary with no broker dependency
 - [ ] Move Kafka into its provider
 - [ ] Standard provider with file source and output

@@ -20,6 +20,7 @@ and measurements are in the [provider design](design/providers.md).
 | A crate that opts out of the workspace lints, or weakens `unsafe_code` | CI (`arch`) |
 | A crate built as `cdylib`, `dylib` or `staticlib` | CI (`arch`) |
 | A dependency that loads code at run time | CI (`deny`), list in [deny.toml](../deny.toml) |
+| The SDK or a core crate depending on a provider | CI (`arch`) |
 | A pipeline file that asks for a plugin, or has any unknown key | DQStream refuses to start |
 
 These checks cover this repository and its binary. A fork can remove them, and they do not look

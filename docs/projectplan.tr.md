@@ -112,7 +112,7 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 
 ### M1 - Uçtan uca ince dilim
 - [x] Açık sözleşmeler: sonuç mesajı şeması, konfigürasyon sürümü ([sözleşmeler](contracts.md))
-- [ ] Provider SDK'sı ve kayıt mekanizması
+- [x] Provider SDK'sı ve kayıt mekanizması
 - [ ] Broker bağımlılığı olmayan çekirdek kütüphane sınırı
 - [ ] Kafka'yı kendi provider'ına taşı
 - [ ] Dosya kaynağı ve çıkışı olan standart provider
