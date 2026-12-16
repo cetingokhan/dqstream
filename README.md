@@ -64,6 +64,7 @@ it; nested keys are separated by `__`.
 `pipelines.yaml` defines the pipelines:
 
 ```yaml
+version: 1
 pipelines:
   - name: "orders-quality"
     source:
@@ -113,6 +114,7 @@ The `kafka-publisher` service is configured in `docker-compose.yml`.
 | `core/server` | The `dqstream` binary |
 | `tools/kafka_publisher` | Test data generator |
 | `tools/xtask` | Checks run by contributors and CI |
+| [`docs/contracts.md`](docs/contracts.md) | Result message and configuration contracts |
 
 ## Contributing
 

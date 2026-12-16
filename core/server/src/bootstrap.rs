@@ -13,7 +13,7 @@ use figment::{
 use tracing::info;
 use tracing_subscriber::{EnvFilter, fmt};
 
-use crate::config::{AppConfig, PipelinesFile, SUPPORTED_SOURCE_KINDS};
+use crate::config::{AppConfig, CONFIG_VERSION, PipelinesFile, SUPPORTED_SOURCE_KINDS};
 
 /// Prefix of the environment variables that override `config.toml`.
 const ENV_PREFIX: &str = "DQSTREAM_";
@@ -74,6 +74,13 @@ fn parse_pipelines(content: &str) -> Result<PipelinesFile, DqsError> {
 
     let file: PipelinesFile = serde_yaml::from_str(content)
         .map_err(|e| DqsError::Config(format!("Failed to parse pipelines YAML: {e}")))?;
+
+    if file.version != CONFIG_VERSION {
+        return Err(DqsError::Config(format!(
+            "Unsupported pipeline file version {}; this build reads version {CONFIG_VERSION}",
+            file.version
+        )));
+    }
 
     if file.pipelines.is_empty() {
         return Err(DqsError::Config(
@@ -158,7 +165,7 @@ mod tests {
     }
 
     fn error_of(entries: &[String]) -> String {
-        let yaml = format!("pipelines:{}", entries.concat());
+        let yaml = format!("version: 1\npipelines:{}", entries.concat());
         match parse_pipelines(&yaml) {
             Ok(_) => panic!("expected the configuration to be rejected"),
             Err(error) => error.to_string(),
@@ -172,6 +179,21 @@ mod tests {
     }
 
     #[test]
+    fn rejects_a_missing_or_unsupported_version() {
+        let entry = pipeline("a", "kafka", 1);
+        for (header, expected) in [("", "version"), ("version: 2\n", "version 2")] {
+            let yaml = format!("{header}pipelines:{entry}");
+            let error = parse_pipelines(&yaml)
+                .map(|_| ())
+                .map_err(|e| e.to_string());
+            assert!(
+                matches!(&error, Err(e) if e.contains(expected)),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
     fn rejects_duplicate_names() {
         let entries = [pipeline("a", "kafka", 1), pipeline("a", "kafka", 1)];
         assert!(error_of(&entries).contains("Duplicate pipeline name"));
@@ -180,7 +202,7 @@ mod tests {
     #[test]
     fn refuses_to_load_plugins_at_run_time() {
         let yaml = format!(
-            "plugins: [libcustom.so]\npipelines:{}",
+            "version: 1\nplugins: [libcustom.so]\npipelines:{}",
             pipeline("a", "kafka", 1)
         );
         let error = parse_pipelines(&yaml)
@@ -194,7 +216,10 @@ mod tests {
 
     #[test]
     fn rejects_unknown_keys() {
-        let yaml = format!("shared_object: x\npipelines:{}", pipeline("a", "kafka", 1));
+        let yaml = format!(
+            "version: 1\nshared_object: x\npipelines:{}",
+            pipeline("a", "kafka", 1)
+        );
         let error = parse_pipelines(&yaml)
             .map(|_| ())
             .map_err(|e| e.to_string());

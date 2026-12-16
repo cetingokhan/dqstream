@@ -74,6 +74,7 @@ fn completes_a_window_and_stops_cleanly_on_sigterm() {
     fs::create_dir_all(&directory).expect("a temporary directory");
     let pipelines = format!(
         r#"
+version: 1
 pipelines:
   - name: "it"
     source: {{ kind: kafka, connection: "{brokers}", topic: "{topic}", group_id: "{topic}" }}

@@ -111,7 +111,7 @@ Reference load: 1 pipeline, 3 partitions, 5 fields, 1 KB messages, 100,000 messa
 - [ ] Adopt Apache Magpie (maintainer runs its setup)
 
 ### M1 - Thin end-to-end slice
-- [ ] Define the public contracts: result message schema, configuration version
+- [x] Define the public contracts: result message schema, configuration version ([contracts](contracts.md))
 - [ ] Provider SDK and registry
 - [ ] Core library boundary with no broker dependency
 - [ ] Move Kafka into its provider
