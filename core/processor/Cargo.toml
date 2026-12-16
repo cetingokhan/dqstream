@@ -4,7 +4,9 @@ description = "Arrow conversion, schema validation and sorting for dqstream"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
-dqstream_common = { workspace = true }
 
+[lints]
+workspace = true

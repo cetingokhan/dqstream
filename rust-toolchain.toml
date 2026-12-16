@@ -1,0 +1,5 @@
+# The same toolchain for contributors, the dev container and CI.
+# Update this together with dev/Dockerfile and .github/workflows/ci.yml.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]

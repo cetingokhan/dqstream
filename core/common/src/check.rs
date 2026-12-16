@@ -49,6 +49,10 @@ pub trait Check: Send + Sync {
     /// Execute the check for one extracted field value.
     ///
     /// Override this for [`CheckMode::PerMessage`] checks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DqsError::Check`] if the check cannot evaluate the value.
     fn run_single(&self, value: &serde_json::Value) -> Result<Vec<CheckResult>, DqsError> {
         let _ = value;
         Err(DqsError::Check(format!(
@@ -60,6 +64,10 @@ pub trait Check: Send + Sync {
     /// Execute the check for a completed window of extracted values.
     ///
     /// Override this for [`CheckMode::Windowed`] checks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DqsError::Check`] if the check cannot evaluate the window.
     fn run_window(&self, window: &serde_json::Value) -> Result<Vec<CheckResult>, DqsError> {
         let _ = window;
         Err(DqsError::Check(format!(

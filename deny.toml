@@ -1,0 +1,38 @@
+# Dependency policy, checked in CI with `cargo deny check`.
+# Licenses must be compatible with Apache-2.0 and acceptable to the ASF:
+# https://www.apache.org/legal/resolved.html
+
+[advisories]
+yanked = "deny"
+
+[licenses]
+allow = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+# Extension model (docs/standards.md): nothing may load code at run time. If a dependency needs one
+# of these for another purpose, a maintainer can allow that single parent with `wrappers`.
+deny = [
+    { crate = "libloading", reason = "Run-time code loading. Providers are compiled in: docs/standards.md, Extension model" },
+    { crate = "dlopen", reason = "Run-time code loading. Providers are compiled in: docs/standards.md, Extension model" },
+    { crate = "dlopen2", reason = "Run-time code loading. Providers are compiled in: docs/standards.md, Extension model" },
+    { crate = "abi_stable", reason = "Run-time code loading. Providers are compiled in: docs/standards.md, Extension model" },
+    { crate = "stabby", reason = "Run-time code loading. Providers are compiled in: docs/standards.md, Extension model" },
+    { crate = "datafusion-ffi", reason = "Run-time code loading. Providers are compiled in: docs/standards.md, Extension model" },
+    { crate = "extism", reason = "Run-time code loading. Providers are compiled in: docs/standards.md, Extension model" },
+    { crate = "wasmtime", reason = "Run-time code loading. Providers are compiled in: docs/standards.md, Extension model" },
+    { crate = "wasmer", reason = "Run-time code loading. Providers are compiled in: docs/standards.md, Extension model" },
+    { crate = "wasmi", reason = "Run-time code loading. Providers are compiled in: docs/standards.md, Extension model" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

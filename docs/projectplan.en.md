@@ -1,238 +1,201 @@
 # DQStream Project Plan
 
-## 1. Objective and Scope
-This project is designed to run real-time data quality controls on streaming data. The system can run multiple data pipelines concurrently; each pipeline can consume data from a different source, validate multiple target fields, and publish results to an output destination.
+## 1. Vision
 
-Scope:
-- Configuration-driven operation
-- Concurrent multi-pipeline execution
-- Target field-based quality rules
-- Intermediate conversion by message type (structured, semi-structured, unstructured)
-- State management and continuous analysis
-- Graceful shutdown and fault isolation
+DQStream is an open source, memory-efficient data quality and drift monitor that attaches to an existing Kafka topic without any change to producers or consumers.
 
-## 2. Business Rules
-- All pipeline definitions are loaded from a YAML file.
-- Each pipeline must contain at least one target field (`targets`).
-- Each target field must contain at least one check (`checks`).
-- Each target field must define a message extraction rule.
-- The extraction rule can only use one standard mode: `json_root` or `regex`.
-- The default method is `json_root` for structured data, and `regex` for semi-structured and unstructured data.
-- If extraction fails, the related message is excluded from validation for that field and the reason is logged.
-- Checks run per target field; different fields in the same pipeline can have different check sets.
-- Pipelines are isolated from each other; a failure in one pipeline must not stop others.
-- Raw data is never retained in memory after batch processing is completed.
-- Extracted fields are transformed into a columnar model for analysis.
-- Results are published through the output layer using a standard result structure.
-- On shutdown signal, the system must stop accepting new work and finish active work safely.
+It is written in Rust, and bounded memory use is a feature we **measure and publish**, not a property we assume.
 
-## 3. Operating Model
-1. Load global settings.
-2. Read and validate pipeline definitions from YAML.
-3. Start an isolated execution task for each pipeline.
-4. In each pipeline loop, fetch data in batches.
-5. Classify incoming message type (structured, semi-structured, unstructured).
-6. Extract fields from messages using YAML rules (`json_root` or `regex`).
-7. Transform extracted fields into a columnar analytics format.
-8. Process data and run quality checks in parallel per target field.
-9. Merge results, update state, and publish to output.
-10. On shutdown signal, terminate all tasks gracefully.
+Long-term aim: a community with contributors from several organizations, and, once that exists, an application to the Apache Incubator.
 
-## 3.1 YAML Field Extraction Rule Standard
-Each target field is defined with one standard rule for extracting data from incoming messages.
+## 2. Users and Problem
 
-Rule fields:
-- `extract.mode`: `json_root` or `regex`
-- `extract.rule`: the rule text for the selected mode
+Data and platform engineers whose messages are individually valid but drift over time (null ratio rises, distribution shifts, volume drops), and who do not want to operate a stream processing cluster to notice it.
 
-Example:
-```yaml
-targets:
-  - field: amount
-    extract:
-      mode: json_root
-      rule: $.payload.amount
-    checks:
-      - kind: null_ratio
-  - field: customer_segment
-    extract:
-      mode: regex
-      rule: 'segment=([A-Za-z0-9_]+)'
-    checks:
-      - kind: schema
-```
+## 3. Principles
 
-Rules:
-- `json_root` is only used for valid hierarchical message structures.
-- `regex` must be defined to return one target value.
-- Multiple extract modes cannot be defined for the same target field.
+1. **Trustworthy results.** The same input gives the same result, including after a restart.
+2. **Bounded memory.** Memory does not grow with window size or throughput.
+3. **First result in 10 minutes.** One binary or container, clear errors, generated configuration.
+4. **Easy to contribute to.** Adding a check touches one crate and needs no knowledge of Kafka.
+5. **Exemplary Rust.** The code should be worth reading: no `unsafe`, no `unwrap` outside tests,
+   `clippy::pedantic` with warnings as errors, typed errors, borrowing instead of copying,
+   backpressure through bounded queues, and claims about speed backed by benchmarks.
 
-## 4. Modules and Capabilities
+## 4. Scope
 
-### 4.1 Common Layer
-Capabilities:
-- Shared data types and result models
-- Error classification model
-- Contracts for source, output, and checks
-- Common language for module interoperability
+### In v0.1
+- A provider SDK, so sources, checks, outputs, notifiers and telemetry can be added without changing the core ([design](design/providers.md)); providers are compiled in, never loaded at run time ([rule](standards.md#extension-model))
+- Kafka provider: source and result output, JSON messages
+- Standard provider: built-in checks, file source and file output
+- TLS and SASL (PLAIN, SCRAM) for Kafka
+- A single DQStream instance per deployment
+- `json_root` field extraction
+- Checks: `null_ratio`, type/schema, range and set, volume and freshness, PSI drift
+- `profile` command: samples a topic, proposes YAML and writes a baseline
+- Results topic
+- YAML configuration, multiple isolated pipelines
 
-### 4.2 Ingestion Layer
-Capabilities:
-- Batch consumption from different source types
-- Management of connection, offset, and delivery semantics
-- Standardized source-specific commit/ack behavior
+### Not in v0.1
+- `regex` extraction (first candidate after v0.1)
+- Avro, Protobuf, Schema Registry
+- Apache Iggy (see section 10), Redis Streams, Arrow Flight, Pub/Sub
+- Running several replicas
+- SASL GSSAPI and OAUTHBEARER
+- Blocking or rerouting messages: DQStream observes and reports
+- Alerting and metrics (Prometheus) providers; their extension points are in v0.1
+- Web UI, ML-based anomaly detection, data transformation
 
-### 4.3 Intermediate Convert Layer
-Capabilities:
-- Message classification by type (structured, semi-structured, unstructured)
-- Target field extraction rule interpretation (`json_root` or `regex`)
-- Field extraction and type normalization
-- Conversion of extracted fields into columnar analytics format
-- Target field-level reporting for extraction failures
+## 5. Behavior Contract
 
-### 4.4 Processing Layer
-Capabilities:
-- Preparation of converted data for processing
-- Field-level partitioning, sorting, and summarization
-- Batch-oriented processing designed for bounded memory usage
+- **Windows are per partition.** A window closes on a record count or on a duration measured with record timestamps. An idle timeout closes it when no data arrives; only this case may differ on replay.
+- **No raw buffering.** Each check updates a fixed-size accumulator per message.
+- **Commit after publish.** An offset is committed only after the results covering it are published. Delivery is at-least-once; each result has a deterministic ID (pipeline, topic, partition, offset range, field, check) so consumers can deduplicate.
+- **Unfinished windows are not persisted.** After a restart they are rebuilt from uncommitted offsets.
+- **Baselines are explicit.** A baseline is a versioned file with fixed histogram bins (numeric) or top-K categories. It is created by `profile`, and is replaced only on request. Without a baseline, a PSI check is a configuration error.
+- **Low-noise alerts.** A check can require N consecutive failing windows before it alerts.
+- **Data flow is never interrupted.** DQStream is not between producers and consumers. A failed check
+  produces a result and processing continues.
+- **Failures are contained.** A failing pipeline does not stop the others. Its own errors are handled as follows:
 
-### 4.5 Quality Check Layer
-Capabilities:
-- Target field-level check execution
-- Standardization of check outputs
-- Parallel check execution model
-- Plugin-friendly design for adding new check types
+| Situation | Behavior |
+|---|---|
+| A check fails | Publish the result, continue |
+| Malformed message | Count and report it, continue |
+| Transient Kafka error | Retry with backoff |
+| Results cannot be published | Pause consumption, keep retrying, commit nothing |
+| Permanent error (authorization, deleted topic) | Stop that pipeline and log it |
+| No pipeline left running | Exit with a non-zero code, so the supervisor can restart or alert |
+| Invalid configuration | Refuse to start |
 
-### 4.6 State Layer
-Capabilities:
-- Storage of historical summaries
-- Read/update operations for reference distributions
-- Persistent state required for continuous analysis across batches
+- **No payloads in logs** at `info` level or above.
+- **One replica.** v0.1 runs as a single instance, so local state is never split between processes.
+- **Secrets stay out of logs** and can be supplied through environment variables.
 
-### 4.7 Output Layer
-Capabilities:
-- Publishing quality check results to external destinations
-- Abstracting output differences with a shared contract
-- Foundations for retry and resilience policies on failed delivery
+## 6. Architecture Decisions
 
-### 4.8 Orchestration Layer
-Capabilities:
-- Pipeline validation and startup
-- Pipeline lifecycle management
-- Concurrent execution, task tracking, and graceful shutdown
+| Topic | Decision | Reason |
+|---|---|---|
+| Providers | Every external system is a provider crate, compiled in; outputs and notifiers may also be separate containers | Extensible without changing the core, no `unsafe`, no run-time cost |
+| Core library | Windows, accumulators and checks have no broker or async dependency; brokers are adapters | Testable without Kafka, reusable from Apache Iggy |
+| Check API | `observe(value)` then `finish()` | The current API needs the whole window in memory |
+| Source API | Lend the payload without copying | `RawMessage` currently copies every payload |
+| Apache Arrow | Not in the core path | Incremental accumulators do not need it |
+| State | `StateStore` trait, atomic file snapshot by default | Faster builds, easier contribution; RocksDB can be an optional feature later |
+| librdkafka | Set prefetch limits explicitly | Its defaults would dominate the memory footprint |
 
-## 5. Constraints
-- Mandatory operation in memory-constrained environments
-- No accumulation of raw data in persistent memory
-- High-throughput and low-latency expectations
-- Pipeline-level isolation and prevention of error propagation
-- Controlled rollout of configuration changes
-- Extraction rules must not be ambiguous or excessively costly
+## 7. Memory and Performance Targets
 
-## 6. Improvement Areas
-- Check-level performance profiling and automatic bottleneck detection
-- Dynamic prioritization at target field level
-- Pipeline health scoring and early warning mechanisms
-- Automatic backpressure-aware fetching strategies
-- Rule versioning and rollback-ready check sets
-- Comprehensive test scenarios for output quality confidence
-- Improvements to message type classification accuracy
+These are targets to validate in M1, not measurements.
 
-## 7. Task-Based Development Steps
+Reference load: 1 pipeline, 3 partitions, 5 fields, 1 KB messages, 100,000 messages per second.
 
-### Phase 1 - Core Validation and Configuration
-- [ ] Complete YAML schema validation layer
-- [ ] Add required field validations for `targets`, `checks`, and `extract`
-- [ ] Restrict `extract.mode` to `json_root` or `regex`
-- [ ] Produce clear and actionable error messages for invalid configurations
-- [ ] Build sample configuration variations
+- Peak resident memory under 100 MB
+- Resident memory flat when window size grows 100 times
+- A configurable memory budget
+- Benchmarks and a memory regression check run in CI, and results are published with the hardware used
 
-### Phase 2 - Pipeline Engine
-- [ ] Finalize pipeline lifecycle (create/start/stop)
-- [ ] Stabilize independent execution model per pipeline
-- [ ] Complete graceful shutdown flow with shutdown signals
-- [ ] Add pipeline-level metric collection points
+## 8. Milestones
 
-### Phase 3 - Intermediate Convert Layer
-- [ ] Complete message type classification mechanism
-- [ ] Implement `json_root`-based field extraction
-- [ ] Implement `regex`-based field extraction
-- [ ] Apply type normalization rules for extracted values
-- [ ] Convert extracted fields into columnar analytics format
-- [ ] Add target field-level telemetry for extraction failures
+### M0 - Ready for contributors
+- [x] Stop ignoring `.github` in `.gitignore`
+- [x] CI: format, clippy, tests, dependency license check
+- [x] Make `cargo fmt --check` and `cargo clippy -D warnings` pass
+- [x] Fix `DQSTREAM_PIPELINES_PATH` being ignored
+- [x] Stop logging message payloads
+- [x] README describes only what exists; fix the placeholder repository URL
+- [x] `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `NOTICE`, issue and PR templates
+- [x] Containerized development and test environment (`./dqdev`)
+- [x] Extension model written down and enforced (`cargo xtask arch`, dependency bans, start-up refusal)
+- [x] Project standards in one place, with Apache Magpie configuration
+- [ ] Adopt Apache Magpie (maintainer runs its setup)
 
-### Phase 4 - Target Field-Based Check Execution
-- [ ] Complete multi-target execution for each pipeline
-- [ ] Validate target-to-check mapping at runtime
-- [ ] Standardize target field tagging in check results
-- [ ] Finalize merge rules for parallel check outputs
+### M1 - Thin end-to-end slice
+- [ ] Define the public contracts: result message schema, configuration version
+- [ ] Provider SDK and registry
+- [ ] Core library boundary with no broker dependency
+- [ ] Move Kafka into its provider
+- [ ] Standard provider with file source and output
+- [ ] Incremental check API
+- [ ] `json_root` extraction
+- [ ] `null_ratio` with per-partition windows
+- [ ] Kafka sink and results topic
+- [ ] Commit offsets after publish
+- [ ] Integration test against a real Kafka broker
+- [ ] Benchmarks and a first memory and throughput measurement
 
-### Phase 5 - State and Continuity
-- [ ] Complete state read/write flow across batches
-- [ ] Define reference summary update strategy with explicit rules
-- [ ] Add recovery flow for state corruption scenarios
-- [ ] Write backward compatibility tests
+### M2 - Trust
+- [ ] Reject empty `targets` or `checks`, unknown sink kinds and invalid rules, with actionable messages
+- [ ] Time-bounded windows and rebalance handling
+- [ ] Retry with backoff, pause while publishing fails, stop on permanent errors, non-zero exit when no pipeline is left
+- [ ] TLS and SASL (PLAIN, SCRAM) for Kafka
+- [ ] Connections, several outputs per pipeline, notifier interface
+- [ ] HTTP output and notifier, so a separate container can receive results and alerts
+- [ ] Provider conformance tests
+- [ ] Replace the deprecated `serde_yaml`
+- [ ] Property tests for the statistics, fuzzing for the parsers
+- [ ] `StateStore` and consecutive-window alerting
+- [ ] Restart and replay tests
 
-### Phase 6 - Resilience and Operations
-- [ ] Verify system remains available when one pipeline fails
-- [ ] Define retry, timeout, and circuit protection policies
-- [ ] Measure capacity limits via load testing
-- [ ] Complete operations runbook and alerting rules
+### M3 - Checks and drift
+- [ ] Type/schema, range and set, volume and freshness checks
+- [ ] `profile` command
+- [ ] Baseline format and PSI
 
-## 8. Workflow (Mermaid)
+### M4 - v0.1.0 release
+- [ ] Publish the SDK and document custom builds
+- [ ] Builder image: a list of providers in, an image with them out
+- [ ] Published container image and binaries
+- [ ] 10-minute quickstart
+- [ ] Published benchmarks
+- [ ] Documented release process
 
-```mermaid
-flowchart TD
-    A[Start] --> B[Load global settings]
-    B --> C[Read pipeline YAML file]
-    C --> D{Is configuration valid?}
-    D -- No --> E[Log error and exit]
-    D -- Yes --> F[Create pipelines]
-    F --> G[Start each pipeline as an isolated task]
+### After v0.1
+`regex` extraction, Avro and Protobuf, providers for Apache Iggy, webhook alerts and Prometheus, more sources, several replicas.
 
-    G --> H[Fetch batch from source]
-    H --> I{Is batch empty?}
-    I -- Yes --> H
-    I -- No --> J[Determine message type]
-    J --> K{Extract mode}
-    K -- json_root --> L[Extract target fields via JSON root rule]
-    K -- regex --> M[Extract target fields via regex rule]
-    L --> N[Convert extracted fields to columnar format]
-    M --> N
-    N --> O[Process and summarize data]
-    O --> P[Iterate through target fields]
+## 9. Community and the Apache Path
 
-    P --> Q[Run target checks in parallel]
-    Q --> R[Merge check results]
-    R --> S[Update state]
-    S --> T[Publish results to output]
-    T --> H
+1. **Open the project up:** M0, a public roadmap, `good first issue` labels, a guide for writing a check, design decisions discussed in issues.
+2. **Earn users and contributors:** regular releases, timely review, new committers invited on merit.
+3. **Consider applying** when there are real users and, as our own target, at least three active contributors from different organizations.
+4. **Apply:** find a champion and mentors from the Incubator PMC, write the [proposal](https://incubator.apache.org/guides/proposal.html), check the name, agree to donate the code and name to the ASF, and confirm every dependency has an [ASF-compatible license](https://www.apache.org/legal/resolved.html).
+5. **Incubate, then graduate.**
 
-    G --> U{Shutdown signal received?}
-    U -- No --> G
-    U -- Yes --> V[Stop accepting new work]
-    V --> W[Finish active work safely]
-    W --> X[Stop pipeline tasks]
-    X --> Y[System shutdown]
-```
+Joining an existing Apache project is an alternative worth revisiting, for example [Apache Iggy](https://iggy.apache.org/), which is written in Rust.
 
-## 9. Success Criteria
-- Multiple YAML-defined pipelines start without issues.
-- Checks run correctly for multiple target fields in each pipeline.
-- Extraction rules per target field produce correct and repeatable outputs.
-- Structured, semi-structured, and unstructured messages are handled in a single operating model.
-- Parallel check execution does not break correctness.
-- Shutdown flow completes without data loss.
-- Local failures do not propagate system-wide.
+## 10. Apache Iggy
 
-## 10. Risks and Mitigation Strategies
-- Risk: Startup failure due to invalid configuration.
-  Mitigation: Schema validation + required field checks + clear error reporting.
-- Risk: Empty target values due to incorrect extraction rules.
-  Mitigation: Mode/rule validation + sample data rule preview + error metrics.
-- Risk: Latency increase under high volume.
-  Mitigation: Batch size optimization + target-level parallelism tuning.
-- Risk: Resource contention across pipelines.
-  Mitigation: Monitoring, limits, and prioritization policy.
-- Risk: State inconsistency.
-  Mitigation: Atomic writes, recovery steps, and integrity checks.
+Checked on 2026-12-16; the APIs are moving, so check again before designing the adapter.
+
+- [Apache Iggy connectors](https://github.com/apache/iggy-connectors) are source and sink plugins:
+  Rust shared libraries loaded into the connector runtime. Transforms are built into the runtime.
+- A sink receives owned message batches, serialized across the plugin boundary, so it cannot
+  show zero-copy consumption.
+- The code has an at-least-once mode that stores offsets after a successful flush. Part of the
+  documentation still describes only commit-on-read.
+- The documented sink API has no way to write results back to a stream or to persist state;
+  a plugin would have to do both itself.
+- The connectors repository has no release yet. New features need an approved issue first, and
+  delivery guarantees need a design discussion.
+
+**Decided (2026-12-17):** DQStream is an independent project with a broker-independent core.
+Kafka ships first; an Iggy sink built on the same core follows after v0.1.
+`iggy_connector_sdk` was not published on crates.io on 2026-12-17.
+
+## 11. Success Criteria for v0.1
+
+- A new user gets a first result from their own topic within 10 minutes.
+- Restarting the process neither loses nor changes a window result.
+- Memory targets are met and reproducible by others.
+- A new check can be added without touching ingestion or output code.
+
+## 12. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Too little demand | Talk to 4-5 potential users before M3 |
+| Scope creep | Anything outside section 4 waits for after v0.1 |
+| False alarms drive users away | Explicit baselines, consecutive-window rule, replay tests |
+| Single maintainer | Contributor-friendly design, documented decisions |
+| Existing tools cover the need | Stay focused on lightweight drift monitoring; review alternatives before each release |
+| Name confusion with similar projects | Check the name before v0.1.0 |

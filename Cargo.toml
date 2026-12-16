@@ -11,6 +11,7 @@ members = [
     "core/output",
     "core/server",
     "tools/kafka_publisher",
+    "tools/xtask",
 ]
 resolver = "2"
 
@@ -18,12 +19,12 @@ resolver = "2"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
-repository = "https://github.com/user/dqstream"
+repository = "https://github.com/cetingokhan/dqstream"
 
 [workspace.dependencies]
-# Async runtime
-tokio = { version = "1", features = ["full"] }
-tokio-util = { version = "0.7", features = ["rt"] }
+# Async runtime: enable only the features that are used.
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time"] }
+tokio-util = "0.7"
 
 # Serialization
 serde = { version = "1", features = ["derive"] }
@@ -45,20 +46,23 @@ dotenvy = "0.15"
 # Kafka
 rdkafka = { version = "0.36", features = ["cmake-build", "tokio"] }
 
-# Apache Arrow
-arrow = { version = "53", features = ["prettyprint"] }
-arrow-flight = { version = "53" }
-
-# RocksDB
-rocksdb = "0.22"
-
 # Internal crates
 dqstream_common = { path = "core/common" }
 dqstream_ingestion = { path = "core/ingestion" }
-dqstream_processor = { path = "core/processor" }
-dqstream_checks = { path = "core/checks" }
 dqstream_state = { path = "core/state" }
-dqstream_output = { path = "core/output" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
 
 [profile.release]
 lto = true
