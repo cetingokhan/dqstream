@@ -24,6 +24,9 @@ pub trait RecordHandler: Send {
 
 /// Reads records from a stream.
 pub trait Source: Send {
+    /// Name of the topic or stream being read, as results report it.
+    fn stream(&self) -> &str;
+
     /// Hands up to `max` records to `handler` and returns how many there were.
     ///
     /// Waits a bounded time for the first record and returns `Ok(0)` if none arrives.

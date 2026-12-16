@@ -59,23 +59,20 @@ pub struct SourceConfig {
 }
 
 /// Where to publish check results.
+///
+/// Like a source, the settings belong to the provider of `kind`.
 #[derive(Debug, Deserialize, Serialize, Clone)]
-#[serde(deny_unknown_fields)]
 pub struct SinkConfig {
-    /// Sink type: `"kafka"`, `"redis_stream"`, `"iggy"`, `"flight"`, `"pubsub"`.
+    /// Sink type offered by a provider, for example `"kafka"`.
     pub kind: String,
-    /// Broker connection string.
-    pub connection: String,
-    /// Output topic, stream key, or Flight endpoint.
-    pub topic: String,
+    #[serde(flatten)]
+    pub settings: serde_yaml::Mapping,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ProcessingConfig {
-    /// Number of messages to accumulate before running windowed checks
-    /// (e.g. PSI, `null_ratio`, outlier). Per-message checks (e.g. schema)
-    /// run immediately on every message regardless of this setting.
+    /// Number of records in a window; each partition counts its own.
     pub window_size: usize,
 }
 
@@ -109,13 +106,15 @@ pub struct TargetConfig {
 
 /// An entry in a target's `checks` list.
 ///
-/// `kind` selects the check implementation (e.g. "psi", "schema", "`null_ratio`").
-/// `config` carries check-specific parameters as an opaque YAML value that the
-/// check factory deserializes into the concrete config struct.
+/// `kind` selects a check offered by a provider, for example `null_ratio`.
+/// `config` holds that check's own settings, which the check validates.
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct CheckEntry {
     pub kind: String,
+    /// Unique per field; defaults to `kind`.
+    #[serde(default)]
+    pub name: Option<String>,
     #[serde(default = "default_check_config")]
     pub config: serde_yaml::Value,
 }

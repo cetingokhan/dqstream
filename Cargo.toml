@@ -5,10 +5,10 @@
 members = [
     "sdk",
     "core/processor",
-    "core/checks",
     "core/state",
     "core/server",
     "providers/kafka",
+    "providers/standard",
     "bin/dqstream",
     "tools/kafka_publisher",
     "tools/xtask",
@@ -25,6 +25,10 @@ repository = "https://github.com/cetingokhan/dqstream"
 # Async runtime: enable only the features that are used.
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time"] }
 tokio-util = "0.7"
+
+# Timestamps and hashing
+jiff = "1"
+sha2 = "0.10"
 
 # Serialization
 serde = { version = "1", features = ["derive"] }
@@ -50,7 +54,8 @@ rdkafka = { version = "0.36", features = ["cmake-build", "tokio"] }
 dqstream_sdk = { path = "sdk" }
 dqstream_server = { path = "core/server" }
 dqstream_provider_kafka = { path = "providers/kafka" }
-dqstream_state = { path = "core/state" }
+dqstream_processor = { path = "core/processor" }
+dqstream_provider_standard = { path = "providers/standard" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

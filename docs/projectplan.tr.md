@@ -116,12 +116,12 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 - [x] Broker bağımlılığı olmayan çekirdek kütüphane sınırı
 - [x] Kafka'yı kendi provider'ına taşı
 - [ ] Dosya kaynağı ve çıkışı olan standart provider
-- [ ] Artımlı kontrol API'si
-- [ ] `json_root` ile çıkarma
-- [ ] Partition bazlı pencerelerle `null_ratio`
-- [ ] Kafka çıkışı ve sonuç topic'i
-- [ ] Yayından sonra offset commit
-- [ ] Gerçek Kafka broker'ı ile entegrasyon testi
+- [x] Artımlı kontrol API'si
+- [x] `json_root` ile çıkarma
+- [x] Partition bazlı pencerelerle `null_ratio`
+- [x] Kafka çıkışı ve sonuç topic'i
+- [x] Yayından sonra offset commit
+- [x] Gerçek Kafka broker'ı ile entegrasyon testi
 - [ ] Benchmark'lar ve ilk bellek/hız ölçümü
 
 ### M2 - Güven

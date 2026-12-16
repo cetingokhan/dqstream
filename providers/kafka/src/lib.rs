@@ -4,5 +4,7 @@
 //! The Kafka provider. Everything that needs `librdkafka` lives here.
 
 mod kafka;
+mod output;
 
 pub use kafka::{KafkaProvider, KafkaSource, KafkaSourceConfig};
+pub use output::{KafkaOutput, KafkaOutputConfig};

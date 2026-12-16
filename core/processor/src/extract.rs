@@ -1,0 +1,316 @@
+// Licensed under the Apache License, Version 2.0
+// See LICENSE file for details.
+
+//! Reads fields of a JSON record without building a tree and, once warm, without allocating.
+
+use std::{fmt, ops::Range};
+
+use dqstream_sdk::{Error, Value};
+use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+
+/// What was found at one path. Text is kept as a range, so the buffer can be reused.
+#[derive(Debug, Clone, Default)]
+enum Slot {
+    #[default]
+    Missing,
+    Null,
+    Bool(bool),
+    Number(f64),
+    /// Range of the payload.
+    Text(Range<usize>),
+    /// Range of the buffer for strings that had to be unescaped.
+    Unescaped(Range<usize>),
+    Composite,
+}
+
+/// The configured paths, merged into one tree so that a record is parsed once.
+#[derive(Debug, Default)]
+struct Node {
+    slots: Vec<usize>,
+    children: Vec<(String, Node)>,
+}
+
+impl Node {
+    fn child(&mut self, name: &str) -> &mut Node {
+        let at = self.children.iter().position(|(n, _)| n == name);
+        let at = at.unwrap_or_else(|| {
+            self.children.push((name.to_string(), Node::default()));
+            self.children.len() - 1
+        });
+        &mut self.children[at].1
+    }
+}
+
+/// Extracts a fixed set of `$.a.b` paths from records.
+#[derive(Debug)]
+pub struct Extractor {
+    root: Node,
+    slots: Vec<Slot>,
+    unescaped: String,
+}
+
+impl Extractor {
+    /// Builds an extractor; values are later asked for by the position of their path.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Config`] if a path is not `$.` followed by keys separated by dots.
+    pub fn new<'a>(paths: impl IntoIterator<Item = &'a str>) -> Result<Self, Error> {
+        let mut root = Node::default();
+        let mut count = 0;
+        for path in paths {
+            let keys = path
+                .strip_prefix("$.")
+                .filter(|rest| rest.split('.').all(|key| !key.is_empty() && !key.contains('[')))
+                .ok_or_else(|| {
+                    Error::Config(format!(
+                        "'{path}' is not a json_root rule; write object keys, as in $.payload.amount"
+                    ))
+                })?;
+            keys.split('.')
+                .fold(&mut root, |node, key| node.child(key))
+                .slots
+                .push(count);
+            count += 1;
+        }
+        Ok(Self {
+            root,
+            slots: vec![Slot::Missing; count],
+            unescaped: String::new(),
+        })
+    }
+
+    /// Reads one record. Returns `false` if it is not valid JSON.
+    pub fn extract(&mut self, payload: &[u8]) -> bool {
+        self.slots.fill(Slot::Missing);
+        self.unescaped.clear();
+        let mut json = serde_json::Deserializer::from_slice(payload);
+        let capture = Capture {
+            node: &self.root,
+            payload,
+            slots: &mut self.slots,
+            unescaped: &mut self.unescaped,
+        };
+        capture.deserialize(&mut json).is_ok() && json.end().is_ok()
+    }
+
+    /// The value of the path at `index` in the record last given to [`Extractor::extract`].
+    #[must_use]
+    pub fn value<'a>(&'a self, index: usize, payload: &'a [u8]) -> Value<'a> {
+        match self.slots.get(index) {
+            None | Some(Slot::Missing) => Value::Missing,
+            Some(Slot::Null) => Value::Null,
+            Some(Slot::Bool(b)) => Value::Bool(*b),
+            Some(Slot::Number(n)) => Value::Number(*n),
+            Some(Slot::Text(range)) => payload
+                .get(range.clone())
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .map_or(Value::Missing, Value::Text),
+            Some(Slot::Unescaped(range)) => self
+                .unescaped
+                .get(range.clone())
+                .map_or(Value::Missing, Value::Text),
+            Some(Slot::Composite) => Value::Composite,
+        }
+    }
+}
+
+/// Walks one JSON value and notes what the paths of `node` find in it.
+struct Capture<'n, 's> {
+    node: &'n Node,
+    payload: &'s [u8],
+    slots: &'s mut [Slot],
+    unescaped: &'s mut String,
+}
+
+impl Capture<'_, '_> {
+    fn set(&mut self, found: &Slot) {
+        for &slot in &self.node.slots {
+            self.slots[slot] = found.clone();
+        }
+    }
+}
+
+impl<'de> DeserializeSeed<'de> for Capture<'_, '_> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Capture<'_, '_> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a JSON value")
+    }
+
+    fn visit_unit<E>(mut self) -> Result<(), E> {
+        self.set(&Slot::Null);
+        Ok(())
+    }
+
+    fn visit_bool<E>(mut self, value: bool) -> Result<(), E> {
+        self.set(&Slot::Bool(value));
+        Ok(())
+    }
+
+    #[expect(clippy::cast_precision_loss, reason = "checks compare numbers as f64")]
+    fn visit_i64<E>(mut self, value: i64) -> Result<(), E> {
+        self.set(&Slot::Number(value as f64));
+        Ok(())
+    }
+
+    #[expect(clippy::cast_precision_loss, reason = "checks compare numbers as f64")]
+    fn visit_u64<E>(mut self, value: u64) -> Result<(), E> {
+        self.set(&Slot::Number(value as f64));
+        Ok(())
+    }
+
+    fn visit_f64<E>(mut self, value: f64) -> Result<(), E> {
+        self.set(&Slot::Number(value));
+        Ok(())
+    }
+
+    fn visit_borrowed_str<E>(mut self, value: &'de str) -> Result<(), E> {
+        // The string is a part of the payload, so its place in it says where to find it again.
+        let start = value.as_ptr() as usize - self.payload.as_ptr() as usize;
+        self.set(&Slot::Text(start..start + value.len()));
+        Ok(())
+    }
+
+    fn visit_str<E>(mut self, value: &str) -> Result<(), E> {
+        if !self.node.slots.is_empty() {
+            let start = self.unescaped.len();
+            self.unescaped.push_str(value);
+            self.set(&Slot::Unescaped(start..self.unescaped.len()));
+        }
+        Ok(())
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(mut self, mut list: A) -> Result<(), A::Error> {
+        self.set(&Slot::Composite);
+        while list.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(())
+    }
+
+    fn visit_map<A: MapAccess<'de>>(mut self, mut object: A) -> Result<(), A::Error> {
+        self.set(&Slot::Composite);
+        while let Some(child) = object.next_key_seed(Key(self.node))? {
+            match child {
+                Some(node) => object.next_value_seed(Capture {
+                    node,
+                    payload: self.payload,
+                    slots: &mut *self.slots,
+                    unescaped: &mut *self.unescaped,
+                })?,
+                None => {
+                    object.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Looks an object key up among the children of a node, without copying it.
+struct Key<'n>(&'n Node);
+
+impl<'n, 'de> DeserializeSeed<'de> for Key<'n> {
+    type Value = Option<&'n Node>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_str(self)
+    }
+}
+
+impl<'n> Visitor<'_> for Key<'n> {
+    type Value = Option<&'n Node>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("an object key")
+    }
+
+    fn visit_str<E>(self, key: &str) -> Result<Self::Value, E> {
+        Ok(self
+            .0
+            .children
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, node)| node))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use dqstream_sdk::Value;
+
+    use super::Extractor;
+
+    fn values<'a>(extractor: &'a mut Extractor, payload: &'a [u8], count: usize) -> Vec<Value<'a>> {
+        assert!(extractor.extract(payload));
+        (0..count).map(|i| extractor.value(i, payload)).collect()
+    }
+
+    #[test]
+    fn distinguishes_missing_null_and_types() {
+        let mut extractor = Extractor::new(["$.p.a", "$.p.b", "$.p.c", "$.p.d", "$.p.e", "$.p"])
+            .expect("valid rules");
+        let payload = br#"{"other":[1,{"a":9}],"p":{"a":null,"b":-2,"c":"x","d":[1]}}"#;
+        assert_eq!(
+            values(&mut extractor, payload, 6),
+            [
+                Value::Null,
+                Value::Number(-2.0),
+                Value::Text("x"),
+                Value::Composite,
+                Value::Missing,
+                Value::Composite,
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_escaped_strings_and_keys() {
+        let mut extractor = Extractor::new(["$.name", "$.b"]).expect("valid rules");
+        let payload = br#"{"name":"a\"b","b":true}"#;
+        assert_eq!(
+            values(&mut extractor, payload, 2),
+            [Value::Text("a\"b"), Value::Bool(true)]
+        );
+    }
+
+    #[test]
+    fn a_path_through_a_value_that_is_not_an_object_is_missing() {
+        let mut extractor = Extractor::new(["$.p.a"]).expect("valid rules");
+        for payload in [&br#"{"p":1}"#[..], b"[1,2]", b"7"] {
+            assert_eq!(values(&mut extractor, payload, 1), [Value::Missing]);
+        }
+    }
+
+    #[test]
+    fn nothing_is_left_over_from_the_previous_record() {
+        let mut extractor = Extractor::new(["$.a"]).expect("valid rules");
+        assert_eq!(
+            values(&mut extractor, br#"{"a":1}"#, 1),
+            [Value::Number(1.0)]
+        );
+        assert_eq!(values(&mut extractor, b"{}", 1), [Value::Missing]);
+    }
+
+    #[test]
+    fn reports_invalid_json() {
+        let mut extractor = Extractor::new(["$.a"]).expect("valid rules");
+        for payload in [&b""[..], b"{", br#"{"a":1} x"#, b"\xff"] {
+            assert!(!extractor.extract(payload), "{payload:?}");
+        }
+    }
+
+    #[test]
+    fn rejects_rules_it_cannot_follow() {
+        for rule in ["amount", "$", "$.", "$.a..b", "$.a[0]"] {
+            assert!(Extractor::new([rule]).is_err(), "{rule}");
+        }
+    }
+}
