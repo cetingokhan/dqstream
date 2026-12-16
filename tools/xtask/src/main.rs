@@ -20,6 +20,7 @@ steps:
   test     unit tests
   it       integration tests, which need Kafka (KAFKA_BOOTSTRAP_SERVERS)
   deny     licenses and security advisories (needs cargo-deny)
+  bench    speed and memory measurements, see docs/benchmarks.md
   check    arch, fmt, clippy, test and deny
   all      check and it";
 
@@ -32,6 +33,7 @@ enum Step {
     Test,
     Integration,
     Deny,
+    Bench,
 }
 
 impl Step {
@@ -56,6 +58,14 @@ impl Step {
             // Integration tests are marked `#[ignore]`, so `cargo test` works without Kafka.
             Self::Integration => &["test", "--workspace", "--locked", "--", "--ignored"],
             Self::Deny => &["deny", "check"],
+            Self::Bench => &[
+                "run",
+                "--release",
+                "--locked",
+                "--package",
+                "dqstream_bench",
+                "--",
+            ],
         }
     }
 
@@ -64,7 +74,7 @@ impl Step {
         let mut extra: Vec<&str> = test_args.iter().map(String::as_str).collect();
         match self {
             Self::Test if !extra.is_empty() => extra.insert(0, "--"),
-            Self::Test | Self::Integration => {}
+            Self::Test | Self::Integration | Self::Bench => {}
             Self::Arch | Self::Fmt | Self::Format | Self::Clippy | Self::Deny => extra.clear(),
         }
         extra
@@ -89,6 +99,7 @@ fn parse(args: &[String]) -> Result<(Vec<Step>, &[String]), String> {
             "test" => steps.push(Step::Test),
             "it" => steps.push(Step::Integration),
             "deny" => steps.push(Step::Deny),
+            "bench" => steps.push(Step::Bench),
             "check" => steps.extend(Step::CHECK),
             "all" => {
                 steps.extend(Step::CHECK);
@@ -105,17 +116,29 @@ fn parse(args: &[String]) -> Result<(Vec<Step>, &[String]), String> {
 }
 
 fn run(step: Step, test_args: &[String]) -> Result<(), String> {
-    let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     if step == Step::Arch {
         eprintln!("\n==> architecture check");
         return arch::check(&root);
     }
-    let args = [step.cargo_args(), &step.extra_args(test_args)].concat();
+    if step == Step::Bench {
+        // The benchmarks start the engine, so it has to be there.
+        let build = ["build", "--release", "--locked", "--package", "dqstream"];
+        cargo(&root, step, &build)?;
+    }
+    cargo(
+        &root,
+        step,
+        &[step.cargo_args(), &step.extra_args(test_args)].concat(),
+    )
+}
+
+fn cargo(root: &Path, step: Step, args: &[&str]) -> Result<(), String> {
+    let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
 
     eprintln!("\n==> cargo {}", args.join(" "));
     let status = Command::new(cargo)
-        .args(&args)
+        .args(args)
         .current_dir(root)
         .status()
         .map_err(|e| format!("could not start cargo: {e}"))?;

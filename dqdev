@@ -11,6 +11,7 @@ usage: ./dqdev <command> [-- <test arguments>]
   check          architecture, format, clippy, unit tests, licenses and advisories
   test           unit tests
   it             integration tests against a throwaway Kafka
+  bench          speed and memory measurements against a throwaway Kafka
   arch | fmt | clippy | deny
   format         rewrite files with rustfmt
   hooks          run the checks before every commit in this clone
@@ -57,7 +58,7 @@ command="${1:-help}"
 [ $# -gt 0 ] && shift
 
 case "$command" in
-    all | it)
+    all | it | bench)
         require_docker
         start_kafka
         in_dev cargo xtask "$command" "$@"

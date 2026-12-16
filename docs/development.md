@@ -22,6 +22,7 @@ minutes. Later runs reuse the cached layers and build output.
 | `./dqdev check` | Architecture, format, clippy, unit tests, licenses and advisories |
 | `./dqdev test` | Unit tests; `./dqdev test -- NAME` runs the matching ones |
 | `./dqdev it` | Integration tests against a throwaway Kafka |
+| `./dqdev bench` | [Benchmarks](benchmarks.md) against a throwaway Kafka |
 | `./dqdev arch`, `fmt`, `clippy`, `deny` | One check; `arch` enforces the [extension model](standards.md#extension-model) |
 | `./dqdev format` | Rewrite files with rustfmt |
 | `./dqdev hooks` | Once per clone: run the checks before every commit |

@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
 /// Most records taken from the source before results are published.
-const MAX_BATCH: usize = 1000;
+const MAX_BATCH: usize = 10_000;
 
 /// Waits between attempts to publish: doubling from the first to the second.
 const RETRY: (Duration, Duration) = (Duration::from_millis(500), Duration::from_secs(30));

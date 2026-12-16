@@ -1,0 +1,104 @@
+// Licensed under the Apache License, Version 2.0
+// See LICENSE file for details.
+
+//! A whole pipeline with no external system: a file in, a file out, and a restart in between.
+
+use std::{fmt::Write as _, fs, path::Path, time::Duration};
+
+use dqstream_provider_standard::StandardProvider;
+use dqstream_server::{Engine, config::PipelinesFile};
+use tokio_util::sync::CancellationToken;
+
+/// Runs the pipeline until `count` results are in the output file, and returns them.
+async fn run(directory: &Path, count: usize) -> Vec<serde_json::Value> {
+    let path = |name: &str| directory.join(name).display().to_string();
+    let file: PipelinesFile = serde_yaml::from_str(&format!(
+        r"
+version: 1
+pipelines:
+  - name: files
+    source: {{ kind: file, path: '{input}', position_file: '{position}' }}
+    sink: {{ kind: file, path: '{output}' }}
+    processing: {{ window_size: 10 }}
+    targets:
+      - field: amount
+        extract: {{ mode: json_root, rule: $.amount }}
+        checks: [{{ kind: null_ratio, config: {{ max_null_ratio: 0.1 }} }}]
+",
+        input = path("in.ndjson"),
+        position = path("position"),
+        output = path("out.ndjson"),
+    ))
+    .expect("a pipeline file");
+
+    let engine = Engine::builder()
+        .provider(&StandardProvider)
+        .build()
+        .expect("an engine");
+    let cancel = CancellationToken::new();
+    let running = engine.start(&file, &cancel).expect("the pipeline starts");
+
+    let results = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let text = fs::read_to_string(directory.join("out.ndjson")).unwrap_or_default();
+            let complete = text.ends_with('\n').then(|| text.lines().count());
+            if complete.is_some_and(|lines| lines >= count) {
+                return text;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the results are written");
+
+    cancel.cancel();
+    for (name, handle) in running {
+        assert!(handle.await.expect("no panic").is_ok(), "{name}");
+    }
+    results
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("JSON"))
+        .collect()
+}
+
+fn append(directory: &Path, numbers: std::ops::Range<u32>) {
+    let mut lines = fs::read_to_string(directory.join("in.ndjson")).unwrap_or_default();
+    for number in numbers {
+        let amount = if number % 5 == 0 { "null" } else { "1" };
+        writeln!(lines, "{{\"amount\":{amount}}}").expect("a line");
+    }
+    fs::write(directory.join("in.ndjson"), lines).expect("written");
+}
+
+#[tokio::test]
+async fn checks_a_file_and_continues_after_a_restart() {
+    let directory = std::env::temp_dir().join(format!("dqstream-files-{}", std::process::id()));
+    fs::create_dir_all(&directory).expect("a temporary directory");
+    let windows = |results: &[serde_json::Value]| -> Vec<(String, f64)> {
+        results
+            .iter()
+            .map(|result| {
+                (
+                    result["window"]["first_position"]
+                        .as_str()
+                        .expect("a position")
+                        .to_string(),
+                    result["observed"].as_f64().expect("a ratio"),
+                )
+            })
+            .collect()
+    };
+
+    append(&directory, 0..25);
+    let first = run(&directory, 2).await;
+    assert_eq!(windows(&first), [("0".into(), 0.2), ("10".into(), 0.2)]);
+
+    append(&directory, 25..30);
+    let all = run(&directory, 3).await;
+    assert_eq!(
+        windows(&all),
+        [("0".into(), 0.2), ("10".into(), 0.2), ("20".into(), 0.2)]
+    );
+
+    fs::remove_dir_all(&directory).expect("cleanup");
+}
