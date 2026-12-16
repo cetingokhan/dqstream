@@ -3,16 +3,17 @@
 
 //! Assembles the providers, starts the pipelines and runs until told to stop.
 
-use std::process::ExitCode;
+use std::{process::ExitCode, sync::Arc};
 
-use dqstream_sdk::{Error, Provider, Registry, Settings, Source};
+use dqstream_processor::{CheckSpec, Processor, TargetSpec};
+use dqstream_sdk::{Error, Output, Provider, Registry, Settings, Source};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
 
 use crate::{
     bootstrap,
-    config::{PipelineConfig, PipelinesFile},
+    config::{ExtractMode, PipelineConfig, PipelinesFile},
     pipeline::PipelineRunner,
 };
 
@@ -46,7 +47,7 @@ impl EngineBuilder {
         match self.error {
             Some(error) => Err(error),
             None => Ok(Engine {
-                registry: self.registry,
+                registry: Arc::new(self.registry),
             }),
         }
     }
@@ -79,7 +80,15 @@ impl EngineBuilder {
 /// A running or startable set of providers.
 #[derive(Debug)]
 pub struct Engine {
-    registry: Registry,
+    registry: Arc<Registry>,
+}
+
+/// The parts of one pipeline.
+struct Parts {
+    name: String,
+    source: Box<dyn Source>,
+    output: Box<dyn Output>,
+    processor: Processor,
 }
 
 /// A started pipeline: its name and the task that runs it.
@@ -91,49 +100,93 @@ impl Engine {
         EngineBuilder::default()
     }
 
-    /// Creates every source, then starts one task per pipeline on the current Tokio runtime.
+    /// Builds every pipeline, then starts one task for each on the current Tokio runtime.
     ///
-    /// A pipeline whose source cannot be reached is skipped and logged.
+    /// A pipeline whose broker client cannot be created is skipped and logged.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Config`] without starting anything if a pipeline has an unknown source
-    /// kind or invalid settings.
+    /// Returns [`Error::Config`] without starting anything if a pipeline names a kind that no
+    /// provider offers, has settings that are refused or a rule that cannot be followed.
     pub fn start(
         &self,
-        file: PipelinesFile,
+        file: &PipelinesFile,
         cancel: &CancellationToken,
     ) -> Result<Vec<Running>, Error> {
-        let mut sources = Vec::new();
-        for pipeline in file.pipelines {
-            match self.source_of(&pipeline) {
-                Ok(source) => sources.push((pipeline, source)),
+        let mut pipelines = Vec::new();
+        for config in &file.pipelines {
+            match self.assemble(config) {
+                Ok(parts) => pipelines.push(parts),
                 Err(Error::Config(e)) => {
-                    return Err(Error::Config(format!("Pipeline '{}': {e}", pipeline.name)));
+                    return Err(Error::Config(format!("Pipeline '{}': {e}", config.name)));
                 }
                 Err(e) => {
-                    error!(pipeline = %pipeline.name, error = %e,
-                           "Failed to create the source — pipeline skipped");
+                    error!(pipeline = %config.name, error = %e,
+                           "Failed to create the pipeline — skipped");
                 }
             }
         }
 
-        Ok(sources
+        Ok(pipelines
             .into_iter()
-            .map(|(pipeline, source)| {
-                let name = pipeline.name.clone();
-                info!(pipeline = %name, kind = %pipeline.source.kind, "Spawning pipeline");
-                let mut runner = PipelineRunner::new(pipeline, source, cancel.child_token());
+            .map(|parts| {
+                let name = parts.name.clone();
+                info!(pipeline = %name, "Spawning pipeline");
+                let mut runner = PipelineRunner::new(
+                    parts.name,
+                    parts.source,
+                    parts.output,
+                    parts.processor,
+                    cancel.child_token(),
+                );
                 (name, tokio::spawn(async move { runner.run().await }))
             })
             .collect())
     }
 
-    fn source_of(&self, pipeline: &PipelineConfig) -> Result<Box<dyn Source>, Error> {
-        let settings = serde_json::to_value(&pipeline.source.settings)
-            .map_err(|e| Error::Config(format!("source settings: {e}")))?;
-        self.registry
-            .create_source(&pipeline.source.kind, &Settings::new(settings))
+    fn assemble(&self, config: &PipelineConfig) -> Result<Parts, Error> {
+        let source = self
+            .registry
+            .create_source(&config.source.kind, &settings(&config.source.settings)?)?;
+        let output = self
+            .registry
+            .create_output(&config.sink.kind, &settings(&config.sink.settings)?)?;
+
+        let mut targets = Vec::new();
+        for target in &config.targets {
+            if !matches!(target.extract.mode, ExtractMode::JsonRoot) {
+                return Err(Error::Config(format!(
+                    "field '{}': only the json_root extract mode is supported",
+                    target.field
+                )));
+            }
+            let mut checks = Vec::new();
+            for entry in &target.checks {
+                let registry = Arc::clone(&self.registry);
+                let kind = entry.kind.clone();
+                let own = settings(&entry.config)?;
+                checks.push(CheckSpec {
+                    name: entry.name.clone().unwrap_or_else(|| entry.kind.clone()),
+                    kind: entry.kind.clone(),
+                    build: Box::new(move || registry.create_check(&kind, &own)),
+                });
+            }
+            targets.push(TargetSpec {
+                field: target.field.clone(),
+                path: target.extract.rule.clone(),
+                checks,
+            });
+        }
+
+        let window_size = u64::try_from(config.processing.window_size)
+            .map_err(|e| Error::Config(format!("window_size: {e}")))?;
+        let processor = Processor::new(&config.name, source.stream(), window_size, targets)?;
+        Ok(Parts {
+            name: config.name.clone(),
+            source,
+            output,
+            processor,
+        })
     }
 
     async fn run_until_signal(&self) -> Result<(), Error> {
@@ -145,7 +198,7 @@ impl Engine {
 
         // Cancelling this token stops every pipeline.
         let cancel = CancellationToken::new();
-        let running = self.start(file, &cancel)?;
+        let running = self.start(&file, &cancel)?;
 
         if running.is_empty() {
             error!("No pipelines could be started — exiting");
@@ -170,6 +223,13 @@ impl Engine {
         info!("dqstream engine shut down.");
         Ok(())
     }
+}
+
+/// Hands settings to a provider in a form that does not depend on the file format.
+fn settings(value: &impl serde::Serialize) -> Result<Settings, Error> {
+    serde_json::to_value(value)
+        .map(Settings::new)
+        .map_err(|e| Error::Config(format!("settings: {e}")))
 }
 
 /// Resolves on Ctrl+C, or on `SIGTERM`, which container runtimes send to stop a process.

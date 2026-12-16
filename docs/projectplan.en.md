@@ -116,12 +116,12 @@ Reference load: 1 pipeline, 3 partitions, 5 fields, 1 KB messages, 100,000 messa
 - [x] Core library boundary with no broker dependency
 - [x] Move Kafka into its provider
 - [ ] Standard provider with file source and output
-- [ ] Incremental check API
-- [ ] `json_root` extraction
-- [ ] `null_ratio` with per-partition windows
-- [ ] Kafka sink and results topic
-- [ ] Commit offsets after publish
-- [ ] Integration test against a real Kafka broker
+- [x] Incremental check API
+- [x] `json_root` extraction
+- [x] `null_ratio` with per-partition windows
+- [x] Kafka sink and results topic
+- [x] Commit offsets after publish
+- [x] Integration test against a real Kafka broker
 - [ ] Benchmarks and a first memory and throughput measurement
 
 ### M2 - Trust

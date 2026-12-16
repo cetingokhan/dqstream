@@ -6,9 +6,11 @@
 //! Reads messages from Kafka with `rdkafka::StreamConsumer` and lends them to the engine
 //! without copying.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use dqstream_sdk::{BoxFuture, Error, Provider, Record, RecordHandler, Registry, Source};
+
+use crate::KafkaOutput;
 use rdkafka::{
     ClientConfig, Message, Offset, TopicPartitionList,
     consumer::{CommitMode, Consumer, StreamConsumer},
@@ -32,7 +34,7 @@ pub struct KafkaSourceConfig {
     pub group_id: String,
 }
 
-/// Offers the `kafka` source.
+/// Offers the `kafka` source and output.
 #[derive(Debug, Clone, Copy)]
 pub struct KafkaProvider;
 
@@ -44,13 +46,16 @@ impl Provider for KafkaProvider {
     fn register(&self, registry: &mut Registry) -> Result<(), Error> {
         registry.add_source("kafka", |settings| {
             Ok(Box::new(KafkaSource::new(settings.parse()?)?))
+        })?;
+        registry.add_output("kafka", |settings| {
+            Ok(Box::new(KafkaOutput::new(settings.parse()?)?))
         })
     }
 }
 
 /// A Kafka source backed by an `rdkafka` [`StreamConsumer`].
 pub struct KafkaSource {
-    consumer: StreamConsumer,
+    consumer: Arc<StreamConsumer>,
     topic: String,
 }
 
@@ -102,9 +107,13 @@ impl KafkaSource {
         );
 
         Ok(Self {
-            consumer,
+            consumer: Arc::new(consumer),
             topic: config.topic,
         })
+    }
+
+    fn commit_error(&self, error: &rdkafka::error::KafkaError) -> Error {
+        Error::Transient(format!("cannot commit on topic '{}': {error}", self.topic))
     }
 
     /// Lends one message to the handler; the payload stays in the buffer of `librdkafka`.
@@ -135,6 +144,10 @@ impl KafkaSource {
 }
 
 impl Source for KafkaSource {
+    fn stream(&self) -> &str {
+        &self.topic
+    }
+
     fn poll<'a>(
         &'a mut self,
         max: usize,
@@ -175,10 +188,13 @@ impl Source for KafkaSource {
             let mut offsets = TopicPartitionList::new();
             offsets
                 .add_partition_offset(&self.topic, partition, Offset::Offset(next))
-                .and_then(|()| self.consumer.commit(&offsets, CommitMode::Async))
-                .map_err(|e| {
-                    Error::Transient(format!("cannot commit on topic '{}': {e}", self.topic))
-                })
+                .map_err(|e| self.commit_error(&e))?;
+            // Waits for the broker, so that a restart does not read the window again.
+            let consumer = Arc::clone(&self.consumer);
+            tokio::task::spawn_blocking(move || consumer.commit(&offsets, CommitMode::Sync))
+                .await
+                .map_err(|e| Error::Permanent(format!("the commit task failed: {e}")))?
+                .map_err(|e| self.commit_error(&e))
         })
     }
 }

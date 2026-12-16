@@ -1,12 +1,17 @@
 [package]
 name = "dqstream_processor"
-description = "Arrow conversion, schema validation and sorting for dqstream"
+description = "Windows, field extraction and checks, with no broker or async dependency"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [dependencies]
+dqstream_sdk = { workspace = true }
+jiff = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
 
 [lints]
 workspace = true

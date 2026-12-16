@@ -6,8 +6,12 @@
 use std::process::ExitCode;
 
 use dqstream_provider_kafka::KafkaProvider;
+use dqstream_provider_standard::StandardProvider;
 use dqstream_server::Engine;
 
 fn main() -> ExitCode {
-    Engine::builder().provider(&KafkaProvider).run()
+    Engine::builder()
+        .provider(&StandardProvider)
+        .provider(&KafkaProvider)
+        .run()
 }

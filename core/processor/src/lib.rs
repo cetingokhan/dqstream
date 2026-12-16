@@ -1,7 +1,11 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
-//! Field extraction and type normalization.
-//!
-//! Turns raw message payloads into the typed values that checks consume.
-//! Nothing is implemented yet.
+//! The broker independent core: reads the configured fields of each record, counts records into
+//! a window per lane and feeds the checks. Records are never kept.
+
+mod extract;
+mod window;
+
+pub use extract::Extractor;
+pub use window::{CheckBuilder, CheckSpec, ClosedWindow, Processor, TargetSpec, result_id};

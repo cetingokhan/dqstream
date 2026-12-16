@@ -2,9 +2,9 @@
 
 A memory-efficient **data quality and drift monitor for Kafka**, written in Rust.
 
-> **Status: early development. DQStream does not run any quality check yet.**
-> Today it loads pipeline definitions, consumes the configured Kafka topics and counts windows.
-> The [plan](docs/projectplan.en.md) ([Türkçe](docs/projectplan.tr.md)) describes where it is going.
+> **Status: early development.** One check works end to end: `null_ratio` on JSON fields, per
+> partition window, with results published to a Kafka topic. The [plan](docs/projectplan.en.md)
+> ([Türkçe](docs/projectplan.tr.md)) describes where it is going.
 
 ## Goal
 
@@ -16,13 +16,13 @@ bounded, measured and published.
 
 | Area | State |
 |---|---|
-| Kafka source, several isolated pipelines | Works |
-| Graceful shutdown on Ctrl+C and `SIGTERM` | Works |
+| Kafka source and result topic, several pipelines | Works |
+| `json_root` field extraction, without building a document tree | Works |
+| `null_ratio` check over count windows per partition | Works |
+| Offsets committed only after results are published (at-least-once) | Works |
+| Your own sources, checks and outputs, compiled in | Works, interfaces may change |
 | YAML configuration | Partly validated |
-| Field extraction, checks, baselines | Not implemented |
-| Result sink | Not implemented |
-
-Offsets are not committed yet, so every start reads the topic from the beginning.
+| Other checks, time windows, baselines, alerts, TLS/SASL | Not implemented |
 
 ## Getting started
 
@@ -72,13 +72,13 @@ pipelines:
       connection: "localhost:9092"
       topic: "orders"
       group_id: "dqstream-orders"
-    sink:                      # read, not used yet
+    sink:
       kind: kafka
       connection: "localhost:9092"
       topic: "dqstream-orders-results"
     processing:
-      window_size: 1000
-    targets:                   # read, not used yet
+      window_size: 1000        # records per partition
+    targets:
       - field: "amount"
         extract:
           mode: json_root
@@ -88,6 +88,9 @@ pipelines:
             config:
               max_null_ratio: 0.05
 ```
+
+Each completed window produces one result per check on the sink topic, in the format of the
+[result contract](docs/contracts.md).
 
 ### Test publisher
 
@@ -107,8 +110,8 @@ The `kafka-publisher` service is configured in `docker-compose.yml`.
 |---|---|
 | `sdk` | The interfaces providers implement, and the result type |
 | `providers/kafka` | The Kafka provider |
-| `core/processor` | Field extraction (empty) |
-| `core/checks` | Quality checks (empty) |
+| `providers/standard` | The built-in checks |
+| `core/processor` | Windows and field extraction, without broker or async code |
 | `core/state` | Persistent state (types only) |
 | `core/server` | The engine |
 | `bin/dqstream` | The `dqstream` binary: engine and official providers |
