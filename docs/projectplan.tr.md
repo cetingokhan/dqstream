@@ -111,7 +111,7 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 - [ ] Apache Magpie'yi benimse (kurulumunu bakımcı çalıştırır)
 
 ### M1 - Uçtan uca ince dilim
-- [ ] Dışa açık sözleşmeleri tanımla: sonuç mesajı şeması, konfigürasyon sürümü
+- [x] Açık sözleşmeler: sonuç mesajı şeması, konfigürasyon sürümü ([sözleşmeler](contracts.md))
 - [ ] Provider SDK'sı ve kayıt mekanizması
 - [ ] Broker bağımlılığı olmayan çekirdek kütüphane sınırı
 - [ ] Kafka'yı kendi provider'ına taşı

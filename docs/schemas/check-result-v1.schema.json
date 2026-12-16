@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cetingokhan/dqstream/blob/main/docs/schemas/check-result-v1.schema.json",
+  "title": "DQStream check result, version 1",
+  "description": "The outcome of one check on one field over one window.",
+  "type": "object",
+  "required": ["schema_version", "id", "pipeline", "window", "target", "check", "status", "severity", "records", "message"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "pipeline": { "$ref": "#/$defs/name" },
+    "window": {
+      "type": "object",
+      "required": ["stream", "lane", "first_position", "last_position", "record_count", "close_reason"],
+      "properties": {
+        "stream": { "$ref": "#/$defs/name" },
+        "lane": { "type": "integer", "minimum": 0 },
+        "first_position": { "$ref": "#/$defs/position" },
+        "last_position": { "$ref": "#/$defs/position" },
+        "record_count": { "type": "integer", "minimum": 1 },
+        "start_time": { "type": ["string", "null"], "format": "date-time" },
+        "end_time": { "type": ["string", "null"], "format": "date-time" },
+        "close_reason": { "enum": ["count", "duration", "idle"] }
+      }
+    },
+    "target": { "$ref": "#/$defs/name" },
+    "check": {
+      "type": "object",
+      "required": ["name", "kind"],
+      "properties": {
+        "name": { "$ref": "#/$defs/name" },
+        "kind": { "$ref": "#/$defs/name" }
+      }
+    },
+    "status": { "enum": ["passed", "failed", "error"] },
+    "severity": { "enum": ["info", "warning", "critical"] },
+    "observed": { "type": ["number", "null"] },
+    "threshold": { "type": ["number", "null"] },
+    "records": {
+      "type": "object",
+      "required": ["evaluated", "malformed"],
+      "properties": {
+        "evaluated": { "type": "integer", "minimum": 0 },
+        "malformed": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "message": { "type": "string" },
+    "details": { "type": "object" }
+  },
+  "$defs": {
+    "name": { "type": "string", "minLength": 1, "pattern": "^[^\\u0000-\\u001f]+$" },
+    "position": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,38})$" }
+  }
+}

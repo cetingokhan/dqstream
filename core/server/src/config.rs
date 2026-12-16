@@ -29,6 +29,8 @@ impl Default for AppConfig {
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct PipelinesFile {
+    /// Version of the file format, see `docs/contracts.md`.
+    pub version: u32,
     pub pipelines: Vec<PipelineConfig>,
 }
 
@@ -124,6 +126,9 @@ pub struct CheckEntry {
 fn default_check_config() -> serde_yaml::Value {
     serde_yaml::Value::Mapping(serde_yaml::Mapping::new())
 }
+
+/// The pipeline file format this build reads.
+pub const CONFIG_VERSION: u32 = 1;
 
 /// Source `kind` values that have a concrete [`dqstream_ingestion`] implementation.
 pub const SUPPORTED_SOURCE_KINDS: &[&str] = &["kafka"];

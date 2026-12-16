@@ -1,0 +1,154 @@
+# Public contracts
+
+What other systems may rely on: the result message and the configuration version. Both are at
+version 1. **Until v0.1.0 is released they may still change.**
+
+## Result message
+
+One JSON object per check, per field, per window, described by
+[check-result-v1.schema.json](schemas/check-result-v1.schema.json).
+
+| Field | Meaning |
+|---|---|
+| `schema_version` | `1` |
+| `id` | Deterministic, see [Result ID](#result-id) |
+| `pipeline` | Pipeline name from the configuration |
+| `window.stream` | Topic or stream that was read |
+| `window.lane` | Ordered part of the stream; a Kafka partition |
+| `window.first_position`, `last_position` | Offsets covered, inclusive, as decimal strings |
+| `window.record_count` | Records in the window |
+| `window.start_time`, `end_time` | Record timestamps in UTC (RFC 3339), or null if the source has none |
+| `window.close_reason` | `count`, `duration` or `idle` |
+| `target` | The configured field |
+| `check.name`, `check.kind` | The check; `name` is unique per field and defaults to `kind` |
+| `status` | `passed`, `failed`, or `error` when the check could not decide |
+| `severity` | `info`, `warning` or `critical` |
+| `observed`, `threshold` | The measured value and the limit, when the check has them |
+| `records.evaluated`, `malformed` | Records the check looked at, and records that could not be read |
+| `message` | One sentence for people; do not parse it |
+| `details` | Extra information of the check; its content is not part of the contract |
+
+Positions are strings because some brokers use numbers that JSON cannot hold exactly.
+A result never contains record payloads or field values.
+
+### Examples
+
+```json
+{
+  "schema_version": 1,
+  "id": "cc1f37ef8b3c25f4cda7ec014ccf25d065816cc433ba2b5efa0ef3a56ec5a1e6",
+  "pipeline": "orders-quality",
+  "window": {
+    "stream": "orders",
+    "lane": 0,
+    "first_position": "1000",
+    "last_position": "1999",
+    "record_count": 1000,
+    "start_time": "2026-12-17T10:00:00Z",
+    "end_time": "2026-12-17T10:01:12Z",
+    "close_reason": "count"
+  },
+  "target": "amount",
+  "check": { "name": "null_ratio", "kind": "null_ratio" },
+  "status": "passed",
+  "severity": "info",
+  "observed": 0.01,
+  "threshold": 0.05,
+  "records": { "evaluated": 1000, "malformed": 0 },
+  "message": "null ratio 0.01 is within 0.05"
+}
+```
+
+```json
+{
+  "schema_version": 1,
+  "id": "b9cf4690d2bcef010c94a5e3f0192b434fadb273de5ca78d3691b46e22f45103",
+  "pipeline": "orders-quality",
+  "window": {
+    "stream": "orders",
+    "lane": 0,
+    "first_position": "2000",
+    "last_position": "2999",
+    "record_count": 1000,
+    "start_time": "2026-12-17T10:01:12Z",
+    "end_time": "2026-12-17T10:02:30Z",
+    "close_reason": "count"
+  },
+  "target": "amount",
+  "check": { "name": "null_ratio", "kind": "null_ratio" },
+  "status": "failed",
+  "severity": "warning",
+  "observed": 0.12,
+  "threshold": 0.05,
+  "records": { "evaluated": 998, "malformed": 2 },
+  "message": "null ratio 0.12 is above 0.05"
+}
+```
+
+```json
+{
+  "schema_version": 1,
+  "id": "13e84633bbe6574008b4b6929cd4c4dca4514b89d73ce7e4c3df18d6cbe5c7b7",
+  "pipeline": "orders-quality",
+  "window": {
+    "stream": "orders",
+    "lane": 0,
+    "first_position": "3000",
+    "last_position": "3999",
+    "record_count": 1000,
+    "start_time": null,
+    "end_time": null,
+    "close_reason": "idle"
+  },
+  "target": "amount",
+  "check": { "name": "null_ratio", "kind": "null_ratio" },
+  "status": "error",
+  "severity": "critical",
+  "observed": null,
+  "threshold": 0.05,
+  "records": { "evaluated": 0, "malformed": 1000 },
+  "message": "no record in the window could be read"
+}
+```
+
+### Result ID
+
+Delivery is at-least-once, so a consumer can receive a result twice and removes duplicates by `id`.
+It is the lowercase hexadecimal SHA-256 of these UTF-8 strings joined by the byte `0x1F`:
+
+```
+"dqstream.result.v1", pipeline, stream, lane, first_position, last_position, target, check.name
+```
+
+The first example is the hash of
+`dqstream.result.v1␟orders-quality␟orders␟0␟1000␟1999␟amount␟null_ratio`. Names therefore must not
+contain control characters.
+
+The ID identifies a window and a check, not the settings: changing a threshold and reading the same
+records again gives the same ID. A window closed because it was idle can cover different records
+on replay, and then has a different ID.
+
+### Compatibility
+
+Within version 1:
+
+- **Allowed:** adding an optional field, or adding keys inside `details`. Consumers must ignore
+  fields they do not know.
+- **Needs version 2:** removing or renaming a field, changing its type or meaning, adding a value to
+  `status`, `severity` or `close_reason`, or changing how `id` is computed.
+
+## Configuration version
+
+The pipeline file starts with its version:
+
+```yaml
+version: 1
+pipelines:
+  - name: orders-quality
+    # ...
+```
+
+- A file without `version`, or with a version the binary does not support, is refused at start.
+- Unknown keys are refused.
+- Adding an optional key keeps the version. A change that makes a valid file invalid, or gives it
+  another meaning, needs a new version.
