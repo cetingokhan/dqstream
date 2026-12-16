@@ -67,7 +67,7 @@ cargo xtask it
 - Use a new topic and consumer group per run, so tests do not see each other's data.
 - Wait with a deadline, and print what was seen when it fails.
 
-Examples: `core/ingestion/tests/kafka_source.rs` and `core/server/tests/engine.rs`.
+Examples: `providers/kafka/tests/kafka_source.rs` and `bin/dqstream/tests/engine.rs`.
 
 ## Troubleshooting
 

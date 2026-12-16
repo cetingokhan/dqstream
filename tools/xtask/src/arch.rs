@@ -2,7 +2,7 @@
 // See LICENSE file for details.
 
 //! Checks the extension model of `docs/standards.md`: providers are compiled in,
-//! never loaded at run time.
+//! never loaded at run time, and neither the SDK nor the core depends on one.
 
 use std::{fs, path::Path};
 
@@ -24,9 +24,18 @@ pub(crate) fn check(root: &Path) -> Result<(), String> {
         .and_then(|w| w.get("members"))
         .and_then(Value::as_array)
         .ok_or("Cargo.toml: workspace.members is missing")?;
+    let mut manifests = Vec::new();
     for member in members.iter().filter_map(Value::as_str) {
-        let manifest = read(&root.join(member).join("Cargo.toml"))?;
-        violations.extend(check_member(member, &manifest));
+        manifests.push((member, read(&root.join(member).join("Cargo.toml"))?));
+    }
+    let providers: Vec<&str> = manifests
+        .iter()
+        .filter(|(member, _)| member.starts_with("providers/"))
+        .filter_map(|(_, manifest)| manifest.get("package")?.get("name")?.as_str())
+        .collect();
+    for (member, manifest) in &manifests {
+        violations.extend(check_member(member, manifest));
+        violations.extend(check_dependencies(member, manifest, &providers));
     }
 
     if violations.is_empty() {
@@ -83,11 +92,30 @@ fn check_member(member: &str, manifest: &Table) -> Vec<String> {
     violations
 }
 
+/// The SDK and the core must work with any provider, so they may not know one.
+fn check_dependencies(member: &str, manifest: &Table, providers: &[&str]) -> Vec<String> {
+    if member != "sdk" && !member.starts_with("core/") {
+        return Vec::new();
+    }
+    ["dependencies", "build-dependencies"]
+        .iter()
+        .filter_map(|section| manifest.get(*section)?.as_table())
+        .flatten()
+        .filter_map(|(key, value)| {
+            // A renamed dependency gives the real crate in `package`.
+            let name = value.get("package").and_then(Value::as_str).unwrap_or(key);
+            providers
+                .contains(&name)
+                .then(|| format!("{member}: must not depend on the provider \"{name}\""))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
-    use super::{check, check_member, check_root};
+    use super::{check, check_dependencies, check_member, check_root};
 
     #[test]
     fn this_repository_follows_the_model() {
@@ -109,6 +137,23 @@ mod tests {
     fn a_crate_that_skips_the_workspace_lints_is_rejected() {
         let manifest = "[package]\nname = \"x\"".parse().expect("valid TOML");
         assert_eq!(check_member("providers/x", &manifest).len(), 1);
+    }
+
+    #[test]
+    fn a_core_crate_that_depends_on_a_provider_is_rejected() {
+        let manifest = "[dependencies]\nkafka = { package = \"provider-kafka\", path = \"x\" }"
+            .parse()
+            .expect("valid TOML");
+        let providers = ["provider-kafka"];
+        assert_eq!(
+            check_dependencies("core/server", &manifest, &providers).len(),
+            1
+        );
+        assert_eq!(check_dependencies("sdk", &manifest, &providers).len(), 1);
+        assert_eq!(
+            check_dependencies("bin/dqstream", &manifest, &providers),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

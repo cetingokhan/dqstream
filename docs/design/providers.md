@@ -1,7 +1,8 @@
 # Design: providers
 
 Status: 2026-12-17. The extension model (compiled in) is **accepted** and
-[enforced](../standards.md#extension-model). The interfaces are a sketch; no provider code exists yet.
+[enforced](../standards.md#extension-model). The interfaces now live in [`sdk/`](../../sdk/src/lib.rs),
+which replaces the sketch below wherever they differ.
 
 ## Goal
 
@@ -199,7 +200,7 @@ pipelines:
 | Today | Becomes |
 |---|---|
 | `core/common` | `sdk/`: the traits, types and a conformance test kit |
-| `core/processor`, `core/state`, `core/server` | the engine in `core/` and the `dqstream` binary |
+| `core/processor`, `core/state`, `core/server` | the engine in `core/` and the `dqstream` binary in `bin/` |
 | `core/ingestion`, `core/output` | `providers/kafka/` |
 | `core/checks` | `providers/standard/`: built-in checks, file source and file output |
 

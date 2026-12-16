@@ -3,20 +3,23 @@
 
 //! The per-pipeline consume loop.
 
-use dqstream_common::{DqsError, RawMessage, Source};
+use dqstream_sdk::{Error, Record, RecordHandler, Source};
 use dqstream_state::PipelineState;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
 use crate::config::PipelineConfig;
 
-pub struct PipelineRunner<S: Source> {
-    pub config: PipelineConfig,
-    pub source: S,
-    pub cancel_token: CancellationToken,
+/// Most records taken from the source before the loop looks for a shutdown request again.
+const MAX_BATCH: usize = 1000;
+
+pub struct PipelineRunner {
+    config: PipelineConfig,
+    source: Box<dyn Source>,
+    cancel_token: CancellationToken,
 }
 
-impl<S: Source> std::fmt::Debug for PipelineRunner<S> {
+impl std::fmt::Debug for PipelineRunner {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PipelineRunner")
             .field("pipeline", &self.config.name)
@@ -24,8 +27,50 @@ impl<S: Source> std::fmt::Debug for PipelineRunner<S> {
     }
 }
 
-impl<S: Source> PipelineRunner<S> {
-    pub fn new(config: PipelineConfig, source: S, cancel_token: CancellationToken) -> Self {
+/// Counts records into windows. Records are looked at where they are and never kept.
+struct Windows<'a> {
+    pipeline: &'a str,
+    window_size: usize,
+    state: PipelineState,
+}
+
+impl RecordHandler for Windows<'_> {
+    fn record(&mut self, record: Record<'_>) {
+        // Metadata only: payloads can hold personal data.
+        debug!(
+            pipeline = %self.pipeline,
+            lane     = record.lane,
+            position = %record.position,
+            bytes    = record.payload.len(),
+            "Record received"
+        );
+
+        self.state.messages_processed += 1;
+        self.state.current_window_progress += 1;
+
+        // Checks will observe the configured fields of the record here.
+
+        if self.state.current_window_progress >= self.window_size as u64 {
+            self.state.windows_completed += 1;
+            self.state.current_window_progress = 0;
+            info!(
+                pipeline          = %self.pipeline,
+                window_size       = self.window_size,
+                windows_completed = self.state.windows_completed,
+                messages_total    = self.state.messages_processed,
+                "Window complete — windowed checks will run here"
+            );
+        }
+    }
+}
+
+impl PipelineRunner {
+    #[must_use]
+    pub fn new(
+        config: PipelineConfig,
+        source: Box<dyn Source>,
+        cancel_token: CancellationToken,
+    ) -> Self {
         Self {
             config,
             source,
@@ -33,116 +78,54 @@ impl<S: Source> PipelineRunner<S> {
         }
     }
 
-    /// Start the pipeline stream loop.
+    /// Reads from the source until cancelled.
     ///
     /// # Errors
     ///
     /// Returns the source error that stopped the pipeline.
-    pub async fn run(&self) -> Result<(), DqsError> {
+    pub async fn run(&mut self) -> Result<(), Error> {
         let name = &self.config.name;
         let window_size = self.config.processing.window_size;
+        info!(pipeline = %name, window_size, "Pipeline started");
 
-        info!(
-            pipeline                = %name,
-            source_kind             = %self.source.kind(),
+        let mut windows = Windows {
+            pipeline: name,
             window_size,
-            messages_processed      = 0, // Initial value
-            windows_completed       = 0, // Initial value
-            current_window_progress = 0, // Initial value
-            "Pipeline started"
-        );
-
-        let mut window_buffer: Vec<RawMessage> = Vec::with_capacity(window_size);
-        let mut state = PipelineState {
-            pipeline_name: name.clone(),
-            messages_processed: 0,
-            windows_completed: 0,
-            current_window_progress: 0,
+            state: PipelineState {
+                pipeline_name: name.clone(),
+                ..PipelineState::default()
+            },
         };
 
         loop {
             tokio::select! {
                 biased;
 
-                // ── Graceful shutdown ────────────────────────────────────────────
-                () = self.cancel_token.cancelled() => {
-                    info!(pipeline = %name, "Shutdown signal received, stopping pipeline");
+                () = self.cancel_token.cancelled() => break,
 
-                    if !window_buffer.is_empty() {
-                        warn!(
-                            pipeline      = %name,
-                            buffered_msgs = window_buffer.len(),
-                            window_size,
-                            "Partial window discarded on shutdown"
-                        );
-                    }
-
-                    break;
-                }
-
-                // ── Stream iteration ─────────────────────────────────────────────
-                fetch_result = self.source.fetch_one() => {
-                    match fetch_result {
-                        Err(e) => {
-                            error!(pipeline = %name, error = %e, "Source fetch error — pipeline stopping");
-                            return Err(e);
-                        }
-
-                        Ok(None) => {
-                            debug!(pipeline = %name, "Source idle, polling again");
-                        }
-
-                        Ok(Some(msg)) => {
-                            // Metadata only: payloads can hold personal data.
-                            debug!(
-                                pipeline  = %name,
-                                partition = msg.partition,
-                                offset    = msg.offset,
-                                bytes     = msg.payload.len(),
-                                "Message received"
-                            );
-
-                            // ── Update counters ──────────────────────────────────────
-                            state.messages_processed      += 1;
-                            state.current_window_progress += 1;
-
-                            // ── TODO: Convert layer ──────────────────────────────────
-                            // Extract field values per target rules, run per-message
-                            // checks (e.g. schema) immediately on the extracted value.
-
-                            window_buffer.push(msg);
-
-                            // ── Window complete ──────────────────────────────────────
-                            if window_buffer.len() >= window_size {
-                                state.windows_completed       += 1;
-                                state.current_window_progress  = 0;
-
-                                info!(
-                                    pipeline          = %name,
-                                    window_size,
-                                    windows_completed = state.windows_completed,
-                                    messages_total    = state.messages_processed,
-                                    "Window complete — windowed checks will run here"
-                                );
-
-                                // ── TODO: Windowed checks ────────────────────────────
-                                // Convert window_buffer to columnar format, run
-                                // windowed checks (PSI, null_ratio, outlier),
-                                // merge results, publish to output sink.
-
-                                window_buffer.clear();
-                            }
-
-                        }
+                polled = self.source.poll(MAX_BATCH, &mut windows) => match polled {
+                    Ok(0) => debug!(pipeline = %name, "Source idle, polling again"),
+                    Ok(_) => {}
+                    Err(e) => {
+                        error!(pipeline = %name, error = %e, "Source error — pipeline stopping");
+                        return Err(e);
                     }
                 }
             }
         }
 
+        if windows.state.current_window_progress > 0 {
+            warn!(
+                pipeline      = %name,
+                buffered_msgs = windows.state.current_window_progress,
+                window_size,
+                "Partial window discarded on shutdown"
+            );
+        }
         info!(
             pipeline           = %name,
-            messages_processed = state.messages_processed,
-            windows_completed  = state.windows_completed,
+            messages_processed = windows.state.messages_processed,
+            windows_completed  = windows.state.windows_completed,
             "Pipeline stopped"
         );
         Ok(())

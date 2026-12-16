@@ -1,0 +1,184 @@
+// Licensed under the Apache License, Version 2.0
+// See LICENSE file for details.
+
+//! Kafka source implementation for dqstream.
+//!
+//! Reads messages from Kafka with `rdkafka::StreamConsumer` and lends them to the engine
+//! without copying.
+
+use std::time::Duration;
+
+use dqstream_sdk::{BoxFuture, Error, Provider, Record, RecordHandler, Registry, Source};
+use rdkafka::{
+    ClientConfig, Message, Offset, TopicPartitionList,
+    consumer::{CommitMode, Consumer, StreamConsumer},
+    message::BorrowedMessage,
+};
+use serde::Deserialize;
+use tracing::info;
+
+/// How long [`KafkaSource`] waits for the first message of a poll.
+const POLL_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Settings of a `kind: kafka` source.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KafkaSourceConfig {
+    /// Broker list (e.g. `"localhost:9092"` or `"b1:9092,b2:9092"`).
+    pub connection: String,
+    /// Topic to consume from.
+    pub topic: String,
+    /// Consumer group identifier.
+    pub group_id: String,
+}
+
+/// Offers the `kafka` source.
+#[derive(Debug, Clone, Copy)]
+pub struct KafkaProvider;
+
+impl Provider for KafkaProvider {
+    fn name(&self) -> &'static str {
+        "kafka"
+    }
+
+    fn register(&self, registry: &mut Registry) -> Result<(), Error> {
+        registry.add_source("kafka", |settings| {
+            Ok(Box::new(KafkaSource::new(settings.parse()?)?))
+        })
+    }
+}
+
+/// A Kafka source backed by an `rdkafka` [`StreamConsumer`].
+pub struct KafkaSource {
+    consumer: StreamConsumer,
+    topic: String,
+}
+
+impl std::fmt::Debug for KafkaSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KafkaSource")
+            .field("topic", &self.topic)
+            .finish_non_exhaustive()
+    }
+}
+
+impl KafkaSource {
+    /// Create a new [`KafkaSource`] and subscribe to the configured topic.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Permanent`] if the consumer cannot be created or subscribed.
+    pub fn new(config: KafkaSourceConfig) -> Result<Self, Error> {
+        let consumer: StreamConsumer = ClientConfig::new()
+            .set("bootstrap.servers", &config.connection)
+            .set("group.id", &config.group_id)
+            // Positions are committed by the engine, after it has published the results.
+            .set("enable.auto.commit", "false")
+            // Start from earliest unread offset on first run.
+            .set("auto.offset.reset", "earliest")
+            // Reasonable session/heartbeat timeouts for local dev.
+            .set("session.timeout.ms", "30000")
+            .set("heartbeat.interval.ms", "3000")
+            .create()
+            .map_err(|e| {
+                Error::Permanent(format!(
+                    "Failed to create Kafka consumer for brokers '{}': {e}",
+                    config.connection
+                ))
+            })?;
+
+        consumer.subscribe(&[config.topic.as_str()]).map_err(|e| {
+            Error::Permanent(format!(
+                "Failed to subscribe to Kafka topic '{}': {e}",
+                config.topic
+            ))
+        })?;
+
+        info!(
+            brokers = %config.connection,
+            topic   = %config.topic,
+            group   = %config.group_id,
+            "KafkaSource subscribed"
+        );
+
+        Ok(Self {
+            consumer,
+            topic: config.topic,
+        })
+    }
+
+    /// Lends one message to the handler; the payload stays in the buffer of `librdkafka`.
+    fn hand_over(
+        &self,
+        received: Result<BorrowedMessage<'_>, rdkafka::error::KafkaError>,
+        handler: &mut dyn RecordHandler,
+    ) -> Result<(), Error> {
+        let message = received
+            .map_err(|e| Error::Transient(format!("Kafka error on topic '{}': {e}", self.topic)))?;
+        let (Ok(lane), Ok(position)) = (
+            u32::try_from(message.partition()),
+            u128::try_from(message.offset()),
+        ) else {
+            return Err(Error::Permanent(format!(
+                "Kafka returned a negative partition or offset on topic '{}'",
+                self.topic
+            )));
+        };
+        handler.record(Record {
+            lane,
+            position,
+            timestamp_ms: message.timestamp().to_millis(),
+            payload: message.payload().unwrap_or_default(),
+        });
+        Ok(())
+    }
+}
+
+impl Source for KafkaSource {
+    fn poll<'a>(
+        &'a mut self,
+        max: usize,
+        handler: &'a mut dyn RecordHandler,
+    ) -> BoxFuture<'a, Result<usize, Error>> {
+        Box::pin(async move {
+            if max == 0 {
+                return Ok(0);
+            }
+            match tokio::time::timeout(POLL_TIMEOUT, self.consumer.recv()).await {
+                Err(_idle) => return Ok(0),
+                Ok(received) => self.hand_over(received, handler)?,
+            }
+
+            // Then take what is already there, without waiting.
+            let mut count = 1;
+            while count < max {
+                tokio::select! {
+                    biased;
+                    received = self.consumer.recv() => self.hand_over(received, handler)?,
+                    () = std::future::ready(()) => break,
+                }
+                count += 1;
+            }
+            Ok(count)
+        })
+    }
+
+    fn commit(&mut self, lane: u32, position: u128) -> BoxFuture<'_, Result<(), Error>> {
+        Box::pin(async move {
+            // Kafka stores the next offset to read, not the last one read.
+            let next = i64::try_from(position).ok().and_then(|p| p.checked_add(1));
+            let (Ok(partition), Some(next)) = (i32::try_from(lane), next) else {
+                return Err(Error::Permanent(format!(
+                    "lane {lane} position {position} is not a Kafka offset"
+                )));
+            };
+            let mut offsets = TopicPartitionList::new();
+            offsets
+                .add_partition_offset(&self.topic, partition, Offset::Offset(next))
+                .and_then(|()| self.consumer.commit(&offsets, CommitMode::Async))
+                .map_err(|e| {
+                    Error::Transient(format!("cannot commit on topic '{}': {e}", self.topic))
+                })
+        })
+    }
+}

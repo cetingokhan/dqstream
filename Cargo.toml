@@ -3,13 +3,13 @@
 
 [workspace]
 members = [
-    "core/common",
-    "core/ingestion",
+    "sdk",
     "core/processor",
     "core/checks",
     "core/state",
-    "core/output",
     "core/server",
+    "providers/kafka",
+    "bin/dqstream",
     "tools/kafka_publisher",
     "tools/xtask",
 ]
@@ -47,8 +47,9 @@ dotenvy = "0.15"
 rdkafka = { version = "0.36", features = ["cmake-build", "tokio"] }
 
 # Internal crates
-dqstream_common = { path = "core/common" }
-dqstream_ingestion = { path = "core/ingestion" }
+dqstream_sdk = { path = "sdk" }
+dqstream_server = { path = "core/server" }
+dqstream_provider_kafka = { path = "providers/kafka" }
 dqstream_state = { path = "core/state" }
 
 [workspace.lints.rust]

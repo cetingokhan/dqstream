@@ -82,27 +82,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
+name = "dqstream"
+version = "0.1.0"
+dependencies = [
+ "dqstream_provider_kafka",
+ "dqstream_server",
+ "rdkafka",
+]
+
+[[package]]
 name = "dqstream_checks"
 version = "0.1.0"
-
-[[package]]
-name = "dqstream_common"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "dqstream_ingestion"
-version = "0.1.0"
-dependencies = [
- "dqstream_common",
- "rdkafka",
- "tokio",
- "tracing",
-]
 
 [[package]]
 name = "dqstream_kafka_publisher"
@@ -117,25 +107,39 @@ dependencies = [
 ]
 
 [[package]]
-name = "dqstream_output"
+name = "dqstream_processor"
 version = "0.1.0"
 
 [[package]]
-name = "dqstream_processor"
+name = "dqstream_provider_kafka"
 version = "0.1.0"
+dependencies = [
+ "dqstream_sdk",
+ "rdkafka",
+ "serde",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "dqstream_sdk"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+]
 
 [[package]]
 name = "dqstream_server"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "dotenvy",
- "dqstream_common",
- "dqstream_ingestion",
+ "dqstream_sdk",
  "dqstream_state",
  "figment",
- "rdkafka",
  "serde",
+ "serde_json",
  "serde_yaml",
  "tokio",
  "tokio-util",

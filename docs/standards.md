@@ -20,6 +20,7 @@ and measurements are in the [provider design](design/providers.md).
 | A crate that opts out of the workspace lints, or weakens `unsafe_code` | CI (`arch`) |
 | A crate built as `cdylib`, `dylib` or `staticlib` | CI (`arch`) |
 | A dependency that loads code at run time | CI (`deny`), list in [deny.toml](../deny.toml) |
+| The SDK or a core crate depending on a provider | CI (`arch`) |
 | A pipeline file that asks for a plugin, or has any unknown key | DQStream refuses to start |
 
 These checks cover this repository and its binary. A fork can remove them, and they do not look
@@ -77,8 +78,9 @@ security advisories.
 - A pull request is merged into `main` only when every CI job passes.
 - Commit subjects follow [Conventional Commits](https://www.conventionalcommits.org/):
   `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `perf:`, `ci:`, `chore:`.
-- One pull request is one change, with its documentation.
-- Link the issue it closes. Anything beyond a small fix needs an issue first.
+- A pull request is one coherent change, with its documentation. It may close several related
+  issues, at most 10.
+- Link every issue it closes. Anything beyond a small fix needs an issue first.
 - You are responsible for every line you submit, including code written with AI tools,
   and you must be able to explain it.
 

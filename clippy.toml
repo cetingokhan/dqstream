@@ -1,0 +1,2 @@
+# The project name is a word, not code. ".." keeps the built-in list.
+doc-valid-idents = ["DQStream", ".."]
