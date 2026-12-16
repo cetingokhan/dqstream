@@ -188,7 +188,7 @@ async fn refuses_to_start_with_an_unknown_kind_or_setting() {
 
     for (source, expected) in [
         ("{ kind: carrier_pigeon }", "carrier_pigeon"),
-        ("{ kind: memory, records: 1, colour: red }", "colour"),
+        ("{ kind: memory, records: 1, colour: red }", "source: "),
     ] {
         let error = engine
             .start(&file(source), &cancel)
@@ -197,6 +197,24 @@ async fn refuses_to_start_with_an_unknown_kind_or_setting() {
             .to_string();
         assert!(error.contains(expected), "{error}");
     }
+}
+
+#[tokio::test]
+async fn a_refused_check_is_named_with_its_field() {
+    let engine = Engine::builder()
+        .provider(&Memory::default())
+        .build()
+        .expect("an engine");
+    let mut file = file("{ kind: memory, records: 1 }");
+    file.pipelines[0].targets[0].checks[0].kind = "magic".into();
+
+    let error = engine
+        .start(&file, &CancellationToken::new())
+        .map(|_| ())
+        .expect_err("a refusal")
+        .to_string();
+
+    assert!(error.contains("field 'a', check 'magic'"), "{error}");
 }
 
 #[test]

@@ -97,9 +97,19 @@ fn check_dependencies(member: &str, manifest: &Table, providers: &[&str]) -> Vec
     if member != "sdk" && !member.starts_with("core/") {
         return Vec::new();
     }
-    ["dependencies", "build-dependencies"]
-        .iter()
-        .filter_map(|section| manifest.get(*section)?.as_table())
+    // The tables of `[target.'cfg(..)'.dependencies]` count as much as the plain ones.
+    let platforms = manifest
+        .get("target")
+        .and_then(Value::as_table)
+        .into_iter()
+        .flat_map(|targets| targets.values().filter_map(Value::as_table));
+    std::iter::once(manifest)
+        .chain(platforms)
+        .flat_map(|table| {
+            ["dependencies", "build-dependencies"]
+                .iter()
+                .filter_map(|section| table.get(*section)?.as_table())
+        })
         .flatten()
         .filter_map(|(key, value)| {
             // A renamed dependency gives the real crate in `package`.
@@ -131,6 +141,16 @@ mod tests {
         let violations = check_member("providers/x", &manifest);
         assert_eq!(violations.len(), 1);
         assert!(violations[0].contains("cdylib"));
+    }
+
+    #[test]
+    fn a_platform_specific_dependency_on_a_provider_is_rejected() {
+        let manifest = "[target.'cfg(unix)'.dependencies]\nprovider-kafka = \"1\"\n\
+             [target.'cfg(windows)'.build-dependencies]\nprovider-kafka = \"1\""
+            .parse()
+            .expect("valid TOML");
+        let providers = ["provider-kafka"];
+        assert_eq!(check_dependencies("sdk", &manifest, &providers).len(), 2);
     }
 
     #[test]

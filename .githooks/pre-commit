@@ -22,4 +22,5 @@ if command -v cargo >/dev/null 2>&1 && command -v cmake >/dev/null 2>&1; then
     exec cargo xtask arch fmt clippy test
 fi
 
+export DQDEV_TARGET_DIR=/target/pre-commit
 exec ./dqdev check

@@ -1,7 +1,7 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
-//! Reads fields of a JSON record without building a tree and, once warm, without allocating.
+//! Reads fields of a JSON record without building a document tree.
 
 use std::{fmt, ops::Range};
 

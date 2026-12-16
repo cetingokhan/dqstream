@@ -28,6 +28,9 @@ One JSON object per check, per field, per window, described by
 | `message` | One sentence for people; do not parse it |
 | `details` | Extra information of the check; its content is not part of the contract |
 
+For each field, the engine puts `details.extraction` on its results: how many records of the
+window lacked the field (`missing`), held `null`, or held an object or array (`composite`).
+
 Positions are strings because some brokers use numbers that JSON cannot hold exactly.
 The Kafka output uses `pipeline/lane` as the message key, so the results of a partition stay in order.
 A result never contains record payloads or field values.
