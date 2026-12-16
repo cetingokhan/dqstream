@@ -3,6 +3,7 @@ name = "dqstream_kafka_publisher"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish = false
 
 [[bin]]
@@ -15,4 +16,7 @@ rdkafka = { workspace = true }
 serde_json = { workspace = true }
 rand = "0.8"
 uuid = { version = "1", features = ["v4"] }
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+jiff = "1"
+
+[lints]
+workspace = true

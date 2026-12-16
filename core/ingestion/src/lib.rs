@@ -8,16 +8,7 @@
 //!
 //! | Module | Broker | Status |
 //! |--------|--------|--------|
-//! | `kafka` | Apache Kafka / Redpanda | Planned |
-//! | `redis` | Redis Streams | Planned |
-//! | `iggy` | Apache Iggy | Planned |
-//! | `flight`| Apache Arrow Flight | Planned |
-//! | `pubsub`| GCP Pub/Sub | Planned |
-//!
-//! When the upstream data is already in Apache Arrow format,
-//! the `flight` source uses Arrow Flight RPC to fetch batches
-//! with zero serialization overhead.
-
+//! | `kafka` | Apache Kafka / Redpanda | Implemented |
 
 pub mod kafka;
 

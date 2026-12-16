@@ -1,0 +1,14 @@
+[package]
+name = "xtask"
+description = "Repository automation: the checks that contributors and CI run"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+toml = "0.8"
+
+[lints]
+workspace = true

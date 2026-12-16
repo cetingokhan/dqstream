@@ -1,0 +1,99 @@
+#!/bin/sh
+# DQStream development environment. The only thing needed on the host is Docker.
+set -eu
+cd "$(dirname "$0")"
+
+usage() {
+    cat <<'USAGE'
+usage: ./dqdev <command> [-- <test arguments>]
+
+  all            every check, including integration tests (run before a pull request)
+  check          architecture, format, clippy, unit tests, licenses and advisories
+  test           unit tests
+  it             integration tests against a throwaway Kafka
+  arch | fmt | clippy | deny
+  format         rewrite files with rustfmt
+  hooks          run the checks before every commit in this clone
+  shell          open a shell in the dev container, with Kafka running
+  down           stop the dev environment
+  clean          stop it and delete its caches
+  demo           start Kafka, a test publisher and Kafka UI on http://localhost:8080
+  demo-down      stop the demo and delete its data
+USAGE
+}
+
+require_docker() {
+    if ! command -v docker >/dev/null 2>&1; then
+        echo "error: docker is not installed" >&2
+        exit 1
+    fi
+    if ! docker info >/dev/null 2>&1; then
+        echo "error: the Docker daemon is not running" >&2
+        exit 1
+    fi
+}
+
+compose() {
+    docker compose -f dev/compose.yml "$@"
+}
+
+start_kafka() {
+    compose up --detach --wait kafka
+}
+
+in_dev() {
+    compose build --quiet dev
+    if [ -t 0 ]; then
+        compose run --rm dev "$@"
+    else
+        compose run --rm -T dev "$@"
+    fi
+}
+
+command="${1:-help}"
+[ $# -gt 0 ] && shift
+
+case "$command" in
+    all | it)
+        require_docker
+        start_kafka
+        in_dev cargo xtask "$command" "$@"
+        ;;
+    check | arch | test | fmt | format | clippy | deny)
+        require_docker
+        in_dev cargo xtask "$command" "$@"
+        ;;
+    hooks)
+        git config core.hooksPath .githooks
+        echo "pre-commit checks enabled"
+        ;;
+    shell)
+        require_docker
+        start_kafka
+        in_dev bash
+        ;;
+    down)
+        require_docker
+        compose down
+        ;;
+    clean)
+        require_docker
+        compose down --volumes
+        ;;
+    demo)
+        require_docker
+        docker compose up --detach --build
+        ;;
+    demo-down)
+        require_docker
+        docker compose down --volumes
+        ;;
+    help | -h | --help)
+        usage
+        ;;
+    *)
+        echo "error: unknown command '$command'" >&2
+        usage >&2
+        exit 2
+        ;;
+esac

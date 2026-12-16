@@ -4,8 +4,10 @@ description = "RocksDB state management for dqstream"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
-dqstream_common = { workspace = true }
 serde = { workspace = true }
-# rocksdb = { workspace = true }
+
+[lints]
+workspace = true

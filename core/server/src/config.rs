@@ -13,6 +13,13 @@ pub struct AppConfig {
     pub pipelines_path: String,
 }
 
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            pipelines_path: "pipelines.yaml".to_string(),
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Pipeline definitions — loaded from pipelines.yaml
@@ -20,12 +27,14 @@ pub struct AppConfig {
 
 /// Top-level structure of the pipelines YAML file.
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct PipelinesFile {
     pub pipelines: Vec<PipelineConfig>,
 }
 
 /// A single pipeline: source → processing → targets (field + checks) → sink.
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct PipelineConfig {
     /// Unique human-readable name for this pipeline.
     pub name: String,
@@ -38,8 +47,9 @@ pub struct PipelineConfig {
 
 /// Which broker to consume from and its connection details.
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct SourceConfig {
-    /// Source type: "kafka", "redis_stream", "iggy", "flight", "pubsub".
+    /// Source type: `"kafka"`, `"redis_stream"`, `"iggy"`, `"flight"`, `"pubsub"`.
     pub kind: String,
     /// Broker connection string (e.g. "localhost:9092" for Kafka).
     pub connection: String,
@@ -51,8 +61,9 @@ pub struct SourceConfig {
 
 /// Where to publish check results.
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct SinkConfig {
-    /// Sink type: "kafka", "redis_stream", "iggy", "flight", "pubsub".
+    /// Sink type: `"kafka"`, `"redis_stream"`, `"iggy"`, `"flight"`, `"pubsub"`.
     pub kind: String,
     /// Broker connection string.
     pub connection: String,
@@ -61,9 +72,10 @@ pub struct SinkConfig {
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct ProcessingConfig {
     /// Number of messages to accumulate before running windowed checks
-    /// (e.g. PSI, null_ratio, outlier). Per-message checks (e.g. schema)
+    /// (e.g. PSI, `null_ratio`, outlier). Per-message checks (e.g. schema)
     /// run immediately on every message regardless of this setting.
     pub window_size: usize,
 }
@@ -78,6 +90,7 @@ pub enum ExtractMode {
 
 /// Rule used to extract a target field from incoming messages.
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct ExtractConfig {
     pub mode: ExtractMode,
     pub rule: String,
@@ -85,6 +98,7 @@ pub struct ExtractConfig {
 
 /// A target field and its associated quality checks.
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct TargetConfig {
     /// The data field to analyse (e.g. "amount", "price").
     pub field: String,
@@ -96,10 +110,11 @@ pub struct TargetConfig {
 
 /// An entry in a target's `checks` list.
 ///
-/// `kind` selects the check implementation (e.g. "psi", "schema", "null_ratio").
+/// `kind` selects the check implementation (e.g. "psi", "schema", "`null_ratio`").
 /// `config` carries check-specific parameters as an opaque YAML value that the
 /// check factory deserializes into the concrete config struct.
 #[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct CheckEntry {
     pub kind: String,
     #[serde(default = "default_check_config")]
@@ -109,7 +124,6 @@ pub struct CheckEntry {
 fn default_check_config() -> serde_yaml::Value {
     serde_yaml::Value::Mapping(serde_yaml::Mapping::new())
 }
-
 
 /// Source `kind` values that have a concrete [`dqstream_ingestion`] implementation.
 pub const SUPPORTED_SOURCE_KINDS: &[&str] = &["kafka"];

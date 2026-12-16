@@ -1,12 +1,10 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
-//! RocksDB state management module.
+//! Pipeline state.
 //!
-//! Responsible for reading and updating summary statistics
-//! (reference population distributions) persistently without
-//! holding raw data in memory.
-
+//! State that must survive a restart, such as baselines and alert counters.
+//! Raw data is never stored. Persistence is not implemented yet.
 
 use serde::{Deserialize, Serialize};
 

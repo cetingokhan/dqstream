@@ -4,6 +4,7 @@ description = "Main binary for dqstream streaming data quality engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [[bin]]
 name = "dqstream"
@@ -23,3 +24,10 @@ serde = { workspace = true }
 serde_yaml = { workspace = true }
 anyhow = { workspace = true }
 tokio-util = { workspace = true }
+
+[dev-dependencies]
+figment = { workspace = true, features = ["test"] }
+rdkafka = { workspace = true }
+
+[lints]
+workspace = true

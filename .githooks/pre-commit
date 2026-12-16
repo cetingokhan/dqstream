@@ -1,0 +1,25 @@
+#!/bin/sh
+# Runs the code checks on exactly what is being committed, not on the working tree.
+# Enable it once per clone with `./dqdev hooks`.
+set -eu
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+
+tree="$root/target/pre-commit/tree"
+rm -rf "$tree"
+mkdir -p "$tree"
+git checkout-index --all --prefix="$tree/"
+# The checks must not see the repository that is being committed to.
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
+cd "$tree"
+
+if command -v cargo >/dev/null 2>&1 && command -v cmake >/dev/null 2>&1; then
+    # A separate target directory: two copies of a workspace must not share one.
+    export CARGO_TARGET_DIR="$root/target/pre-commit/build"
+    if command -v cargo-deny >/dev/null 2>&1; then
+        exec cargo xtask check
+    fi
+    exec cargo xtask arch fmt clippy test
+fi
+
+exec ./dqdev check

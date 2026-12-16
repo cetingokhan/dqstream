@@ -24,7 +24,7 @@ pub struct RawMessage {
 /// Buffering and windowed execution are handled by the pipeline runner.
 pub trait Source: Send + Sync {
     /// A unique identifier for this source type (e.g. `"kafka"`, `"redis_stream"`).
-    fn kind(&self) -> &str;
+    fn kind(&self) -> &'static str;
 
     /// Fetch the next single message from the source.
     ///

@@ -6,7 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::Utc;
+use jiff::Timestamp;
 use rand::prelude::*;
 use rdkafka::producer::{BaseProducer, BaseRecord, Producer};
 use rdkafka::util::Timeout;
@@ -15,7 +15,14 @@ use uuid::Uuid;
 
 const CUSTOMER_SEGMENTS: [&str; 5] = ["premium", "standard", "basic", "trial", "enterprise"];
 const CURRENCIES: [&str; 4] = ["USD", "EUR", "GBP", "TRY"];
-const EVENT_TYPES: [&str; 6] = ["page_view", "click", "purchase", "signup", "logout", "error"];
+const EVENT_TYPES: [&str; 6] = [
+    "page_view",
+    "click",
+    "purchase",
+    "signup",
+    "logout",
+    "error",
+];
 
 #[derive(Debug, Clone)]
 struct Config {
@@ -89,7 +96,7 @@ fn make_order_message<R: Rng + ?Sized>(rng: &mut R, null_ratio: f64) -> (String,
 
     let payload = json!({
         "id": id,
-        "ts": Utc::now().to_rfc3339(),
+        "ts": Timestamp::now().to_string(),
         "payload": {
             "amount": amount,
             "price": price,
@@ -104,7 +111,7 @@ fn make_order_message<R: Rng + ?Sized>(rng: &mut R, null_ratio: f64) -> (String,
 }
 
 fn make_event_message<R: Rng + ?Sized>(rng: &mut R, null_ratio: f64) -> (String, String) {
-    let now = Utc::now().timestamp();
+    let now = Timestamp::now().as_second();
 
     // Inject rare far-future timestamps to make outlier checks testable.
     let ts_epoch = if rng.gen_bool(0.02) {
@@ -134,9 +141,7 @@ fn make_event_message<R: Rng + ?Sized>(rng: &mut R, null_ratio: f64) -> (String,
     })
     .to_string();
 
-    let suffix = event_type
-        .map(|value| format!(" event_type={value}"))
-        .unwrap_or_default();
+    let suffix = event_type.map_or_else(String::new, |value| format!(" event_type={value}"));
 
     (key, format!("{payload}{suffix}"))
 }

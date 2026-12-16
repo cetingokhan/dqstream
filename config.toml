@@ -1,5 +1,2 @@
 # Path to the pipeline definitions file.
 pipelines_path = "pipelines.yaml"
-
-[rocksdb]
-path = "./data/rocksdb"

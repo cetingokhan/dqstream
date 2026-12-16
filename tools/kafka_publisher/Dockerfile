@@ -1,4 +1,4 @@
-FROM rust:1.86-bookworm AS builder
+FROM rust:1.100.1-bookworm AS builder
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends cmake libssl-dev pkg-config \

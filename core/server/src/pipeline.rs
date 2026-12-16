@@ -1,12 +1,14 @@
+// Licensed under the Apache License, Version 2.0
+// See LICENSE file for details.
+
+//! The per-pipeline consume loop.
+
 use dqstream_common::{DqsError, RawMessage, Source};
-use dqstream_state::{PipelineState};
+use dqstream_state::PipelineState;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
-
 use crate::config::PipelineConfig;
-
- 
 
 pub struct PipelineRunner<S: Source> {
     pub config: PipelineConfig,
@@ -14,13 +16,16 @@ pub struct PipelineRunner<S: Source> {
     pub cancel_token: CancellationToken,
 }
 
+impl<S: Source> std::fmt::Debug for PipelineRunner<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PipelineRunner")
+            .field("pipeline", &self.config.name)
+            .finish_non_exhaustive()
+    }
+}
 
 impl<S: Source> PipelineRunner<S> {
-    pub fn new(
-        config: PipelineConfig,
-        source: S,
-        cancel_token: CancellationToken,
-    ) -> Self {
+    pub fn new(config: PipelineConfig, source: S, cancel_token: CancellationToken) -> Self {
         Self {
             config,
             source,
@@ -29,10 +34,13 @@ impl<S: Source> PipelineRunner<S> {
     }
 
     /// Start the pipeline stream loop.
+    ///
+    /// # Errors
+    ///
+    /// Returns the source error that stopped the pipeline.
     pub async fn run(&self) -> Result<(), DqsError> {
         let name = &self.config.name;
         let window_size = self.config.processing.window_size;
-
 
         info!(
             pipeline                = %name,
@@ -43,7 +51,6 @@ impl<S: Source> PipelineRunner<S> {
             current_window_progress = 0, // Initial value
             "Pipeline started"
         );
-
 
         let mut window_buffer: Vec<RawMessage> = Vec::with_capacity(window_size);
         let mut state = PipelineState {
@@ -58,7 +65,7 @@ impl<S: Source> PipelineRunner<S> {
                 biased;
 
                 // ── Graceful shutdown ────────────────────────────────────────────
-                _ = self.cancel_token.cancelled() => {
+                () = self.cancel_token.cancelled() => {
                     info!(pipeline = %name, "Shutdown signal received, stopping pipeline");
 
                     if !window_buffer.is_empty() {
@@ -86,25 +93,14 @@ impl<S: Source> PipelineRunner<S> {
                         }
 
                         Ok(Some(msg)) => {
-                            let payload_str = String::from_utf8_lossy(&msg.payload);
-                            let msg_topic: String = msg.topic
-                                .as_deref()
-                                .unwrap_or(&self.config.source.topic)
-                                .to_owned();
-                            let msg_partition = msg.partition.unwrap_or(0);
-                            let msg_offset    = msg.offset.unwrap_or(-1);
-
-                            info!(
+                            // Metadata only: payloads can hold personal data.
+                            debug!(
                                 pipeline  = %name,
-                                topic     = %msg_topic,
-                                partition = msg_partition,
-                                offset    = msg_offset,
+                                partition = msg.partition,
+                                offset    = msg.offset,
                                 bytes     = msg.payload.len(),
-                                payload   = %payload_str,
                                 "Message received"
                             );
-
-                            
 
                             // ── Update counters ──────────────────────────────────────
                             state.messages_processed      += 1;

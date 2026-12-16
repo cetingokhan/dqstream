@@ -1,0 +1,121 @@
+// Licensed under the Apache License, Version 2.0
+// See LICENSE file for details.
+
+//! Checks the extension model of `docs/standards.md`: providers are compiled in,
+//! never loaded at run time.
+
+use std::{fs, path::Path};
+
+use toml::{Table, Value};
+
+/// Where a developer who hits one of these errors finds the reason.
+const RULE: &str = "see docs/standards.md, \"Extension model\"";
+
+/// Library types that exist to be loaded or linked by something else at run time.
+const LOADABLE: [&str; 3] = ["cdylib", "dylib", "staticlib"];
+
+/// Verifies the workspace under `root` and returns every violation at once.
+pub(crate) fn check(root: &Path) -> Result<(), String> {
+    let workspace = read(&root.join("Cargo.toml"))?;
+    let mut violations = check_root(&workspace);
+
+    let members = workspace
+        .get("workspace")
+        .and_then(|w| w.get("members"))
+        .and_then(Value::as_array)
+        .ok_or("Cargo.toml: workspace.members is missing")?;
+    for member in members.iter().filter_map(Value::as_str) {
+        let manifest = read(&root.join(member).join("Cargo.toml"))?;
+        violations.extend(check_member(member, &manifest));
+    }
+
+    if violations.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{}\n{RULE}", violations.join("\n")))
+    }
+}
+
+fn read(path: &Path) -> Result<Table, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    text.parse().map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn check_root(manifest: &Table) -> Vec<String> {
+    let unsafe_code = manifest
+        .get("workspace")
+        .and_then(|w| w.get("lints"))
+        .and_then(|l| l.get("rust"))
+        .and_then(|r| r.get("unsafe_code"))
+        .and_then(Value::as_str);
+    if unsafe_code == Some("forbid") {
+        Vec::new()
+    } else {
+        vec!["Cargo.toml: workspace.lints.rust.unsafe_code must stay \"forbid\"".to_string()]
+    }
+}
+
+fn check_member(member: &str, manifest: &Table) -> Vec<String> {
+    let mut violations = Vec::new();
+
+    let inherits = manifest
+        .get("lints")
+        .and_then(|l| l.get("workspace"))
+        .and_then(Value::as_bool);
+    if inherits != Some(true) {
+        violations.push(format!(
+            "{member}: add `[lints] workspace = true`, so that `unsafe` stays forbidden"
+        ));
+    }
+
+    let crate_types = manifest
+        .get("lib")
+        .and_then(|l| l.get("crate-type"))
+        .and_then(Value::as_array);
+    for kind in crate_types.into_iter().flatten().filter_map(Value::as_str) {
+        if LOADABLE.contains(&kind) {
+            violations.push(format!(
+                "{member}: crate-type \"{kind}\" is not allowed; providers are compiled into the binary"
+            ));
+        }
+    }
+
+    violations
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::{check, check_member, check_root};
+
+    #[test]
+    fn this_repository_follows_the_model() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        assert_eq!(check(&root), Ok(()));
+    }
+
+    #[test]
+    fn a_loadable_library_is_rejected() {
+        let manifest = "[lib]\ncrate-type = [\"cdylib\"]\n[lints]\nworkspace = true"
+            .parse()
+            .expect("valid TOML");
+        let violations = check_member("providers/x", &manifest);
+        assert_eq!(violations.len(), 1);
+        assert!(violations[0].contains("cdylib"));
+    }
+
+    #[test]
+    fn a_crate_that_skips_the_workspace_lints_is_rejected() {
+        let manifest = "[package]\nname = \"x\"".parse().expect("valid TOML");
+        assert_eq!(check_member("providers/x", &manifest).len(), 1);
+    }
+
+    #[test]
+    fn weakening_the_unsafe_lint_is_rejected() {
+        let manifest = "[workspace.lints.rust]\nunsafe_code = \"warn\""
+            .parse()
+            .expect("valid TOML");
+        assert_eq!(check_root(&manifest).len(), 1);
+    }
+}

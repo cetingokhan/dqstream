@@ -10,8 +10,7 @@ use std::time::Duration;
 
 use dqstream_common::{DqsError, RawMessage, Source};
 use rdkafka::{
-    ClientConfig,
-    Message,
+    ClientConfig, Message,
     consumer::{Consumer, StreamConsumer},
 };
 use tracing::{debug, error, info};
@@ -37,8 +36,20 @@ pub struct KafkaSource {
     topic: String,
 }
 
+impl std::fmt::Debug for KafkaSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KafkaSource")
+            .field("topic", &self.topic)
+            .finish_non_exhaustive()
+    }
+}
+
 impl KafkaSource {
     /// Create a new [`KafkaSource`] and subscribe to the configured topic.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DqsError::Ingestion`] if the consumer cannot be created or subscribed.
     pub fn new(config: KafkaSourceConfig) -> Result<Self, DqsError> {
         let consumer: StreamConsumer = ClientConfig::new()
             .set("bootstrap.servers", &config.brokers)
@@ -58,14 +69,12 @@ impl KafkaSource {
                 ))
             })?;
 
-        consumer
-            .subscribe(&[config.topic.as_str()])
-            .map_err(|e| {
-                DqsError::Ingestion(format!(
-                    "Failed to subscribe to Kafka topic '{}': {e}",
-                    config.topic
-                ))
-            })?;
+        consumer.subscribe(&[config.topic.as_str()]).map_err(|e| {
+            DqsError::Ingestion(format!(
+                "Failed to subscribe to Kafka topic '{}': {e}",
+                config.topic
+            ))
+        })?;
 
         info!(
             brokers = %config.brokers,
@@ -82,7 +91,7 @@ impl KafkaSource {
 }
 
 impl Source for KafkaSource {
-    fn kind(&self) -> &str {
+    fn kind(&self) -> &'static str {
         "kafka"
     }
 
@@ -105,18 +114,16 @@ impl Source for KafkaSource {
             Ok(kafka_result) => match kafka_result {
                 Err(e) => {
                     error!(topic = %self.topic, error = %e, "Kafka consumer error");
-                    Err(DqsError::Ingestion(format!("Kafka error on topic '{}': {e}", self.topic)))
+                    Err(DqsError::Ingestion(format!(
+                        "Kafka error on topic '{}': {e}",
+                        self.topic
+                    )))
                 }
 
                 Ok(borrowed_msg) => {
-                    let key = borrowed_msg
-                        .key()
-                        .map(|k| k.to_vec());
+                    let key = borrowed_msg.key().map(<[u8]>::to_vec);
 
-                    let payload = borrowed_msg
-                        .payload()
-                        .unwrap_or(b"")
-                        .to_vec();
+                    let payload = borrowed_msg.payload().unwrap_or(b"").to_vec();
 
                     let offset = borrowed_msg.offset();
                     let partition = borrowed_msg.partition();

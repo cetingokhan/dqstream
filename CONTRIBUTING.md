@@ -1,0 +1,30 @@
+# Contributing to DQStream
+
+Thank you for helping. The direction of the project is in the [plan](docs/projectplan.en.md).
+
+## Your first contribution
+
+1. Pick an [issue](https://github.com/cetingokhan/dqstream/issues) labeled `good first issue`
+   and say on it that you are working on it.
+2. Fork the repository and create a branch.
+3. Set up and check everything with one command (only Docker is needed):
+
+   ```bash
+   ./dqdev hooks
+   ./dqdev all
+   ```
+
+   `hooks` makes every commit run the checks first.
+
+4. Make the change, with tests and documentation.
+5. Run `./dqdev all` again and open a pull request that links the issue.
+
+For anything larger than a small fix, open an issue first so the approach can be agreed.
+
+## Read next
+
+- [Development guide](docs/development.md): commands, environment, writing tests
+- [Project standards](docs/standards.md): the rules your change is reviewed against
+- [Code of Conduct](CODE_OF_CONDUCT.md) and [Security Policy](SECURITY.md)
+
+By contributing you agree that your contribution is licensed under the Apache License 2.0.
