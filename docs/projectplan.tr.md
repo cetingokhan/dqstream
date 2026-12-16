@@ -6,7 +6,7 @@ DQStream, mevcut bir Kafka topic'ine üretici ve tüketicilerde hiçbir değişi
 
 Rust ile yazılır. Sınırlı bellek kullanımı varsaydığımız değil, **ölçüp yayınladığımız** bir özelliktir.
 
-Uzun vadeli hedef: farklı kurumlardan katkıcıları olan bir topluluk ve bu oluştuğunda Apache Incubator başvurusu.
+Uzun vadeli hedef: farklı kurumlardan katkıcıları olan bir topluluk.
 
 ## 2. Kullanıcı ve Problem
 
@@ -153,15 +153,10 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 ### v0.1 sonrası
 `regex` ile çıkarma, Avro ve Protobuf, Apache Iggy, webhook bildirimi ve Prometheus provider'ları, diğer kaynaklar, birden fazla kopya.
 
-## 9. Topluluk ve Apache Yolu
+## 9. Topluluk
 
 1. **Projeyi aç:** M0, herkese açık yol haritası, `good first issue` etiketleri, kontrol yazma rehberi, tasarım kararlarının issue'larda tartışılması.
 2. **Kullanıcı ve katkıcı kazan:** düzenli sürümler, zamanında inceleme, katkıya göre yeni committer'lar.
-3. **Başvuruyu değerlendir:** gerçek kullanıcılar ve, kendi hedefimiz olarak, farklı kurumlardan en az üç aktif katkıcı olduğunda.
-4. **Başvur:** Incubator PMC'den bir champion ve mentorlar bul, [teklif metnini](https://incubator.apache.org/guides/proposal.html) yaz, ismi kontrol et, kodu ve ismi ASF'e devretmeyi kabul et, tüm bağımlılıkların [ASF ile uyumlu lisansta](https://www.apache.org/legal/resolved.html) olduğunu doğrula.
-5. **Kuluçka, ardından mezuniyet.**
-
-Mevcut bir Apache projesine katılmak da ileride yeniden değerlendirilecek bir seçenektir; örneğin Rust ile yazılmış [Apache Iggy](https://iggy.apache.org/).
 
 ## 10. Apache Iggy
 

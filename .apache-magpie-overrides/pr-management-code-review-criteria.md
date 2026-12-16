@@ -17,4 +17,4 @@
 | `restricted` | `MPL` |
 | `prohibited` | `GPL`, `AGPL` |
 | `dev_dependencies` | `relaxed` |
-| `reference` | https://www.apache.org/legal/resolved.html |
+| `reference` | `deny.toml` |

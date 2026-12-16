@@ -68,8 +68,8 @@ schema or to the configuration format needs an issue first.
 ## Dependencies
 
 A new dependency needs a reason in the pull request. Licenses must be compatible with
-Apache-2.0 and the [ASF policy](https://www.apache.org/legal/resolved.html); CI (`deny`) checks
-them against [deny.toml](../deny.toml) and fails on security advisories.
+Apache-2.0; CI (`deny`) checks them against the list in [deny.toml](../deny.toml) and fails on
+security advisories.
 
 ## Commits and pull requests
 
