@@ -18,6 +18,7 @@ Thank you for helping. The direction of the project is in the [plan](docs/projec
 
 4. Make the change, with tests and documentation.
 5. Run `./dqdev all` again and open a pull request that links the issue.
+   Related issues may share one pull request, at most 10.
 
 For anything larger than a small fix, open an issue first so the approach can be agreed.
 
