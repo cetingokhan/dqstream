@@ -6,7 +6,7 @@ DQStream is an open source, memory-efficient data quality and drift monitor that
 
 It is written in Rust, and bounded memory use is a feature we **measure and publish**, not a property we assume.
 
-Long-term aim: a community with contributors from several organizations, and, once that exists, an application to the Apache Incubator.
+Long-term aim: a community with contributors from several organizations.
 
 ## 2. Users and Problem
 
@@ -153,15 +153,10 @@ Reference load: 1 pipeline, 3 partitions, 5 fields, 1 KB messages, 100,000 messa
 ### After v0.1
 `regex` extraction, Avro and Protobuf, providers for Apache Iggy, webhook alerts and Prometheus, more sources, several replicas.
 
-## 9. Community and the Apache Path
+## 9. Community
 
 1. **Open the project up:** M0, a public roadmap, `good first issue` labels, a guide for writing a check, design decisions discussed in issues.
 2. **Earn users and contributors:** regular releases, timely review, new committers invited on merit.
-3. **Consider applying** when there are real users and, as our own target, at least three active contributors from different organizations.
-4. **Apply:** find a champion and mentors from the Incubator PMC, write the [proposal](https://incubator.apache.org/guides/proposal.html), check the name, agree to donate the code and name to the ASF, and confirm every dependency has an [ASF-compatible license](https://www.apache.org/legal/resolved.html).
-5. **Incubate, then graduate.**
-
-Joining an existing Apache project is an alternative worth revisiting, for example [Apache Iggy](https://iggy.apache.org/), which is written in Rust.
 
 ## 10. Apache Iggy
 

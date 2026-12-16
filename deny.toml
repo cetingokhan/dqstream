@@ -1,6 +1,5 @@
 # Dependency policy, checked in CI with `cargo deny check`.
-# Licenses must be compatible with Apache-2.0 and acceptable to the ASF:
-# https://www.apache.org/legal/resolved.html
+# Licenses must be compatible with Apache-2.0.
 
 [advisories]
 yanked = "deny"
