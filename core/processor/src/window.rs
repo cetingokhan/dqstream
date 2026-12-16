@@ -10,7 +10,7 @@ use std::{
 
 use dqstream_sdk::{
     Check, CheckId, CheckResult, CloseReason, Error, RESULT_SCHEMA_VERSION, Record, RecordHandler,
-    Records, Window,
+    Records, Value, Window,
 };
 use sha2::{Digest, Sha256};
 
@@ -55,10 +55,32 @@ pub struct ClosedWindow {
     pub results: Vec<CheckResult>,
 }
 
+/// What could not be read as a plain value of one field, in one window.
+#[derive(Debug, Clone, Copy, Default)]
+struct FieldCounts {
+    missing: u64,
+    null: u64,
+    /// An object or an array where a value was expected.
+    composite: u64,
+}
+
+impl FieldCounts {
+    fn add(&mut self, value: Value<'_>) {
+        match value {
+            Value::Missing => self.missing += 1,
+            Value::Null => self.null += 1,
+            Value::Composite => self.composite += 1,
+            _ => {}
+        }
+    }
+}
+
 /// The open window of one lane.
 struct Lane {
     /// The checks of all fields, in configuration order.
     checks: Vec<Box<dyn Check>>,
+    /// One for each field.
+    fields: Vec<FieldCounts>,
     count: u64,
     malformed: u64,
     first_position: u128,
@@ -160,6 +182,7 @@ impl Processor {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::btree_map::Entry::Vacant(entry) => entry.insert(Lane {
                 checks: build_checks(&self.targets)?,
+                fields: vec![FieldCounts::default(); self.targets.len()],
                 count: 0,
                 malformed: 0,
                 first_position: 0,
@@ -173,6 +196,7 @@ impl Processor {
             for check in &mut lane.checks {
                 let _discarded = check.finish();
             }
+            lane.fields.fill(FieldCounts::default());
             lane.count = 0;
             lane.malformed = 0;
         }
@@ -190,8 +214,10 @@ impl Processor {
 
         if self.extractor.extract(record.payload) {
             let mut checks = lane.checks.iter_mut();
-            for (index, target) in self.targets.iter().enumerate() {
+            let fields = self.targets.iter().zip(&mut lane.fields);
+            for (index, (target, counts)) in fields.enumerate() {
                 let value = self.extractor.value(index, record.payload);
+                counts.add(value);
                 for check in checks.by_ref().take(target.checks.len()) {
                     check.observe(value);
                 }
@@ -272,9 +298,17 @@ fn close(
 
     let mut checks = lane.checks.iter_mut();
     let mut results = Vec::new();
-    for target in targets {
+    for (target, counts) in targets.iter().zip(&lane.fields) {
+        let extraction = serde_json::json!({
+            "missing": counts.missing,
+            "null": counts.null,
+            "composite": counts.composite,
+        });
         for (spec, check) in target.checks.iter().zip(checks.by_ref()) {
-            let outcome = check.finish();
+            let mut outcome = check.finish();
+            outcome
+                .details
+                .insert("extraction".into(), extraction.clone());
             results.push(CheckResult {
                 schema_version: RESULT_SCHEMA_VERSION,
                 id: result_id(pipeline, &window, &target.field, &spec.name),
@@ -302,6 +336,7 @@ fn close(
         record_count: lane.count,
         results,
     };
+    lane.fields.fill(FieldCounts::default());
     lane.count = 0;
     lane.malformed = 0;
     closed
@@ -463,6 +498,33 @@ mod tests {
         let result = only_result(&mut processor);
         assert_eq!(result.window.first_position, 5);
         assert_eq!(result.observed, Some(3.0));
+    }
+
+    #[test]
+    fn counts_what_could_not_be_read_for_each_field() {
+        let targets = vec![target("a", &["numbers"]), target("b", &["numbers"])];
+        let mut processor = Processor::new("p", "s", 4, targets).expect("a valid configuration");
+        for (position, payload) in (0..).zip([
+            r#"{"a":1,"b":[1]}"#,
+            r#"{"a":null,"b":{}}"#,
+            r#"{"b":null}"#,
+            "not json",
+        ]) {
+            feed(&mut processor, 0, position, payload);
+        }
+        let closed = processor.take_closed().remove(0);
+        let extraction: Vec<_> = closed
+            .results
+            .iter()
+            .map(|result| result.details["extraction"].clone())
+            .collect();
+        assert_eq!(
+            extraction,
+            [
+                serde_json::json!({ "missing": 1, "null": 1, "composite": 0 }),
+                serde_json::json!({ "missing": 0, "null": 1, "composite": 2 }),
+            ]
+        );
     }
 
     /// The first example of `docs/contracts.md` states this ID for this window.

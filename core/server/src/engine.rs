@@ -7,7 +7,7 @@ use std::{process::ExitCode, sync::Arc};
 
 use dqstream_processor::{CheckSpec, Processor, TargetSpec};
 use dqstream_sdk::{Error, Output, Provider, Registry, Settings, Source};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinError, JoinHandle, JoinSet};
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
 
@@ -147,10 +147,12 @@ impl Engine {
     fn assemble(&self, config: &PipelineConfig) -> Result<Parts, Error> {
         let source = self
             .registry
-            .create_source(&config.source.kind, &settings(&config.source.settings)?)?;
+            .create_source(&config.source.kind, &settings(&config.source.settings)?)
+            .map_err(|e| within("source", e))?;
         let output = self
             .registry
-            .create_output(&config.sink.kind, &settings(&config.sink.settings)?)?;
+            .create_output(&config.sink.kind, &settings(&config.sink.settings)?)
+            .map_err(|e| within("sink", e))?;
 
         let mut targets = Vec::new();
         for target in &config.targets {
@@ -165,10 +167,16 @@ impl Engine {
                 let registry = Arc::clone(&self.registry);
                 let kind = entry.kind.clone();
                 let own = settings(&entry.config)?;
+                let name = entry.name.clone().unwrap_or_else(|| entry.kind.clone());
+                let place = format!("field '{}', check '{name}'", target.field);
                 checks.push(CheckSpec {
-                    name: entry.name.clone().unwrap_or_else(|| entry.kind.clone()),
+                    name,
                     kind: entry.kind.clone(),
-                    build: Box::new(move || registry.create_check(&kind, &own)),
+                    build: Box::new(move || {
+                        registry
+                            .create_check(&kind, &own)
+                            .map_err(|e| within(&place, e))
+                    }),
                 });
             }
             targets.push(TargetSpec {
@@ -200,28 +208,67 @@ impl Engine {
         let cancel = CancellationToken::new();
         let running = self.start(&file, &cancel)?;
 
-        if running.is_empty() {
-            error!("No pipelines could be started — exiting");
-            return Ok(());
-        }
-        info!(pipelines = running.len(), "All pipelines started");
+        info!(pipelines = running.len(), "Pipelines started");
 
-        shutdown_signal()
-            .await
-            .map_err(|e| Error::Permanent(format!("cannot listen for signals: {e}")))?;
-        info!("Shutdown signal received, cancelling all pipelines...");
-        cancel.cancel();
-
-        for (name, handle) in running {
-            match handle.await {
-                Ok(Ok(())) => info!(pipeline = %name, "Pipeline exited cleanly"),
-                Ok(Err(e)) => error!(pipeline = %name, error = %e, "Pipeline exited with error"),
-                Err(e) => error!(pipeline = %name, error = %e, "Pipeline task panicked"),
-            }
-        }
+        supervise(running, &cancel, shutdown_signal()).await?;
 
         info!("dqstream engine shut down.");
         Ok(())
+    }
+}
+
+/// Waits for `shutdown`, then stops the pipelines.
+///
+/// A pipeline that stops by itself does not stop the others, but once none is left there is
+/// nothing to wait for, and the process has to fail so that its supervisor notices.
+async fn supervise(
+    running: Vec<Running>,
+    cancel: &CancellationToken,
+    shutdown: impl Future<Output = std::io::Result<()>>,
+) -> Result<(), Error> {
+    let mut pipelines = JoinSet::new();
+    for (name, handle) in running {
+        pipelines.spawn(async move { (name, handle.await) });
+    }
+
+    tokio::pin!(shutdown);
+    while !pipelines.is_empty() {
+        tokio::select! {
+            signal = &mut shutdown => {
+                signal.map_err(|e| Error::Permanent(format!("cannot listen for signals: {e}")))?;
+                info!("Shutdown signal received, cancelling all pipelines...");
+                cancel.cancel();
+                while let Some(ended) = pipelines.join_next().await {
+                    report(ended);
+                }
+                return Ok(());
+            }
+            Some(ended) = pipelines.join_next() => report(ended),
+        }
+    }
+    Err(Error::Permanent("no pipeline is left running".into()))
+}
+
+/// A pipeline's name and how its task ended.
+type Ended = (String, Result<Result<(), Error>, JoinError>);
+
+/// Logs how a pipeline ended.
+fn report(ended: Result<Ended, JoinError>) {
+    match ended {
+        Ok((name, Ok(Ok(())))) => info!(pipeline = %name, "Pipeline exited cleanly"),
+        Ok((name, Ok(Err(e)))) => {
+            error!(pipeline = %name, error = %e, "Pipeline exited with error");
+        }
+        Ok((name, Err(e))) => error!(pipeline = %name, error = %e, "Pipeline task panicked"),
+        Err(e) => error!(error = %e, "Cannot wait for a pipeline"),
+    }
+}
+
+/// Says where in a pipeline a refused setting is.
+fn within(place: &str, error: Error) -> Error {
+    match error {
+        Error::Config(message) => Error::Config(format!("{place}: {message}")),
+        other => other,
     }
 }
 
@@ -248,4 +295,58 @@ async fn shutdown_signal() -> std::io::Result<()> {
 #[cfg(not(unix))]
 async fn shutdown_signal() -> std::io::Result<()> {
     tokio::signal::ctrl_c().await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::pending;
+
+    use dqstream_sdk::Error;
+    use tokio::sync::oneshot;
+    use tokio_util::sync::CancellationToken;
+
+    use super::{Running, supervise};
+
+    fn failing(name: &str) -> Running {
+        let task = tokio::spawn(async { Err(Error::Permanent("broken".into())) });
+        (name.into(), task)
+    }
+
+    #[tokio::test]
+    async fn fails_when_no_pipeline_is_left() {
+        for running in [Vec::new(), vec![failing("a"), failing("b")]] {
+            let outcome = supervise(running, &CancellationToken::new(), pending()).await;
+            assert!(matches!(outcome, Err(Error::Permanent(_))), "{outcome:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn keeps_running_while_one_pipeline_does() {
+        let cancel = CancellationToken::new();
+        let stop = cancel.clone();
+        let healthy = tokio::spawn(async move {
+            stop.cancelled().await;
+            Ok(())
+        });
+        let (signal, received) = oneshot::channel::<()>();
+        let (failed, has_failed) = oneshot::channel::<()>();
+        let broken = tokio::spawn(async move {
+            let _ = failed.send(());
+            Err(Error::Permanent("broken".into()))
+        });
+        let running = vec![("broken".into(), broken), ("healthy".into(), healthy)];
+
+        // The signal comes only after one pipeline has already stopped.
+        tokio::spawn(async move {
+            let _ = has_failed.await;
+            let _ = signal.send(());
+        });
+        let outcome = supervise(running, &cancel, async {
+            received.await.map_err(std::io::Error::other)
+        })
+        .await;
+
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert!(cancel.is_cancelled());
+    }
 }

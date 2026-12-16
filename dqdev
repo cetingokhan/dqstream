@@ -43,10 +43,13 @@ start_kafka() {
 
 in_dev() {
     compose build --quiet dev
+    # The pre-commit hook checks a copy of the sources, which must not share build output
+    # with the working tree.
+    set -- ${DQDEV_TARGET_DIR:+-e "CARGO_TARGET_DIR=$DQDEV_TARGET_DIR"} dev "$@"
     if [ -t 0 ]; then
-        compose run --rm dev "$@"
+        compose run --rm "$@"
     else
-        compose run --rm -T dev "$@"
+        compose run --rm -T "$@"
     fi
 }
 

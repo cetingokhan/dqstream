@@ -49,8 +49,6 @@ test messages to it and serves [Kafka UI](http://localhost:8080). Remove it, inc
 docker compose down -v
 ```
 
-Set `RUST_LOG=debug` to log the partition, offset and size of each message.
-
 ## Configuration
 
 `config.toml` holds global settings. Environment variables with the `DQSTREAM_` prefix override
@@ -112,7 +110,6 @@ The `kafka-publisher` service is configured in `docker-compose.yml`.
 | `providers/kafka` | The Kafka provider |
 | `providers/standard` | The built-in checks |
 | `core/processor` | Windows and field extraction, without broker or async code |
-| `core/state` | Persistent state (types only) |
 | `core/server` | The engine |
 | `bin/dqstream` | The `dqstream` binary: engine and official providers |
 | `tools/kafka_publisher` | Test data generator |

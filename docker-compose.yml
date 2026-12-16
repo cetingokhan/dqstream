@@ -25,7 +25,9 @@ services:
     ports:
       # Expose the PLAINTEXT_HOST listener on localhost:9092 for the host
       # application and the publisher script.
-      - "9092:9092"
+      # No authentication: reachable from this machine only, over IPv4 and IPv6.
+      - "127.0.0.1:9092:9092"
+      - "[::1]:9092:9092"
     environment:
       # KRaft mode — no Zookeeper
       KAFKA_NODE_ID: "1"
@@ -110,7 +112,9 @@ services:
     image: provectuslabs/kafka-ui:v0.7.2
     container_name: dqstream-kafka-ui
     ports:
-      - "8080:8080"
+      # Neither has authentication: reachable from this machine only.
+      - "127.0.0.1:8080:8080"
+      - "[::1]:8080:8080"
     environment:
       KAFKA_CLUSTERS_0_NAME: dqstream-local
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092

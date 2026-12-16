@@ -6,7 +6,22 @@ The rules themselves are in [docs/standards.md](../docs/standards.md); these fil
 
 Using Magpie is optional. CI enforces the mechanical rules without it.
 
+## Reviewing your own change
+
+The pairing plugin needs no adoption:
+
+```
+/plugin marketplace add apache/magpie
+/plugin install magpie-pairing@apache-magpie --scope local
+/magpie-pairing:self-review
+```
+
 ## Adopting it (maintainer, once)
+
+`magpie-agent-guard` refuses **every** shell command until the Magpie launcher,
+`magpie-python`, is installed. Install it first, as
+[Magpie's security guide](https://magpie.apache.org/docs/quick-start/security) describes, or
+leave that plugin out.
 
 In Claude Code started in a terminal (`claude`) at the repository root:
 
