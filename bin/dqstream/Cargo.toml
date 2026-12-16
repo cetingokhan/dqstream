@@ -1,0 +1,17 @@
+[package]
+name = "dqstream"
+description = "The DQStream binary: the engine with the official providers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+dqstream_server = { workspace = true }
+dqstream_provider_kafka = { workspace = true }
+
+[dev-dependencies]
+rdkafka = { workspace = true }
+
+[lints]
+workspace = true

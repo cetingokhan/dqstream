@@ -1,6 +1,6 @@
 [package]
-name = "dqstream_ingestion"
-description = "Pluggable streaming source implementations (Kafka, Redis, Iggy, Flight, etc.) for dqstream"
+name = "dqstream_provider_kafka"
+description = "The Kafka provider for DQStream"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

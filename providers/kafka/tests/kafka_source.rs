@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use dqstream_ingestion::{KafkaSource, KafkaSourceConfig};
+use dqstream_provider_kafka::{KafkaSource, KafkaSourceConfig};
 use dqstream_sdk::{Record, RecordHandler, Source};
 use rdkafka::{
     ClientConfig,

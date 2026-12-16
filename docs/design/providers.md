@@ -200,7 +200,7 @@ pipelines:
 | Today | Becomes |
 |---|---|
 | `core/common` | `sdk/`: the traits, types and a conformance test kit |
-| `core/processor`, `core/state`, `core/server` | the engine in `core/` and the `dqstream` binary |
+| `core/processor`, `core/state`, `core/server` | the engine in `core/` and the `dqstream` binary in `bin/` |
 | `core/ingestion`, `core/output` | `providers/kafka/` |
 | `core/checks` | `providers/standard/`: built-in checks, file source and file output |
 

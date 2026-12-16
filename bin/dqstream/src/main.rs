@@ -5,7 +5,7 @@
 
 use std::process::ExitCode;
 
-use dqstream_ingestion::KafkaProvider;
+use dqstream_provider_kafka::KafkaProvider;
 use dqstream_server::Engine;
 
 fn main() -> ExitCode {

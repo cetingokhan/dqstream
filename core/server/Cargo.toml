@@ -1,18 +1,13 @@
 [package]
 name = "dqstream_server"
-description = "Main binary for dqstream streaming data quality engine"
+description = "The DQStream engine; providers are added to it"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
-[[bin]]
-name = "dqstream"
-path = "src/main.rs"
-
 [dependencies]
 dqstream_sdk = { workspace = true }
-dqstream_ingestion = { workspace = true }
 dqstream_state = { workspace = true }
 
 tokio = { workspace = true }
@@ -27,7 +22,6 @@ tokio-util = { workspace = true }
 
 [dev-dependencies]
 figment = { workspace = true, features = ["test"] }
-rdkafka = { workspace = true }
 
 [lints]
 workspace = true

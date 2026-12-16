@@ -106,12 +106,12 @@ The `kafka-publisher` service is configured in `docker-compose.yml`.
 | Crate | Purpose |
 |---|---|
 | `sdk` | The interfaces providers implement, and the result type |
-| `core/ingestion` | Sources (Kafka) |
+| `providers/kafka` | The Kafka provider |
 | `core/processor` | Field extraction (empty) |
 | `core/checks` | Quality checks (empty) |
 | `core/state` | Persistent state (types only) |
-| `core/output` | Result sinks (empty) |
-| `core/server` | The engine and the `dqstream` binary |
+| `core/server` | The engine |
+| `bin/dqstream` | The `dqstream` binary: engine and official providers |
 | `tools/kafka_publisher` | Test data generator |
 | `tools/xtask` | Checks run by contributors and CI |
 | [`docs/contracts.md`](docs/contracts.md) | Result message and configuration contracts |

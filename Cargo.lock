@@ -82,19 +82,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
-name = "dqstream_checks"
-version = "0.1.0"
-
-[[package]]
-name = "dqstream_ingestion"
+name = "dqstream"
 version = "0.1.0"
 dependencies = [
- "dqstream_sdk",
+ "dqstream_provider_kafka",
+ "dqstream_server",
  "rdkafka",
- "serde",
- "tokio",
- "tracing",
 ]
+
+[[package]]
+name = "dqstream_checks"
+version = "0.1.0"
 
 [[package]]
 name = "dqstream_kafka_publisher"
@@ -109,12 +107,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "dqstream_output"
+name = "dqstream_processor"
 version = "0.1.0"
 
 [[package]]
-name = "dqstream_processor"
+name = "dqstream_provider_kafka"
 version = "0.1.0"
+dependencies = [
+ "dqstream_sdk",
+ "rdkafka",
+ "serde",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "dqstream_sdk"
@@ -130,11 +135,9 @@ name = "dqstream_server"
 version = "0.1.0"
 dependencies = [
  "dotenvy",
- "dqstream_ingestion",
  "dqstream_sdk",
  "dqstream_state",
  "figment",
- "rdkafka",
  "serde",
  "serde_json",
  "serde_yaml",
