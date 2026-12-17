@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DQStream — data quality monitor for streaming data</title>
+<meta name="description" content="An open source, memory-efficient data quality and drift monitor for streaming data.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232563eb'/%3E%3Cpath d='M7 11h18M7 16h7m5 0h6M7 21h18' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div class="top">
+<header class="nav wrap">
+  <a class="brand" href="#">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7"/><path d="M7 11h18M7 16h7m5 0h6M7 21h18"/></svg>
+    DQStream
+  </a>
+  <nav aria-label="Main">
+    <a href="#how">How it works</a>
+    <a href="#why">Why DQStream</a>
+    <a href="#contribute">Get involved</a>
+    <a href="https://github.com/cetingokhan/dqstream">GitHub</a>
+  </nav>
+</header>
+
+<section class="hero wrap">
+  <p class="pill">Open source · Early development</p>
+  <h1>See your data go wrong <em>while it streams.</em></h1>
+  <p class="lead">DQStream watches streaming data and tells you when its quality drifts, without
+  changing how the data flows. Written in Rust, and lean by design.</p>
+  <p class="actions">
+    <a class="button primary" href="https://github.com/cetingokhan/dqstream#getting-started">Get started</a>
+    <a class="button" href="https://github.com/cetingokhan/dqstream/blob/main/README.md">Read the docs</a>
+  </p>
+
+  <figure class="stream" aria-labelledby="stream-caption">
+    <div class="lanes" id="lanes" aria-hidden="true">
+      <div class="lane"><ol></ol><output></output></div>
+      <div class="lane"><ol></ol><output></output></div>
+      <div class="lane"><ol></ol><output></output></div>
+    </div>
+    <figcaption id="stream-caption">An illustration: records arrive, are judged in groups, and each
+    group gets a verdict. <i class="key"></i> marks a record with a problem.</figcaption>
+  </figure>
+</section>
+</div>
+
+<main>
+
+<section class="wrap" id="how">
+  <h2>How it works</h2>
+  <ol class="steps">
+    <li><h3>Connect</h3><p>Point DQStream at a stream you already have. The systems that write and
+    read it stay as they are.</p></li>
+    <li><h3>Describe</h3><p>Say what good data looks like in a configuration file.</p></li>
+    <li><h3>Act</h3><p>Receive a verdict for each slice of the stream, ready for your own tools.</p></li>
+  </ol>
+</section>
+
+<section class="wrap" id="why">
+  <h2>Why DQStream</h2>
+  <ul class="cards">
+    <li><h3>Reliable</h3><p>Progress is saved only after results are delivered, so a restart does
+    not skip data.</p></li>
+    <li><h3>Light</h3><p>Memory use stays bounded, and it is
+    <a href="https://github.com/cetingokhan/dqstream/blob/main/docs/benchmarks.md">measured and
+    published</a>.</p></li>
+    <li><h3>Private</h3><p>Results carry measurements, never the content of your records.</p></li>
+    <li><h3>Extensible</h3><p>New sources and checks can be added without changing the core.</p></li>
+  </ul>
+</section>
+
+<section class="wrap contribute" id="contribute">
+  <h2>Help shape it</h2>
+  <p>DQStream is young. <a href="https://github.com/cetingokhan/dqstream#what-works-today">See what
+  works today</a>, then pick something to build.</p>
+  <p class="actions">
+    <a class="button primary" href="https://github.com/cetingokhan/dqstream/blob/main/CONTRIBUTING.md">Contributing guide</a>
+    <a class="button" href="https://github.com/cetingokhan/dqstream/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22">Good first issues</a>
+  </p>
+</section>
+
+</main>
+
+<footer class="wrap">
+  <p><a href="https://github.com/cetingokhan/dqstream/blob/main/LICENSE">Apache License 2.0</a>
+  · <a href="https://github.com/cetingokhan/dqstream/blob/main/SECURITY.md">Security</a>
+  · <a href="https://github.com/cetingokhan/dqstream/blob/main/CODE_OF_CONDUCT.md">Code of Conduct</a></p>
+</footer>
+
+<script src="stream.js"></script>
+</body>
+</html>
