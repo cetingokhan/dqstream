@@ -53,7 +53,7 @@ Mesajları tek tek geçerli olduğu halde zamanla bozulan (null oranı artan, da
 - **Pencereler partition bazındadır.** Pencere, kayıt sayısı ya da kayıt zaman damgalarıyla ölçülen süre dolunca kapanır. Veri gelmezse boşta kalma süresi pencereyi kapatır; yalnızca bu durum yeniden okumada farklılık gösterebilir.
 - **Ham veri biriktirilmez.** Her kontrol, mesaj başına sabit boyutlu bir toplayıcıyı günceller.
 - **Yayınladıktan sonra commit.** Offset, onu kapsayan sonuçlar yayınlanmadan commit edilmez. Teslimat "en az bir kez"dir; tüketiciler tekrarları ayıklayabilsin diye her sonucun deterministik bir kimliği vardır (pipeline, topic, partition, offset aralığı, alan, kontrol).
-- **Yarım pencere saklanmaz.** Yeniden başlatmada ya da bir partition başka bir örneğe geçtiğinde commit edilmemiş offset'lerden yeniden oluşturulur. Elden alınan bir partition'ın hiçbir sonucu artık yayınlanmaz ve commit edilmez.
+- **Yarım pencere saklanmaz.** Yeniden başlatmada ya da bir partition başka bir örneğe geçtiğinde commit edilmemiş offset'lerden yeniden oluşturulur. Bir örnek partition'ın elinden alındığını öğrendikten sonra o partition için hiçbir şey yayınlamaz ve commit etmez.
 - **Baseline açıkça tanımlıdır.** Sabit histogram aralıkları (sayısal) ya da en sık K kategori içeren sürümlü bir dosyadır. `profile` ile üretilir, yalnızca istek üzerine değiştirilir. Baseline olmadan PSI kontrolü tanımlamak konfigürasyon hatasıdır.
 - **Gürültüsüz alarm.** Bir kontrol, alarm vermeden önce art arda N pencerenin başarısız olmasını isteyebilir.
 - **Veri akışı hiçbir zaman kesilmez.** DQStream üretici ile tüketicinin arasında durmaz. Başarısız bir

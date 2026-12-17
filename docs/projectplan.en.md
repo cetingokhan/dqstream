@@ -53,7 +53,7 @@ Data and platform engineers whose messages are individually valid but drift over
 - **Windows are per partition.** A window closes on a record count or on a duration measured with record timestamps. An idle timeout closes it when no data arrives; only this case may differ on replay.
 - **No raw buffering.** Each check updates a fixed-size accumulator per message.
 - **Commit after publish.** An offset is committed only after the results covering it are published. Delivery is at-least-once; each result has a deterministic ID (pipeline, topic, partition, offset range, field, check) so consumers can deduplicate.
-- **Unfinished windows are not persisted.** After a restart, or when a partition moves to another instance, they are rebuilt from uncommitted offsets. Nothing more of a partition that was taken away is published or committed.
+- **Unfinished windows are not persisted.** After a restart, or when a partition moves to another instance, they are rebuilt from uncommitted offsets. Once an instance knows that a partition was taken away, it publishes and commits nothing more of it.
 - **Baselines are explicit.** A baseline is a versioned file with fixed histogram bins (numeric) or top-K categories. It is created by `profile`, and is replaced only on request. Without a baseline, a PSI check is a configuration error.
 - **Low-noise alerts.** A check can require N consecutive failing windows before it alerts.
 - **Data flow is never interrupted.** DQStream is not between producers and consumers. A failed check

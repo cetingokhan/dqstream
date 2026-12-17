@@ -362,3 +362,34 @@ impl Source for KafkaSource {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use dqstream_sdk::Source;
+    use rdkafka::{
+        TopicPartitionList,
+        consumer::{Consumer, ConsumerContext, Rebalance},
+    };
+
+    use super::{KafkaSource, KafkaSourceConfig, Security};
+
+    #[tokio::test]
+    async fn commits_nothing_of_a_partition_lost_and_not_yet_reported() {
+        // No broker listens here, so a commit that reached for one could not succeed.
+        let mut source = KafkaSource::new(KafkaSourceConfig {
+            connection: "127.0.0.1:1".into(),
+            topic: "t".into(),
+            group_id: "g".into(),
+            security: Security::default(),
+        })
+        .expect("a consumer");
+        let mut lost = TopicPartitionList::new();
+        lost.add_partition("t", 3);
+        source
+            .consumer
+            .context()
+            .pre_rebalance(&Rebalance::Revoke(&lost));
+
+        source.commit(3, 41).await.expect("nothing to commit");
+    }
+}

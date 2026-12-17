@@ -5,7 +5,10 @@
 
 use std::{
     collections::BTreeSet,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{
+        Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use rdkafka::{
@@ -19,6 +22,9 @@ use rdkafka::{
 /// that is read from it again is received.
 #[derive(Debug, Default)]
 pub(crate) struct Rebalances {
+    /// Whether something lost waits to be taken. It is asked for every message, so that the
+    /// lock is taken only after a rebalance.
+    lost: AtomicBool,
     /// What the consumer has and what it lost.
     partitions: Mutex<Partitions>,
 }
@@ -35,7 +41,12 @@ struct Partitions {
 impl Rebalances {
     /// The partitions lost since the last call, in order.
     pub(crate) fn take_revoked(&self) -> Vec<i32> {
-        std::mem::take(&mut self.partitions().revoked)
+        if !self.lost.load(Ordering::Acquire) {
+            return Vec::new();
+        }
+        let mut partitions = self.partitions();
+        self.lost.store(false, Ordering::Release);
+        std::mem::take(&mut partitions.revoked)
             .into_iter()
             .collect()
     }
@@ -86,6 +97,8 @@ impl ConsumerContext for Rebalances {
             // The default handling then gives up everything.
             Rebalance::Error(_) => revoked.append(assigned),
         }
+        // Stored while the lock is held, as taking does.
+        self.lost.store(!revoked.is_empty(), Ordering::Release);
     }
 }
 

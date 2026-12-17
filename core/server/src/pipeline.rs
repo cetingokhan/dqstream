@@ -209,8 +209,8 @@ impl PipelineRunner {
     /// Tries until the results are stored. Returns `false` if cancelled first.
     ///
     /// Nothing is read meanwhile, so memory stays as it is; a source that is kept waiting is
-    /// told to stand by. A lane that is taken away meanwhile loses its windows: its results are
-    /// not tried again and its position is not committed.
+    /// told to stand by. A lane that is taken away meanwhile loses its windows: once the source
+    /// has said so, its results are not tried again, and its position is not committed.
     ///
     /// # Arguments
     ///
