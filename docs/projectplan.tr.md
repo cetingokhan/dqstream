@@ -111,7 +111,7 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 - [x] Container tabanlı geliştirme ve test ortamı (`./dqdev`)
 - [x] Genişletme modeli yazıldı ve zorunlu kılındı (`cargo xtask arch`, bağımlılık yasakları, başlatma reddi)
 - [x] Tek yerde proje standartları ve Apache Magpie konfigürasyonu
-- [ ] Apache Magpie'yi benimse (kurulumunu bakımcı çalıştırır)
+- [x] Apache Magpie'yi benimse (kurulumunu bakımcı çalıştırır)
 
 ### M1 - Uçtan uca ince dilim
 - [x] Açık sözleşmeler: sonuç mesajı şeması, konfigürasyon sürümü ([sözleşmeler](contracts.md))
@@ -153,7 +153,7 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 - [ ] Yayınlanmış container imajı ve binary'ler
 - [ ] 10 dakikalık başlangıç rehberi
 - [ ] Yayınlanmış benchmark sonuçları
-- [ ] Yazılı sürüm çıkarma süreci
+- [x] Yazılı sürüm çıkarma süreci
 
 ### v0.1 sonrası
 `regex` ile çıkarma, Avro ve Protobuf, Apache Iggy, webhook bildirimi ve Prometheus provider'ları, diğer kaynaklar, birden fazla kopya.
