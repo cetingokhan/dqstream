@@ -25,9 +25,13 @@ bounded, [measured and published](docs/benchmarks.md).
 | `null_ratio` check over count, time and idle windows per partition | Works |
 | [`duplicate_ratio` check](providers/standard/docs/index.md#check-duplicate_ratio): repeated values within one window, in bounded memory | Works |
 | Offsets committed only after results are published (at-least-once), tested by killing the process | Works |
+| [Rebalances](providers/kafka/docs/index.md#when-partitions-move): partitions that are taken away are dropped, and their next reader starts from the committed offset | Works, with the `range` and `roundrobin` assignments |
+| [TLS and SASL](providers/kafka/docs/index.md#tls-and-sasl) (PLAIN, SCRAM) for Kafka | Works; no Kerberos or OAuth |
+| [Records that break a rule](docs/running.md#records-that-break-a-rule): counted in the results, and listed by position, with values if asked for | Works |
+| [Health probes](docs/running.md#health), and `dqstream check` for a configuration | Works |
 | Your own sources, checks and outputs, compiled in | Works, interfaces may change |
 | YAML configuration, refused with a message when it cannot work | Works |
-| Other checks, baselines, alerts, TLS/SASL | Not implemented |
+| Other checks, baselines, alerts, metrics | Not implemented |
 
 ## Getting started
 

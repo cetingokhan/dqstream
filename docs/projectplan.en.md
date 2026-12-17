@@ -80,8 +80,8 @@ Data and platform engineers whose messages are individually valid but drift over
 |---|---|---|
 | Providers | Every external system is a provider crate, compiled in; outputs and notifiers may also be separate containers | Extensible without changing the core, no `unsafe`, no run-time cost |
 | Core library | Windows, accumulators and checks have no broker or async dependency; brokers are adapters | Testable without Kafka, reusable from Apache Iggy |
-| Check API | `observe`, which judges each record, then `finish()` for the window | The current API needs the whole window in memory |
-| Source API | Lend the payload without copying | `RawMessage` currently copies every payload |
+| Check API | `observe`, which judges each record, then `finish()` for the window | No check needs the whole window in memory |
+| Source API | Lend the payload without copying | No copy per message |
 | Apache Arrow | Not in the core path | Incremental accumulators do not need it |
 | Rules | Built-in checks in Rust first; rules written as expressions come later, in a provider of their own | Who does not use expressions pays nothing for them |
 | Reference windows | The engine keeps the aggregates; after a restart they are built again by reading the data again | No state file or database for them |
@@ -148,8 +148,10 @@ Measured on 2026-12-17, see [benchmarks](benchmarks.md).
 ### M3 - Checks and drift
 - [ ] Type/schema, range and set, volume and freshness checks
 - [ ] Rules across the fields of a record, with a built-in check for conditions and comparisons
-- [ ] Duplicate, unreadable record and text pattern checks
-- [ ] Groundwork for rules: records that break a rule are reported, and the engine keeps aggregates over a reference window
+- [x] Duplicate check (`duplicate_ratio`)
+- [ ] Unreadable record and text pattern checks
+- [x] Groundwork for rules: records that break a rule are reported
+- [ ] Groundwork for rules: the engine keeps aggregates over a reference window
 - [ ] Check for deviation from the average of the reference window
 - [ ] `profile` command
 - [ ] Baseline format and PSI
