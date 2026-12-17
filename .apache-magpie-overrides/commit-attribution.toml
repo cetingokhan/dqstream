@@ -1,0 +1,3 @@
+# DQStream adds no AI or agent attribution to commits.
+# Format: https://magpie.apache.org/docs/setup/commit-attribution/
+convention = "none"
