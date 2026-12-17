@@ -58,6 +58,79 @@ checks:
 | `failed` | `warning` | The share is above it |
 | `error` | `critical` | No record of the window could be read |
 
+## Check: `duplicate_ratio`
+
+The share of values in a window that repeat an earlier value of the same window, for a field that
+should be unique, such as an order or event ID. Redelivery and producer retries are common causes
+of [duplicates](../../../docs/glossary.md).
+
+```yaml
+checks:
+  - kind: duplicate_ratio
+    config:
+      max_duplicate_ratio: 0.001
+      max_distinct_values: 10000
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `max_duplicate_ratio` | yes | The largest share that still passes, from 0 to 1. `0` allows no duplicate |
+| `max_distinct_values` | no | How many different values of one window are remembered, from 1 to 10,000,000. The default is 100,000. Set it to at least `window_size` |
+
+| Status | Severity | When |
+|---|---|---|
+| `passed` | `info` | Every value was compared, and the share is at most `max_duplicate_ratio` |
+| `failed` | `warning` | The duplicates found are above `max_duplicate_ratio` |
+| `error` | `critical` | The window had no value to compare, or some values could not be compared and the duplicates found are not above `max_duplicate_ratio` |
+
+### What counts
+
+- `observed` is duplicates divided by values. Every appearance of a value after its first one is a
+  duplicate, so `a, a, a, b` gives 2 of 4, which is 0.5.
+- Values are booleans, numbers and strings. **Missing, null and composite** values (objects and
+  lists) are left out of both numbers: two records without an ID are not duplicates of each other.
+  `details.extraction` says how many there were, and [`null_ratio`](#check-null_ratio) puts a
+  limit on the missing and null ones.
+- Values of different types differ: the string `"1"` is not the number `1`. Strings are compared
+  exactly, case and spaces included.
+- Numbers are compared as 64-bit floating point numbers, so `1` and `1.0` are the same, and so are
+  decimals that differ only beyond about 15 significant digits.
+
+`details` also has the counts `duplicates`, `over_limit` and `inexact_numbers`.
+
+### What is not found
+
+- **Repeats across windows.** Each window starts empty. A value that comes again after its window
+  closed is new, even right after it.
+- **Repeats across partitions.** Each [lane](../../../docs/glossary.md) has its own window. With
+  Kafka, repeats are compared only if they reach the same partition, for example because the ID is
+  the message key.
+- Repeats between pipelines, and of a key made of more than one field.
+
+A larger window finds repeats that are further apart, but never those in another partition.
+
+### Memory limit
+
+The check keeps a 64-bit hash of each different value, never the value itself, so long strings
+take no more memory than short ones. It keeps at most `max_distinct_values` of them, in every
+partition and for every configured check, however large the window is: at most about 32 bytes
+times `max_distinct_values`. That is about 3 MB at the default, and 320 MB at the largest
+setting. The memory is kept for the following windows.
+
+Once the limit is reached, repeats of remembered values are still found, but another value cannot
+be told apart from a repeat. Such values count in `over_limit`, and **the window cannot pass**:
+
+- If the duplicates found are already above `max_duplicate_ratio`, it is `failed`, and `observed`
+  is the least the share can be.
+- Otherwise it is `error`, and `observed` is null.
+
+The same applies to numbers of 2^53 (9,007,199,254,740,992) or more, positive or negative, which
+count in `inexact_numbers`: different integers of that size can arrive as the same number. Send
+such IDs as strings.
+
+Two different values have the same hash, and count as a duplicate, with a probability that is
+negligible: below one in a billion for a window of 100,000 different values.
+
 ## Guarantees and limits
 
 - The file output returns only after the results are on disk. Positions are committed after
@@ -66,4 +139,5 @@ checks:
   removed before the next one is written. A file that does not end with a newline and is not a
   results file is refused at start.
 - A line may be at most 16 MiB.
-- A check keeps two counters per window, never the records.
+- No check keeps records or values. `null_ratio` keeps two counters per window, and
+  `duplicate_ratio` a [bounded](#memory-limit) set of hashes.
