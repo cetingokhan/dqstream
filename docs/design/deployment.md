@@ -1,0 +1,78 @@
+# Design: packaging and deployment
+
+Status: 2026-12-17. The image, the archive, the systemd unit and the release process are
+**built**; nothing is released yet, and the Helm chart is **proposed**. It details M4 of the
+[project plan](../projectplan.en.md).
+
+## Goal
+
+Install a released DQStream on a server or a Kubernetes cluster with one command, without a Rust
+toolchain, and be able to tell which source the running program was built from.
+
+## What other Rust projects offer
+
+| | [Apache Iggy](https://iggy.apache.org/downloads/) | [Vector](https://vector.dev/docs/setup/installation/) |
+|---|---|---|
+| Container images | Docker Hub, `amd64` and `arm64`, an `edge` tag from the main branch | Docker Hub and GHCR, several base images |
+| Helm chart | Yes | Yes, in its own repository |
+| Binaries | None; the official release is signed source | Static and `glibc` builds |
+| deb, rpm, install script | None | Yes, and a systemd unit |
+
+Iggy is the closer model for a young project: few channels, each built by the release workflow.
+Unlike Iggy, DQStream has no foundation mirrors and does not ask users to build from source, so it
+also offers binaries.
+
+## Channels
+
+| Order | Artifact | Where | For |
+|---|---|---|---|
+| 1 | Container image, `amd64` and `arm64` | `ghcr.io/cetingokhan/dqstream` | containers, and the base of the chart |
+| 2 | Helm chart | `oci://ghcr.io/cetingokhan/charts/dqstream` | Kubernetes |
+| 3 | `tar.gz` with the binary, example configuration and a systemd unit | GitHub Releases | servers without containers |
+| Later | deb and rpm | GitHub Releases | only when users ask |
+
+- The image is Debian slim with a non-root user. The binary is built on AlmaLinux 9, so the
+  same one runs from glibc 2.34 on; Vector
+  [advises against `musl`](https://vector.dev/docs/setup/installation/) for multi-threaded use.
+- An OCI chart needs no chart index to host.
+- Providers are compiled in ([rule](../standards.md#extension-model)), so the published
+  artifacts hold the official providers. Someone with their own provider builds an image and
+  points the chart at it.
+- macOS binaries are not built yet.
+
+## Releases
+
+Publishing is its own process, started by hand: see [releasing](../releasing.md). There is no
+image of the main branch and no `latest`, so what runs somewhere is always a version somebody
+decided on. The chart will have its own version; its `appVersion` is the release it installs.
+
+## Helm chart
+
+It lives in `deploy/helm/dqstream`, so a change of the configuration and of the chart is one pull
+request. CI lints it and installs it into a throwaway cluster.
+
+| Object | Choice | Why |
+|---|---|---|
+| `Deployment` | one replica, `Recreate` | v0.1 runs a single instance, and rebalances are not handled yet |
+| `ConfigMap` | `pipelines.yaml` from the values, with a checksum annotation | a changed pipeline restarts the pod |
+| `Secret` | referred to, never created from plain values | Kafka credentials |
+| Security context | non-root, read-only root file system, no capabilities | |
+| Volume | only for the file source and file output | the Kafka source keeps its position in Kafka |
+
+## What the program needed first
+
+| Need | Now |
+|---|---|
+| Secured Kafka clusters | [TLS and SASL](../../providers/kafka/docs/index.md#tls-and-sasl) |
+| No passwords in a `ConfigMap` | [`${NAME}`](../running.md#secrets-and-variables) in source and sink settings |
+| Probes | [`/livez` and `/readyz`](../running.md#health) |
+| Validating before a rollout | [`dqstream check`](../running.md#command-line) |
+
+So the chart can use a liveness probe on `/livez`, a readiness probe on `/readyz` and a
+`Secret` as environment variables. Rebalances are still not handled, hence one replica.
+
+## Order of work
+
+1. Done: image, archive, systemd unit, release workflow.
+2. The Helm chart, tested in CI, and added to the release.
+3. `v0.1.0`.

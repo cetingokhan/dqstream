@@ -1,0 +1,33 @@
+[Unit]
+Description=DQStream data quality monitor
+Documentation=https://github.com/cetingokhan/dqstream
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# A mistake in the configuration shows here, before anything is read.
+ExecStartPre=/usr/local/bin/dqstream check --config /etc/dqstream/config.toml
+ExecStart=/usr/local/bin/dqstream --config /etc/dqstream/config.toml
+# Passwords that the pipeline file takes as ${NAME}. Make it readable by root only.
+EnvironmentFile=-/etc/dqstream/dqstream.env
+Restart=on-failure
+RestartSec=5s
+
+# An unprivileged user made for the service; it can write only to /var/lib/dqstream.
+DynamicUser=yes
+StateDirectory=dqstream
+WorkingDirectory=/var/lib/dqstream
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=multi-user.target

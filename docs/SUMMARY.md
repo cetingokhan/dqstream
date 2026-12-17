@@ -17,8 +17,10 @@
 
 - [Writing a check or a provider](writing-a-check.md)
 - [Development guide](development.md)
+- [Releasing](releasing.md)
 - [Project standards](standards.md)
 - [Provider design](design/providers.md)
+- [Deployment design](design/deployment.md)
 
 # Project
 
