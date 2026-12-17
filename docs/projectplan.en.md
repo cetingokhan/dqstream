@@ -40,7 +40,8 @@ Data and platform engineers whose messages are individually valid but drift over
 - `regex` extraction (first candidate after v0.1)
 - Avro, Protobuf, Schema Registry
 - Apache Iggy (see section 10), Redis Streams, Arrow Flight, Pub/Sub
-- Running several replicas
+- Running several replicas or a multi-node cluster
+- Sliding windows, and joins between streams
 - SASL GSSAPI and OAUTHBEARER
 - Blocking or rerouting messages: DQStream observes and reports
 - Alerting and metrics (Prometheus) providers; their extension points are in v0.1
@@ -156,6 +157,11 @@ Measured on 2026-12-17, see [benchmarks](benchmarks.md).
 
 ### After v0.1
 `regex` extraction, Avro and Protobuf, providers for Apache Iggy, webhook alerts and Prometheus, more sources, several replicas.
+
+Also kept for later quality rules: **sliding windows**, **joins between streams** and running as a
+**multi-node cluster**. Each needs its own design first: a join has to hold keys or records, which
+"no raw buffering" in the [behavior contract](#5-behavior-contract) does not allow today. How they
+will be measured is in the [benchmarking design](design/benchmarking.md#later-joins-sliding-windows-and-clusters).
 
 ## 9. Community
 

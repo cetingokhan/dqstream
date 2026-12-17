@@ -19,6 +19,7 @@
 - [Development guide](development.md)
 - [Project standards](standards.md)
 - [Provider design](design/providers.md)
+- [Benchmarking design](design/benchmarking.md)
 
 # Project
 
