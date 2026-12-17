@@ -92,8 +92,8 @@ Measured on 2026-12-17, see [benchmarks](benchmarks.md).
 
 | Target | State |
 |---|---|
-| Peak resident memory under 100 MB | Confirmed: 11 MiB on Linux at the reference load, 37 MiB while catching up |
-| Resident memory flat when window size grows 100 times | Confirmed |
+| Peak resident memory under 100 MB | Confirmed: 16 MiB on Linux at the reference load, 40 MiB while catching up |
+| Resident memory flat when window size grows 100 times | Confirmed: 17 MiB with windows of 1,000 records, 12 MiB with 1,000,000 |
 | Results published with the hardware used | Done |
 | A configurable memory budget | Not done; moved to M2 |
 | A memory regression check in CI | Not done; moved to M2 |
@@ -152,7 +152,7 @@ Measured on 2026-12-17, see [benchmarks](benchmarks.md).
 - [ ] Builder image: a list of providers in, an image with them out
 - [ ] Published container image and binaries
 - [ ] 10-minute quickstart
-- [ ] Published benchmarks
+- [x] Published benchmarks
 - [x] Documented release process
 
 ### After v0.1

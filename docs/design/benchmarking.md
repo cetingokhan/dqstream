@@ -99,7 +99,9 @@ when, after warm-up:
 - no more than 2 seconds of records are waiting at the end,
 - the generator kept its schedule, no pipeline stopped, and every result was correct.
 
-The three numbers are our choice and are revisited after the first measurements.
+The three numbers are our choice. They were kept after the
+[first measurements](../benchmarks.md#sustainable-throughput): at the rate they accept, the median
+latency stays low while the 99th percentile can reach 1.8 s, which is said beside the figure.
 
 ### Cost and correctness
 
