@@ -4,7 +4,8 @@
 //! What a pipeline keeps across restarts, and where.
 
 use std::{
-    fs::{self, File},
+    ffi::OsString,
+    fs::{self, File, OpenOptions},
     io::{self, Write as _},
     path::{Path, PathBuf},
 };
@@ -16,9 +17,10 @@ use serde::{Deserialize, Serialize};
 /// Version of the format of a [`FileStateStore`].
 const VERSION: u32 = 1;
 
-/// Everything a pipeline has to remember after a restart.
+/// Everything a pipeline has to remember after a restart. More may be added to it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct Snapshot {
     /// Name of the pipeline that saved it.
     pub pipeline: String,
@@ -28,14 +30,40 @@ pub struct Snapshot {
     pub alerts: Vec<AlertCounter>,
 }
 
+impl Snapshot {
+    /// The state of a pipeline.
+    ///
+    /// # Arguments
+    ///
+    /// * `pipeline` - name of the pipeline.
+    /// * `stream` - the stream it is reading.
+    /// * `alerts` - its failing windows in a row.
+    #[must_use]
+    pub fn new(
+        pipeline: impl Into<String>,
+        stream: impl Into<String>,
+        alerts: Vec<AlertCounter>,
+    ) -> Self {
+        Self {
+            pipeline: pipeline.into(),
+            stream: stream.into(),
+            alerts,
+        }
+    }
+}
+
 /// Keeps the state of one pipeline. Only one instance of DQStream uses it at a time.
 pub trait StateStore: Send {
-    /// What was saved last, or `None` if nothing ever was.
+    /// Where the state is, for messages, such as `state file 'orders.json'`.
+    fn location(&self) -> String;
+
+    /// What was saved last, or `None` if nothing ever was. Called once, when the pipeline
+    /// starts, so a state that could not be saved either should fail here.
     ///
     /// # Errors
     ///
-    /// Returns an [`Error`] if there is a state that cannot be read; starting from nothing
-    /// instead would silently forget it.
+    /// Returns an [`Error`] if there is a state that cannot be read, since starting from
+    /// nothing instead would silently forget it, or if no state can be written.
     fn load(&mut self) -> BoxFuture<'_, Result<Option<Snapshot>, Error>>;
 
     /// Replaces the saved state as a whole. After a failure or a crash, [`StateStore::load`]
@@ -127,12 +155,34 @@ impl FileStateStore {
         let stored: Stored<Snapshot> = serde_json::from_slice(&bytes).map_err(corrupt)?;
         Ok(Some(stored.state))
     }
+
+    /// Creates and removes the temporary file, so that a place that cannot be written to stops
+    /// the pipeline before it reads anything.
+    fn probe(&self) -> Result<(), Error> {
+        let temporary = temporary(&self.path);
+        create_fresh(&temporary)
+            .and_then(|_| fs::remove_file(&temporary))
+            .map_err(|e| {
+                Error::Permanent(format!(
+                    "cannot write state file '{}': {e}",
+                    self.path.display()
+                ))
+            })
+    }
 }
 
 impl StateStore for FileStateStore {
+    fn location(&self) -> String {
+        format!("state file '{}'", self.path.display())
+    }
+
     fn load(&mut self) -> BoxFuture<'_, Result<Option<Snapshot>, Error>> {
         // Read once, before the pipeline does anything else.
-        Box::pin(async { self.read() })
+        Box::pin(async {
+            let saved = self.read()?;
+            self.probe()?;
+            Ok(saved)
+        })
     }
 
     fn save<'a>(&'a mut self, snapshot: &'a Snapshot) -> BoxFuture<'a, Result<(), Error>> {
@@ -168,6 +218,31 @@ fn folder(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
+/// Where the new content of a file is written before it replaces the file.
+///
+/// # Arguments
+///
+/// * `path` - the file.
+fn temporary(path: &Path) -> OsString {
+    let mut temporary = path.as_os_str().to_owned();
+    temporary.push(".tmp");
+    temporary
+}
+
+/// A new, empty file at `path`. What is there is removed, not written to, so that a link left
+/// at that place is not followed.
+///
+/// # Arguments
+///
+/// * `path` - the file to create; a folder there is an error.
+fn create_fresh(path: &OsString) -> io::Result<File> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    OpenOptions::new().write(true).create_new(true).open(path)
+}
+
 /// Replaces the content of a file in one step that survives a crash.
 ///
 /// # Arguments
@@ -175,9 +250,8 @@ fn folder(path: &Path) -> &Path {
 /// * `path` - the file to replace.
 /// * `bytes` - its new content.
 fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(".tmp");
-    let mut file = File::create(&temporary)?;
+    let temporary = temporary(path);
+    let mut file = create_fresh(&temporary)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
@@ -266,15 +340,40 @@ mod tests {
             Some(snapshot(1))
         );
 
-        // A save that cannot write at all.
-        fs::remove_file(&temporary).expect("removed");
+        // A save that cannot write at all. The load has removed what was left behind.
         fs::create_dir(&temporary).expect("in the way");
         let outcome = folder.store().save(&snapshot(2)).await;
         assert!(matches!(outcome, Err(Error::Transient(_))), "{outcome:?}");
+
+        // Nor could a new pipeline, which says so before it reads anything.
+        let error = folder.store().load().await.expect_err("cannot write");
+        assert!(
+            matches!(&error, Error::Permanent(e) if e.contains("cannot write state file")),
+            "{error}"
+        );
+
+        fs::remove_dir(&temporary).expect("removed");
         assert_eq!(
             folder.store().load().await.expect("readable"),
             Some(snapshot(1))
         );
+        assert!(!temporary.exists(), "the probe leaves nothing behind");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn does_not_write_through_a_link_left_at_the_temporary_path() {
+        let folder = Folder::new("link");
+        let other = folder.0.join("other");
+        fs::write(&other, "untouched").expect("written");
+
+        for _ in ["a save", "the probe of a load"] {
+            std::os::unix::fs::symlink(&other, folder.0.join("state.json.tmp")).expect("linked");
+            folder.store().save(&snapshot(1)).await.expect("saved");
+            std::os::unix::fs::symlink(&other, folder.0.join("state.json.tmp")).expect("linked");
+            folder.store().load().await.expect("readable");
+            assert_eq!(fs::read_to_string(&other).expect("readable"), "untouched");
+        }
     }
 
     #[tokio::test]

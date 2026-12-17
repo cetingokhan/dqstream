@@ -71,16 +71,18 @@ of such a check, a passed one too, has `alert`; results of other checks never do
 | Field | Meaning |
 |---|---|
 | `alert.consecutive_failures` | Failing windows in a row of this check in this lane, this one included; `0` after a window that passed |
-| `alert.firing` | `true` if this result is an alert: its window failed and `consecutive_failures` reached the number the file asks for |
+| `alert.firing` | `true` while the check alerts: `consecutive_failures` is at least the number the file asks for |
 
 `status`, `severity` and `message` say what the window did, whether or not it alerts, and every
 window is still published. A consumer that tells people about such a check looks at
-`alert.firing` instead of `status`. It stays `true` for every further failing window of the row,
-so tell once by noting when it changes. A window with status `error` neither ends the row nor
-makes it longer, and is not firing.
+`alert.firing` instead of `status`. It stays `true` for every further window of the row, so tell
+once by noting when it changes. A window with status `error` neither ends the row nor makes it
+longer: `alert` is as it was before.
 
-A result delivered again has the same `alert`, as long as the state file is kept and the lane is
-not rewound behind its committed position by hand.
+A result delivered again usually has the same `alert`, but it is not guaranteed: an `idle` window
+can come out differently when read again, another instance may have read the partition, a count
+can [start again](running.md#alerts-after-several-failing-windows) where reading resumes, and
+the state file may have been removed.
 
 ### Examples
 

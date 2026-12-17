@@ -132,8 +132,8 @@ pub struct AlertState {
     /// Failing windows in a row of this check in the lane, up to and including this one. A
     /// window the check could not decide does not change it.
     pub consecutive_failures: u32,
-    /// This result is an alert: its window failed, and at least as many in a row as the pipeline
-    /// file asks for.
+    /// The check alerts: `consecutive_failures` is at least what the pipeline file asks for.
+    /// Also on a window the check could not decide, which leaves the row as it is.
     pub firing: bool,
 }
 

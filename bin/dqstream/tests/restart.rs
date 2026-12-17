@@ -237,9 +237,9 @@ fn alerts(results: &BTreeMap<String, Value>) -> BTreeMap<u64, (u64, bool)> {
         .collect()
 }
 
-/// The windows up to position 39 are done. Then `staged`, where the new content of a file is
-/// written before it replaces the file, is made unwritable, the next window is published and the
-/// program is killed.
+/// The windows up to position 49 are done. Then `staged`, where the new content of a file is
+/// written before it replaces the file, is made unwritable while the program runs, the next
+/// window is published and the program is killed.
 fn killed_after_a_publish(name: &str, staged: &str, counted_at_the_kill: (u64, u64)) {
     let setup = Setup::with(name, true);
     let expected = setup.uninterrupted(60);
@@ -262,34 +262,35 @@ fn killed_after_a_publish(name: &str, staged: &str, counted_at_the_kill: (u64, u
     drop(running);
     assert_eq!(setup.counted(), Some((39, 1)));
 
-    // A folder of that name cannot be written to as a file.
-    fs::create_dir(setup.path(staged)).expect("in the way");
     setup.append(40..50);
     let running = setup.start();
-    wait_for(|| setup.results().len() == 5 && setup.counted() == Some(counted_at_the_kill));
+    wait_for(|| setup.committed().as_deref() == Some("49"));
+    // A folder of that name cannot be written to as a file.
+    fs::create_dir(setup.path(staged)).expect("in the way");
+    setup.append(50..60);
+    wait_for(|| setup.results().len() == 6 && setup.counted() == Some(counted_at_the_kill));
     drop(running);
     assert_eq!(setup.counted(), Some(counted_at_the_kill));
-    assert_eq!(setup.committed().as_deref(), Some("39"));
+    assert_eq!(setup.committed().as_deref(), Some("49"));
 
     // What a kill in the middle of that write would have left behind.
     fs::remove_dir(setup.path(staged)).expect("removed");
     fs::write(setup.path(staged), r#"{"vers"#).expect("written");
 
-    setup.append(50..60);
     let _running = setup.start();
     wait_for(|| setup.results().len() >= 7);
 
-    // The fifth window was published twice, and counted once.
+    // The sixth window was published twice, and counted once.
     assert_eq!(by_id(&setup.results()), expected);
 }
 
 /// The state is saved and the position cannot be, so the window is read and counted again.
 #[test]
 fn counts_a_window_once_when_it_is_published_again() {
-    killed_after_a_publish("counted", "position.tmp", (49, 2));
+    killed_after_a_publish("counted", "position.tmp", (59, 3));
 }
 
 #[test]
 fn killed_while_the_state_cannot_be_saved() {
-    killed_after_a_publish("unsaved", "state.json.tmp", (39, 1));
+    killed_after_a_publish("unsaved", "state.json.tmp", (49, 2));
 }

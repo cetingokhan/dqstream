@@ -144,9 +144,10 @@ impl PipelineRunner {
         };
         if saved.pipeline != self.name || saved.stream != self.source.stream() {
             return Err(Error::Permanent(format!(
-                "the state was saved by pipeline '{}' reading '{}'; move it away to count from \
-                 zero",
-                saved.pipeline, saved.stream
+                "{} was saved by pipeline '{}' reading '{}'; move it away to count from zero",
+                state.location(),
+                saved.pipeline,
+                saved.stream
             )));
         }
         self.processor.restore_alert_counters(saved.alerts);
@@ -231,10 +232,12 @@ impl PipelineRunner {
         }
 
         // Taken now, so that it matches the results.
-        let snapshot = self.state.is_some().then(|| Snapshot {
-            pipeline: self.name.clone(),
-            stream: self.source.stream().to_string(),
-            alerts: self.processor.alert_counters(),
+        let snapshot = self.state.is_some().then(|| {
+            Snapshot::new(
+                self.name.clone(),
+                self.source.stream(),
+                self.processor.alert_counters(),
+            )
         });
         if !results.is_empty() && !self.publish(results, snapshot, &mut positions).await? {
             return Ok(());
@@ -809,6 +812,10 @@ mod tests {
     }
 
     impl StateStore for Memory {
+        fn location(&self) -> String {
+            "state in memory".into()
+        }
+
         fn load(&mut self) -> BoxFuture<'_, Result<Option<Snapshot>, Error>> {
             let saved = self.saved.lock().expect("no poisoned lock").clone();
             Box::pin(async { Ok(saved) })
@@ -971,6 +978,39 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn counts_from_zero_where_reading_does_not_resume_behind_a_counted_window() {
+        let windows = |calls: Vec<String>| -> Vec<String> {
+            calls
+                .into_iter()
+                .filter(|call| call.starts_with("window"))
+                .collect()
+        };
+        // The lane goes away after two windows and comes back further on.
+        let state = Memory::default();
+        let steps = vec![
+            Step::Read(0..2),
+            Step::Read(2..4),
+            Step::Lose,
+            Step::Read(10..12),
+        ];
+        let (_, calls) = alerting("p", &state, None, steps).await;
+        assert_eq!(
+            windows(calls),
+            [
+                "window 0: 1 false",
+                "window 2: 2 false",
+                "window 10: 1 false"
+            ]
+        );
+
+        // So does a restart after somebody moved the position on.
+        let (_, calls) = alerting("p", &state, None, vec![Step::Read(20..22)]).await;
+        assert_eq!(windows(calls), ["window 20: 1 false"]);
+        let (_, calls) = alerting("p", &state, None, vec![Step::Read(22..24)]).await;
+        assert_eq!(windows(calls), ["window 22: 2 false"]);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn commits_nothing_before_the_state_is_saved() {
         let state = Memory::default();
@@ -1010,7 +1050,8 @@ mod tests {
         let (outcome, calls) = alerting("q", &state, None, vec![Step::Read(0..2)]).await;
 
         assert!(
-            matches!(&outcome, Err(Error::Permanent(e)) if e.contains("pipeline 'p'")),
+            matches!(&outcome, Err(Error::Permanent(e))
+                if e.contains("state in memory") && e.contains("pipeline 'p'")),
             "{outcome:?}"
         );
         assert_eq!(calls, [""; 0]);

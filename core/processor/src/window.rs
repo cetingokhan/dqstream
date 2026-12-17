@@ -15,7 +15,7 @@ use std::{
 
 use dqstream_sdk::{
     AlertState, Check, CheckId, CheckResult, CloseReason, Error, Observation,
-    RESULT_SCHEMA_VERSION, Record, RecordHandler, Records, Status, Value, Window,
+    RESULT_SCHEMA_VERSION, Record, RecordHandler, Records, Value, Window,
 };
 use sha2::{Digest, Sha256};
 
@@ -568,7 +568,9 @@ fn close(
                 );
                 AlertState {
                     consecutive_failures,
-                    firing: outcome.status == Status::Failed && consecutive_failures >= after.get(),
+                    // Not looking at the status: a window the check could not decide leaves
+                    // the row as it is, and so whether it alerts.
+                    firing: consecutive_failures >= after.get(),
                 }
             });
             results.push(CheckResult {
@@ -1020,15 +1022,17 @@ mod tests {
             &mut processor,
             0,
             0,
-            &[BAD, BAD, "not json", BAD, BAD, GOOD, BAD],
+            &[BAD, BAD, "not json", BAD, "not json", BAD, GOOD, BAD],
         );
         assert_eq!(
             alerts(&mut processor),
             [
                 (1, false),
                 (2, false),
-                // The check could not decide: not an alert, and the row is as long as before.
+                // The check could not decide: the row is as long as before, and alerts or not
+                // as it did.
                 (2, false),
+                (3, true),
                 (3, true),
                 (4, true),
                 (0, false),
@@ -1105,6 +1109,50 @@ mod tests {
 
         feed_windows(&mut processor, 0, 2, &[BAD]);
         assert_eq!(alerts(&mut processor), [(2, true)]);
+    }
+
+    #[test]
+    fn a_lane_that_comes_back_further_on_starts_from_zero() {
+        let mut processor = alerting(&[("x", Some(3)), ("y", Some(3))], counted(2));
+        feed_windows(&mut processor, 0, 0, &[BAD, BAD]);
+        feed_windows(&mut processor, 1, 0, &[BAD, BAD]);
+        processor.take_closed();
+        processor.committed(0, 3);
+        processor.revoked(&[0]);
+
+        // Somebody else read on to position 8, whatever was there.
+        feed_windows(&mut processor, 0, 8, &[BAD, BAD]);
+        let closed = processor.take_closed();
+        let counted: Vec<Vec<u32>> = closed
+            .iter()
+            .map(|window| {
+                window
+                    .results
+                    .iter()
+                    .map(|result| result.alert.expect("counted").consecutive_failures)
+                    .collect()
+            })
+            .collect();
+        assert_eq!(counted, [[1, 1], [2, 2]]);
+
+        // The lane that was read all along goes on, also over positions no record has.
+        feed_windows(&mut processor, 1, 7, &[BAD]);
+        assert_eq!(alerts(&mut processor), [(3, true)]);
+    }
+
+    #[test]
+    fn after_a_restart_further_on_the_count_starts_from_zero() {
+        let checks = [("x", Some(2))];
+        let mut before = alerting(&checks, counted(2));
+        feed_windows(&mut before, 0, 0, &[BAD, BAD]);
+
+        // One position further than where the last counted window ended is already too far.
+        for from in [5, 100] {
+            let mut after = alerting(&checks, counted(2));
+            after.restore_alert_counters(before.alert_counters());
+            feed_windows(&mut after, 0, from, &[BAD, BAD]);
+            assert_eq!(alerts(&mut after), [(1, false), (2, true)], "{from}");
+        }
     }
 
     #[test]

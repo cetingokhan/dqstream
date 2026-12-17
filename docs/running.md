@@ -103,11 +103,19 @@ Every window still gives a result. DQStream sends nothing anywhere else: whoever
 acts on [`alert.firing`](contracts.md#alerts).
 
 - Every [partition](glossary.md) counts on its own, as it has its own windows.
-- A passed window starts over. A window the check could not decide (`error`) changes nothing.
+- A passed window starts over. A window the check could not decide (`error`) changes nothing:
+  the count stays, and a check that was alerting still does.
 - A window that is read again, after a restart, a failed commit or a rebalance, counts once. An
   `idle` window can cover other records when it is read again, and counts as it then comes out.
 - Only the latest committed windows are remembered. A lane rewound further back than that, for
   example by resetting the offsets of the consumer group, starts from zero there.
+- After a restart, and after a partition was taken away, the count goes on only if reading
+  resumes right behind a counted window. If it resumes further on, windows were missed, and the
+  count starts from zero: it rather alerts later than without cause.
+- A topic whose offsets have gaps, through transaction markers or compaction, and a file with
+  blank lines, can therefore start a count again at such a restart, although nothing was missed.
+- Records that are skipped while a partition is being read, such as those retention deletes
+  before they are reached, are not noticed.
 
 ### The state file
 
@@ -116,13 +124,14 @@ so every batch of completed windows costs a write to disk. It is replaced in one
 `<state_file>.tmp`, so a crash leaves the previous one. While it cannot be written, the pipeline
 waits and commits nothing, as when results cannot be published.
 
+- A count belongs to the field and the name of its check. Renaming either starts it again.
+- A pipeline that cannot write the file stops when it starts, before it reads anything.
 - Each pipeline needs its own file, in a folder that exists and that DQStream can write to. A
   relative path is relative to the working directory, which under the systemd unit is
   `/var/lib/dqstream`. In a container, put it on a volume, or it is lost with the container.
 - A pipeline whose file is damaged, or was saved by a pipeline of another name or topic, stops
   and says so. It does not quietly start from zero.
-- Delete the file, while DQStream is stopped, to count from zero; also before turning
-  `alert_after` on again after some time without it, or the old count is taken up.
+- Delete the file, while DQStream is stopped, to count from zero.
 - It assumes a single instance. A second one reading the same consumer group counts only the
   partitions it reads.
 

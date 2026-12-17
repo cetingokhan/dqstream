@@ -46,7 +46,7 @@ Positions of different lanes cannot be compared with each other.
 | Severity | How much the result matters: `info`, `warning` or `critical` |
 | Observed, threshold | The measured value, and the limit it was compared with |
 | Result ID | The same for the same window and check, so that a result delivered twice can be [recognized](contracts.md#result-id) |
-| Alert | A result of a check with `alert_after` whose window failed, at least the given number in a row ([contract](contracts.md#alerts)) |
+| Alert | A result of a check with `alert_after` once at least that many windows in a row have failed ([contract](contracts.md#alerts)) |
 | State file | Where a pipeline keeps what has to survive a restart, such as [how many windows in a row have failed](running.md#the-state-file) |
 | At-least-once | After a crash or restart a result can be written again, but none is left out |
 
