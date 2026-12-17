@@ -24,6 +24,8 @@ use crate::{records::Records, schedule::Schedule};
 
 /// Most threads that write records.
 const THREADS: u64 = 4;
+/// How long the broker may take to create or delete topics; under load it can stall for long.
+const ADMIN_PATIENCE: Duration = Duration::from_secs(300);
 /// How long the queued records may take to be written.
 const FLUSH_PATIENCE: Duration = Duration::from_secs(120);
 
@@ -39,6 +41,7 @@ impl Broker {
     fn admin(&self) -> Result<(AdminClient<DefaultClientContext>, tokio::runtime::Runtime)> {
         let admin = ClientConfig::new()
             .set("bootstrap.servers", &self.address)
+            .set("socket.timeout.ms", "300000")
             .create()?;
         Ok((admin, tokio::runtime::Runtime::new()?))
     }
@@ -67,7 +70,7 @@ impl Broker {
         .set("retention.bytes", &keep)
         .set("segment.bytes", "134217728")
         .set("file.delete.delay.ms", "1000");
-        for result in runtime.block_on(admin.create_topics([&new], &AdminOptions::new()))? {
+        for result in runtime.block_on(admin.create_topics([&new], &admin_options()))? {
             if let Err((name, code)) = result {
                 bail!("cannot create topic {name}: {code}");
             }
@@ -83,7 +86,7 @@ impl Broker {
     pub(crate) fn delete(&self, topics: &[String]) -> Result<()> {
         let (admin, runtime) = self.admin()?;
         let names: Vec<&str> = topics.iter().map(String::as_str).collect();
-        runtime.block_on(admin.delete_topics(&names, &AdminOptions::new()))?;
+        runtime.block_on(admin.delete_topics(&names, &admin_options()))?;
         Ok(())
     }
 
@@ -103,6 +106,11 @@ impl Broker {
         consumer.subscribe(&names)?;
         Ok(consumer)
     }
+}
+
+/// Options of a request to create or delete topics.
+fn admin_options() -> AdminOptions {
+    AdminOptions::new().request_timeout(Some(ADMIN_PATIENCE))
 }
 
 /// What the generator writes, and where.

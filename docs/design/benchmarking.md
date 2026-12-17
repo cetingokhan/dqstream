@@ -114,7 +114,9 @@ The three numbers are our choice and are revisited after the first measurements.
 
 A run lasts 160 s, of which the first 25% is warm-up and is left out (Karimov). `--runs` repeats
 it; a figure is then the median, with the lowest and highest beside it, and a published headline
-figure has five runs. A run in which the generator falls more than 1 s behind its schedule is
+figure has five runs. Latency is read from the monotonic clock that paces the generator, not from the wall
+clock. A run is given up once 10 s of records are waiting, and then counts as not sustained. A
+run in which the generator falls more than 1 s behind its schedule is
 thrown away and repeated. In the search this also holds for a step: if a rate cannot be tried
 because the generator falls behind again and again, the rate found is reported as *bounded by the
 driver*.

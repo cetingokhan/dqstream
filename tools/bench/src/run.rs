@@ -178,7 +178,9 @@ struct Observer {
     fields: Vec<String>,
     /// Records covered so far.
     covered: u64,
-    /// Time of the schedule's start.
+    /// When the schedule starts, by the monotonic clock that paces the generator.
+    start: Instant,
+    /// The same moment as the records' timestamps have it.
     epoch_ms: i64,
     /// Per window: seconds from the start to its event time, and its latency in milliseconds.
     samples: Vec<(f64, f64)>,
@@ -200,7 +202,10 @@ impl Observer {
             wait = Duration::ZERO;
             taken += 1;
             let Ok(message) = message else { continue };
-            let now = now_ms()?;
+            // Not the wall clock: it may drift from the clock the schedule runs on, and the
+            // difference would be counted as latency.
+            let since = Instant::now().saturating_duration_since(self.start);
+            let now = self.epoch_ms + i64::try_from(since.as_millis())?;
             let result: serde_json::Value =
                 serde_json::from_slice(message.payload().unwrap_or_default())?;
             self.take(&result, now)?;
@@ -351,8 +356,15 @@ impl Setup {
     ///
     /// * `load` - what is sent.
     /// * `topics` - of the run.
-    /// * `epoch_ms` - time of the schedule's start.
-    fn observer(&self, load: &Load, topics: &Topics, epoch_ms: i64) -> Result<Observer> {
+    /// * `start` - when the schedule starts.
+    /// * `epoch_ms` - the same moment as written into the records' timestamps.
+    fn observer(
+        &self,
+        load: &Load,
+        topics: &Topics,
+        start: Instant,
+        epoch_ms: i64,
+    ) -> Result<Observer> {
         Ok(Observer {
             consumer: self.broker.reader(
                 std::slice::from_ref(&topics.results),
@@ -362,6 +374,7 @@ impl Setup {
             partitions: load.partitions,
             fields: (0..load.fields).map(field_name).collect(),
             covered: 0,
+            start,
             epoch_ms,
             samples: Vec::new(),
         })
@@ -407,7 +420,7 @@ impl Setup {
             epoch_ms,
         }
         .run(None, &AtomicBool::new(false))?;
-        let mut observer = self.observer(load, &topics, epoch_ms)?;
+        let mut observer = self.observer(load, &topics, Instant::now(), epoch_ms)?;
         let start = Instant::now();
         let mut engine = self.start(load, &topics)?;
         let mut peak = 0;
@@ -450,7 +463,7 @@ impl Setup {
         let mut engine = self.start(load, &topics)?;
         let start = Instant::now() + JOIN;
         let epoch_ms = now_ms()? + i64::try_from(JOIN.as_millis())?;
-        let mut observer = self.observer(load, &topics, epoch_ms)?;
+        let mut observer = self.observer(load, &topics, start, epoch_ms)?;
         let feed = Feed {
             broker: &self.broker,
             topics: &topics.inputs,

@@ -43,6 +43,9 @@ const MOST_SLOPE: f64 = 10.0;
 const MOST_WAITING: f64 = 2.0;
 /// Furthest the generator may fall behind its schedule, in milliseconds.
 const MOST_LATE_MS: u64 = 1000;
+/// A run is given up once this many seconds of records are waiting; more would outlast what the
+/// broker keeps of a partition.
+const GIVE_UP_SECONDS: u64 = 10;
 /// Void runs after which a load is given up.
 const MOST_VOID: u32 = 3;
 /// Above this share of what generator and broker carry, a rate says nothing about the engine.
@@ -64,6 +67,9 @@ struct Repeated {
     rate: u64,
     /// Runs that were thrown away because the generator fell behind.
     void_runs: u32,
+    /// The engine kept up in every run. If not, the last run was given up and the figures are
+    /// those of the runs before it.
+    kept_up: bool,
     /// Median latency of each run, in milliseconds.
     latency_p50_ms: Spread,
     /// 99th percentile of each run.
@@ -197,10 +203,15 @@ fn rate(options: &Options) -> Result<u64> {
 /// * `load` - with its rates.
 /// * `runs` - how often.
 fn repeat(setup: &Setup, load: &Load, runs: u32) -> Result<Repeated> {
-    let mut measured = Vec::new();
+    let load = Load {
+        give_up_after: Some(GIVE_UP_SECONDS),
+        ..load.clone()
+    };
+    let mut measured: Vec<Measured> = Vec::new();
     let mut void = 0;
-    while measured.len() < usize::try_from(runs.max(1))? {
-        let mut run = setup.paced(load, WARM_UP)?;
+    let mut kept_up = true;
+    while kept_up && measured.len() < usize::try_from(runs.max(1))? {
+        let mut run = setup.paced(&load, WARM_UP)?;
         if run.generator_late_ms > MOST_LATE_MS {
             void += 1;
             println!(
@@ -209,6 +220,10 @@ fn repeat(setup: &Setup, load: &Load, runs: u32) -> Result<Repeated> {
             );
             ensure!(void <= MOST_VOID, "the generator cannot keep its schedule");
             continue;
+        }
+        kept_up = !run.gave_up;
+        if !kept_up {
+            println!("  did not keep up at {} records/s", run.rate);
         }
         println!(
             "  {} records/s: latency p50 {:.0} ms, p99 {}, max {:.0} ms ({} windows), peak \
@@ -227,12 +242,14 @@ fn repeat(setup: &Setup, load: &Load, runs: u32) -> Result<Repeated> {
         run.series.clear();
         measured.push(run);
     }
-    let spread = |figure: fn(&Measured) -> f64| Spread::of(measured.iter().map(figure));
+    let sustained = || measured.iter().filter(|run| !run.gave_up);
+    let spread = |figure: fn(&Measured) -> f64| Spread::of(sustained().map(figure));
     Ok(Repeated {
         rate: measured[0].rate,
         void_runs: void,
+        kept_up,
         latency_p50_ms: spread(|run| run.latency.p50),
-        latency_p99_ms: Spread::of(measured.iter().filter_map(|run| run.latency.p99)),
+        latency_p99_ms: Spread::of(sustained().filter_map(|run| run.latency.p99)),
         latency_max_ms: spread(|run| run.latency.max),
         peak_mib: spread(|run| run.peak_mib),
         cpu_seconds_per_million: spread(|run| run.cpu_seconds_per_million),
@@ -299,7 +316,7 @@ fn search(setup: &Setup, load: &Load) -> Result<Search> {
             break;
         }
         let step = Load {
-            give_up_after: Some(10),
+            give_up_after: Some(GIVE_UP_SECONDS),
             ..load.at(rate, PROBE_SECONDS)
         };
         let mut run = setup.paced(&step, WARM_UP)?;
