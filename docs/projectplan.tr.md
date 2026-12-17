@@ -53,7 +53,7 @@ Mesajları tek tek geçerli olduğu halde zamanla bozulan (null oranı artan, da
 - **Pencereler partition bazındadır.** Pencere, kayıt sayısı ya da kayıt zaman damgalarıyla ölçülen süre dolunca kapanır. Veri gelmezse boşta kalma süresi pencereyi kapatır; yalnızca bu durum yeniden okumada farklılık gösterebilir.
 - **Ham veri biriktirilmez.** Her kontrol, mesaj başına sabit boyutlu bir toplayıcıyı günceller.
 - **Yayınladıktan sonra commit.** Offset, onu kapsayan sonuçlar yayınlanmadan commit edilmez. Teslimat "en az bir kez"dir; tüketiciler tekrarları ayıklayabilsin diye her sonucun deterministik bir kimliği vardır (pipeline, topic, partition, offset aralığı, alan, kontrol).
-- **Yarım pencere saklanmaz.** Yeniden başlatmada commit edilmemiş offset'lerden yeniden oluşturulur.
+- **Yarım pencere saklanmaz.** Yeniden başlatmada ya da bir partition başka bir örneğe geçtiğinde commit edilmemiş offset'lerden yeniden oluşturulur. Bir örnek partition'ın elinden alındığını öğrendikten sonra o partition için hiçbir şey yayınlamaz ve commit etmez.
 - **Baseline açıkça tanımlıdır.** Sabit histogram aralıkları (sayısal) ya da en sık K kategori içeren sürümlü bir dosyadır. `profile` ile üretilir, yalnızca istek üzerine değiştirilir. Baseline olmadan PSI kontrolü tanımlamak konfigürasyon hatasıdır.
 - **Gürültüsüz alarm.** Bir kontrol, alarm vermeden önce art arda N pencerenin başarısız olmasını isteyebilir.
 - **Veri akışı hiçbir zaman kesilmez.** DQStream üretici ile tüketicinin arasında durmaz. Başarısız bir
@@ -133,7 +133,7 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 ### M2 - Güven
 - [x] Boş `targets` ya da `checks`, bilinmeyen çıkış türü ve geçersiz kuralları anlaşılır mesajlarla reddet
 - [x] Süre sınırlı pencereler ve boşta kapanma
-- [ ] Rebalance yönetimi
+- [x] Rebalance yönetimi
 - [x] Bekleyerek yeniden deneme, yayın başarısızken duraklatma, kalıcı hatada durdurma, pipeline kalmayınca hata koduyla çıkış
 - [x] Kafka için TLS ve SASL (PLAIN, SCRAM)
 - [ ] Bağlantı tanımları, pipeline başına birden fazla çıkış, bildirim arayüzü

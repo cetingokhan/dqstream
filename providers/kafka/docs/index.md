@@ -22,6 +22,22 @@ source:
 A partition is one [lane](../../../docs/glossary.md), and the position of a record is its offset. A group that has no
 committed offset starts at the earliest record of the topic.
 
+### When partitions move
+
+The group moves partitions when an instance joins or leaves it, among them an instance that
+dropped out for being silent too long and two instances that overlap during a restart, and when
+partitions are added to the topic. What is taken away from an instance is dropped by it:
+
+- Its open window, and completed windows that are not published yet, are neither published nor
+  committed, and it is not closed as idle.
+- Whoever reads the partition next, the same instance included, starts after the last committed
+  offset and with a new window. Nothing is lost.
+
+Every rebalance takes all partitions away from every instance and gives them out again (the
+`range` and `roundrobin` assignment), so an instance also starts the windows of partitions it
+keeps again, by reading their records once more. `count` and `duration` windows come out as they
+would have; an `idle` window can cover different records.
+
 ## Output: `kafka`
 
 Writes one message per result, in the format of the
@@ -79,6 +95,10 @@ The brokers' certificate has to name the host that is connected to. Use `PLAIN` 
 - The producer is idempotent and waits for all in-sync replicas. A result that is not delivered
   within 30 seconds counts as not published, and is tried again.
 - While results cannot be published, the consumer pauses its partitions and stays in its group.
+- A partition that moves while its results are being published can get them written twice, with
+  the same `id`, or, for an `idle` window, two results whose offsets overlap. The same happens
+  when an instance learns only afterwards that it had dropped out of the group.
+- The cooperative assignment and static membership are not supported.
 - An authorization or authentication failure stops the pipeline. Other errors are tried again.
 - Connections are plaintext unless `security` says otherwise. Kerberos and OAuth are not
   supported.

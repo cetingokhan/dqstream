@@ -6,6 +6,7 @@
 mod errors;
 mod kafka;
 mod output;
+mod rebalance;
 mod security;
 
 pub use kafka::{KafkaProvider, KafkaSource, KafkaSourceConfig};
