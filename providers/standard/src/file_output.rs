@@ -3,7 +3,10 @@
 
 //! Appends results to a file, one JSON object per line.
 
-use std::path::PathBuf;
+use std::{
+    io::{Read as _, Seek as _, SeekFrom},
+    path::{Path, PathBuf},
+};
 
 use dqstream_sdk::{BoxFuture, CheckResult, Error, Output};
 use serde::Deserialize;
@@ -28,10 +31,7 @@ impl FileOutput {
     ///
     /// Returns [`Error::Config`] if the file cannot be opened for appending.
     pub fn new(config: FileOutputConfig) -> Result<Self, Error> {
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&config.path)
+        let file = open(&config.path)
             .map_err(|e| Error::Config(format!("cannot open '{}': {e}", config.path.display())))?;
         Ok(Self {
             path: config.path,
@@ -56,6 +56,45 @@ impl FileOutput {
     }
 }
 
+/// Opens the file for appending, after removing a line that a crash left unfinished. Its window
+/// was never committed, so it is written again.
+fn open(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(path)?;
+    let length = file.seek(SeekFrom::End(0))?;
+    let mut end = length;
+    let mut chunk = [0; 4096];
+    let complete = loop {
+        let size = end.min(chunk.len() as u64);
+        if size == 0 {
+            break 0;
+        }
+        end -= size;
+        file.seek(SeekFrom::Start(end))?;
+        let read = &mut chunk[..usize::try_from(size).unwrap_or_default()];
+        file.read_exact(read)?;
+        if let Some(newline) = read.iter().rposition(|byte| *byte == b'\n') {
+            break end + newline as u64 + 1;
+        }
+    };
+    if complete < length {
+        // Only ever cut what looks like a result, never the end of some other file.
+        let mut first = [0];
+        file.seek(SeekFrom::Start(complete))?;
+        file.read_exact(&mut first)?;
+        if first != *b"{" {
+            return Err(std::io::Error::other(
+                "it does not end with a newline and is not a results file",
+            ));
+        }
+        file.set_len(complete)?;
+    }
+    Ok(file)
+}
+
 impl Output for FileOutput {
     fn publish<'a>(&'a mut self, results: &'a [CheckResult]) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(async move {
@@ -69,5 +108,35 @@ impl Output for FileOutput {
                 Error::Transient(format!("cannot write '{}': {e}", self.path.display()))
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::{FileOutput, FileOutputConfig};
+    use crate::test_dir::TestDir;
+
+    #[test]
+    fn removes_only_an_unfinished_result() {
+        let directory = TestDir::new("file-output");
+        let path = directory.path("results.ndjson");
+        let open = |content: &str| {
+            fs::write(&path, content).expect("written");
+            let outcome = FileOutput::new(FileOutputConfig { path: path.clone() });
+            (
+                outcome.is_ok(),
+                fs::read_to_string(&path).expect("readable"),
+            )
+        };
+        let long = format!("{{}}\n{{\"message\":\"{}", "x".repeat(9000));
+
+        assert_eq!(open(""), (true, String::new()));
+        assert_eq!(open("{}\n{}\n"), (true, "{}\n{}\n".into()));
+        assert_eq!(open("{}\n{\"sche"), (true, "{}\n".into()));
+        assert_eq!(open("{\"sche"), (true, String::new()));
+        assert_eq!(open(&long), (true, "{}\n".into()));
+        assert_eq!(open("notes\nmore"), (false, "notes\nmore".into()));
     }
 }

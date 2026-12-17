@@ -3,18 +3,24 @@
 
 //! The per-pipeline loop: read, check, publish, then commit.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 use dqstream_processor::{ClosedWindow, Processor};
-use dqstream_sdk::{Error, Output, Source};
+use dqstream_sdk::{CheckResult, Error, Output, Source};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
 /// Most records taken from the source before results are published.
 const MAX_BATCH: usize = 10_000;
 
-/// Waits between attempts to publish: doubling from the first to the second.
+/// Waits between attempts to read or publish: doubling from the first to the second.
 const RETRY: (Duration, Duration) = (Duration::from_millis(500), Duration::from_secs(30));
+
+/// How long publishing may take before the source is told to stand by.
+const STAND_BY_AFTER: Duration = Duration::from_secs(1);
 
 pub struct PipelineRunner {
     name: String,
@@ -71,26 +77,42 @@ impl PipelineRunner {
     }
 
     async fn consume(&mut self) -> Result<(), Error> {
+        let mut wait = RETRY.0;
         loop {
-            tokio::select! {
+            let polled = tokio::select! {
                 biased;
 
                 () = self.cancel_token.cancelled() => break,
 
-                polled = self.source.poll(MAX_BATCH, &mut self.processor) => match polled {
-                    Ok(0) => debug!(pipeline = %self.name, "Source idle, polling again"),
-                    Ok(_) => {}
-                    Err(Error::Transient(e)) => {
-                        warn!(pipeline = %self.name, error = %e, "Source error, polling again");
-                        tokio::time::sleep(RETRY.0).await;
-                    }
-                    Err(e) => return Err(e),
-                }
-            }
+                polled = self.source.poll(MAX_BATCH, &mut self.processor) => polled,
+            };
             if let Some(failure) = self.processor.take_failure() {
                 return Err(failure);
             }
+            let failed = match polled {
+                Ok(count) => {
+                    if count == 0 {
+                        debug!(pipeline = %self.name, "Source idle, polling again");
+                    }
+                    wait = RETRY.0;
+                    self.processor.close_idle(Instant::now());
+                    false
+                }
+                Err(Error::Transient(e)) => {
+                    warn!(pipeline = %self.name, error = %e, "Source error, polling again");
+                    // A source that cannot be read is not the same as one with no data.
+                    self.processor.restart_idle_clocks();
+                    true
+                }
+                Err(e) => return Err(e),
+            };
             self.deliver().await?;
+            if failed {
+                tokio::select! {
+                    () = self.cancel_token.cancelled() => break,
+                    () = tokio::time::sleep(wait) => wait = (wait * 2).min(RETRY.1),
+                }
+            }
         }
         // A window may have been completed by the poll that was interrupted.
         self.deliver().await
@@ -140,29 +162,64 @@ impl PipelineRunner {
     }
 
     /// Tries until the results are stored. Returns `false` if cancelled first.
-    async fn publish(&mut self, results: &[dqstream_sdk::CheckResult]) -> Result<bool, Error> {
-        let mut wait = RETRY.0;
-        loop {
-            match self.output.publish(results).await {
-                Ok(()) => return Ok(true),
-                Err(Error::Transient(e)) => {
-                    warn!(pipeline = %self.name, error = %e, "Publish failed, trying again");
-                }
-                Err(e) => return Err(e),
+    ///
+    /// Nothing is read meanwhile, so memory stays as it is; a source that is kept waiting is
+    /// told to stand by.
+    async fn publish(&mut self, results: &[CheckResult]) -> Result<bool, Error> {
+        let started = Instant::now();
+        let Self {
+            name,
+            source,
+            output,
+            cancel_token,
+            ..
+        } = self;
+        let stand_by = async {
+            tokio::time::sleep(STAND_BY_AFTER).await;
+            source.stand_by().await
+        };
+        let stored = tokio::select! {
+            biased;
+            stored = store(name, output.as_mut(), cancel_token, results) => stored,
+            error = stand_by => Err(error),
+        };
+        if started.elapsed() >= STAND_BY_AFTER {
+            self.processor.restart_idle_clocks();
+        }
+        stored
+    }
+}
+
+async fn store(
+    pipeline: &str,
+    output: &mut dyn Output,
+    cancel_token: &CancellationToken,
+    results: &[CheckResult],
+) -> Result<bool, Error> {
+    let mut wait = RETRY.0;
+    loop {
+        match output.publish(results).await {
+            Ok(()) => return Ok(true),
+            Err(Error::Transient(e)) => {
+                warn!(pipeline, error = %e, "Publish failed, trying again");
             }
-            tokio::select! {
-                () = self.cancel_token.cancelled() => return Ok(false),
-                () = tokio::time::sleep(wait) => wait = (wait * 2).min(RETRY.1),
-            }
+            Err(e) => return Err(e),
+        }
+        tokio::select! {
+            () = cancel_token.cancelled() => return Ok(false),
+            () = tokio::time::sleep(wait) => wait = (wait * 2).min(RETRY.1),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::{
+        sync::{Arc, Mutex},
+        time::{Duration, Instant},
+    };
 
-    use dqstream_processor::{Processor, TargetSpec};
+    use dqstream_processor::{Processor, TargetSpec, WindowLimits};
     use dqstream_sdk::{BoxFuture, CheckResult, Error, Output, Record, RecordHandler, Source};
     use tokio_util::sync::CancellationToken;
 
@@ -211,6 +268,11 @@ mod tests {
             note(&self.calls, format!("commit {lane} {position}"));
             Box::pin(async { Ok(()) })
         }
+
+        fn stand_by(&mut self) -> BoxFuture<'_, Error> {
+            note(&self.calls, "stand by");
+            Box::pin(std::future::pending())
+        }
     }
 
     /// Answers each publish with the next of the given errors, then succeeds.
@@ -257,7 +319,16 @@ mod tests {
                 errors,
                 calls: Arc::clone(&calls),
             }),
-            Processor::new("p", "s", 2, targets).expect("a valid configuration"),
+            Processor::new(
+                "p",
+                "s",
+                WindowLimits {
+                    records: Some(2),
+                    ..WindowLimits::default()
+                },
+                targets,
+            )
+            .expect("a valid configuration"),
             stop,
         );
         let outcome = runner.run().await;
@@ -303,7 +374,11 @@ mod tests {
         ];
         let (outcome, calls) = run(errors).await;
         assert!(outcome.is_ok(), "{outcome:?}");
-        assert_eq!(calls, ["failed", "failed", "published", "commit 3 9"]);
+        // The failures took long enough for the source to be told to stand by.
+        assert_eq!(
+            calls,
+            ["failed", "failed", "stand by", "published", "commit 3 9"]
+        );
     }
 
     #[tokio::test]
@@ -311,5 +386,95 @@ mod tests {
         let (outcome, calls) = run(vec![Error::Permanent("not allowed".into())]).await;
         assert!(matches!(outcome, Err(Error::Permanent(_))), "{outcome:?}");
         assert_eq!(calls, ["failed"]);
+    }
+
+    #[tokio::test]
+    async fn does_not_disturb_the_source_over_a_short_failure() {
+        let (_, calls) = run(vec![Error::Transient("down".into())]).await;
+        assert_eq!(calls, ["failed", "published", "commit 3 9"]);
+    }
+
+    /// Fails to read with each of the given errors, then ends the run.
+    struct Unreadable {
+        errors: Vec<Error>,
+        calls: Calls,
+        stop: CancellationToken,
+    }
+
+    impl Source for Unreadable {
+        fn stream(&self) -> &'static str {
+            "s"
+        }
+
+        fn poll<'a>(
+            &'a mut self,
+            _: usize,
+            _: &'a mut dyn RecordHandler,
+        ) -> BoxFuture<'a, Result<usize, Error>> {
+            Box::pin(async move {
+                note(&self.calls, "poll");
+                if let Some(error) = self.errors.pop() {
+                    Err(error)
+                } else {
+                    self.stop.cancel();
+                    Ok(0)
+                }
+            })
+        }
+
+        fn commit(&mut self, _: u32, _: u128) -> BoxFuture<'_, Result<(), Error>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    async fn read(errors: Vec<Error>) -> (Result<(), Error>, usize, Duration) {
+        let calls = Calls::default();
+        let stop = CancellationToken::new();
+        let targets = vec![TargetSpec {
+            field: "a".into(),
+            path: "$.a".into(),
+            checks: vec![counting::spec()],
+        }];
+        let limits = WindowLimits {
+            records: Some(2),
+            ..WindowLimits::default()
+        };
+        let mut runner = PipelineRunner::new(
+            "p".into(),
+            Box::new(Unreadable {
+                errors,
+                calls: Arc::clone(&calls),
+                stop: stop.clone(),
+            }),
+            Box::new(Flaky {
+                errors: Vec::new(),
+                calls: Arc::clone(&calls),
+            }),
+            Processor::new("p", "s", limits, targets).expect("a valid configuration"),
+            stop,
+        );
+        let started = Instant::now();
+        let outcome = runner.run().await;
+        let polls = calls.lock().expect("no poisoned lock").len();
+        (outcome, polls, started.elapsed())
+    }
+
+    #[tokio::test]
+    async fn reads_again_after_a_passing_error_waiting_longer_each_time() {
+        let errors = vec![
+            Error::Transient("down".into()),
+            Error::Transient("down".into()),
+        ];
+        let (outcome, polls, took) = read(errors).await;
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert_eq!(polls, 3);
+        assert!(took >= Duration::from_millis(1500), "{took:?}");
+    }
+
+    #[tokio::test]
+    async fn stops_at_a_permanent_read_error() {
+        let (outcome, polls, _) = read(vec![Error::Permanent("not allowed".into())]).await;
+        assert!(matches!(outcome, Err(Error::Permanent(_))), "{outcome:?}");
+        assert_eq!(polls, 1);
     }
 }

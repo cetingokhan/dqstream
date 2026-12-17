@@ -6,7 +6,7 @@
 use std::{hint::black_box, sync::Arc, time::Instant};
 
 use anyhow::{Result, ensure};
-use dqstream_processor::{CheckSpec, Processor, TargetSpec};
+use dqstream_processor::{CheckSpec, Processor, TargetSpec, WindowLimits};
 use dqstream_provider_standard::StandardProvider;
 use dqstream_sdk::{Provider, Record, RecordHandler, Registry, Settings};
 
@@ -77,5 +77,9 @@ fn processor() -> Result<Processor> {
             }
         })
         .collect();
-    Ok(Processor::new("bench", "bench", 1000, targets)?)
+    let limits = WindowLimits {
+        records: Some(1000),
+        ..WindowLimits::default()
+    };
+    Ok(Processor::new("bench", "bench", limits, targets)?)
 }

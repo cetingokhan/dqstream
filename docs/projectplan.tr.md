@@ -127,9 +127,10 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 - [x] Benchmark'lar ve ilk bellek/hız ölçümü
 
 ### M2 - Güven
-- [ ] Boş `targets` ya da `checks`, bilinmeyen çıkış türü ve geçersiz kuralları anlaşılır mesajlarla reddet
-- [ ] Süre sınırlı pencereler ve rebalance yönetimi
-- [ ] Bekleyerek yeniden deneme, yayın başarısızken duraklatma, kalıcı hatada durdurma, pipeline kalmayınca hata koduyla çıkış
+- [x] Boş `targets` ya da `checks`, bilinmeyen çıkış türü ve geçersiz kuralları anlaşılır mesajlarla reddet
+- [x] Süre sınırlı pencereler ve boşta kapanma
+- [ ] Rebalance yönetimi
+- [x] Bekleyerek yeniden deneme, yayın başarısızken duraklatma, kalıcı hatada durdurma, pipeline kalmayınca hata koduyla çıkış
 - [ ] Kafka için TLS ve SASL (PLAIN, SCRAM)
 - [ ] Bağlantı tanımları, pipeline başına birden fazla çıkış, bildirim arayüzü
 - [ ] HTTP çıkışı ve bildirimi: sonuçları ve alarmları ayrı bir container alabilsin
@@ -137,7 +138,7 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 - [ ] Kullanımdan kaldırılmış `serde_yaml` yerine başka kütüphane
 - [ ] İstatistikler için property testleri, ayrıştırıcılar için fuzzing
 - [ ] `StateStore` ve art arda pencere alarmı
-- [ ] Yeniden başlatma ve yeniden okuma testleri
+- [x] Yeniden başlatma ve yeniden okuma testleri
 - [ ] Ayarlanabilir bellek bütçesi ve CI'da bellek regresyon kontrolü
 
 ### M3 - Kontroller ve drift

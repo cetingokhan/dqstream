@@ -47,4 +47,13 @@ pub trait Source: Send {
     ///
     /// Returns an [`Error`] if the position cannot be stored.
     fn commit(&mut self, lane: u32, position: u128) -> BoxFuture<'_, Result<(), Error>>;
+
+    /// Runs while the engine cannot take records, because results cannot be published.
+    ///
+    /// A source that has to stay in touch with its server does so here, without handing out or
+    /// losing records. The future is dropped when the engine is ready again, and resolves only
+    /// if the source can no longer be used. By default it does nothing.
+    fn stand_by(&mut self) -> BoxFuture<'_, Error> {
+        Box::pin(std::future::pending())
+    }
 }

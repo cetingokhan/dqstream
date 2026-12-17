@@ -19,11 +19,11 @@ bounded, [measured and published](docs/benchmarks.md).
 | Kafka source and result topic, several pipelines | Works |
 | File source and output (newline delimited JSON), without any external system | Works |
 | `json_root` field extraction, without building a document tree | Works |
-| `null_ratio` check over count windows per partition | Works |
-| Offsets committed only after results are published (at-least-once) | Works |
+| `null_ratio` check over count, time and idle windows per partition | Works |
+| Offsets committed only after results are published (at-least-once), tested by killing the process | Works |
 | Your own sources, checks and outputs, compiled in | Works, interfaces may change |
-| YAML configuration | Partly validated |
-| Other checks, time windows, baselines, alerts, TLS/SASL | Not implemented |
+| YAML configuration, refused with a message when it cannot work | Works |
+| Other checks, baselines, alerts, TLS/SASL | Not implemented |
 
 ## Getting started
 
@@ -91,6 +91,38 @@ pipelines:
 Each completed window produces one result per check on the sink topic, in the format of the
 [result contract](docs/contracts.md).
 
+### Windows
+
+Every partition has its own window. `processing` says when it closes; `window_size`,
+`window_duration` or both must be set.
+
+| Key | The window closes |
+|---|---|
+| `window_size: 1000` | after this many records |
+| `window_duration: 5m` | before the first record this much later than the window's first one |
+| `idle_timeout: 30s` | when no record arrived for this long |
+
+- Durations are written like `30s`, `5m` or `1h 30m`.
+- `window_duration` goes by record timestamps, so a window closes only when a later record
+  arrives; add `idle_timeout` if the last window must not wait. A record that is older than the
+  window stays in it.
+- Records without a timestamp never end a time window. The file source has none.
+- `idle_timeout` goes by the clock and is looked at every few seconds. Choose it well above the
+  usual gaps: reading the same records again can then give other idle windows.
+
+### When something fails
+
+| Failure | What happens |
+|---|---|
+| The source cannot be read | Tried again, waiting from half a second up to 30 seconds |
+| Results cannot be published | Nothing more is read or committed until they are; the Kafka consumer stays in its group |
+| An error that trying again cannot fix, such as a refused login | That pipeline stops; the others go on |
+| No pipeline is left | The process exits with a non-zero code |
+| A record that is not valid JSON | Counted in `records.malformed`, never fatal |
+
+A failed check never stops anything. After a crash or restart, records are read again from the
+last published window, so a result can be written twice, with the same `id`.
+
 ### Files instead of Kafka
 
 The standard provider reads newline delimited JSON and appends results to a file:
@@ -105,8 +137,8 @@ The standard provider reads newline delimited JSON and appends results to a file
       path: results.ndjson
 ```
 
-A line counts once it ends with a newline, and the file is followed as it grows. A window
-completes only when it has `window_size` records.
+A line counts once it ends with a newline, and the file is followed as it grows. A last result
+that a crash left half written is removed at the next start.
 
 ### Test publisher
 
