@@ -30,7 +30,9 @@ pub struct KafkaOutputConfig {
 
 /// A Kafka output backed by an idempotent producer.
 pub struct KafkaOutput {
+    /// Idempotent, so that its own retries neither duplicate nor reorder.
     producer: FutureProducer,
+    /// Topic the results go to.
     topic: String,
 }
 
@@ -43,6 +45,12 @@ impl std::fmt::Debug for KafkaOutput {
 }
 
 impl KafkaOutput {
+    /// Creates the producer.
+    ///
+    /// # Arguments
+    ///
+    /// * `config` - brokers and result topic.
+    ///
     /// # Errors
     ///
     /// Returns [`Error::Permanent`] if the producer cannot be created.
@@ -63,6 +71,11 @@ impl KafkaOutput {
         })
     }
 
+    /// An error of publishing, saying whether it may pass.
+    ///
+    /// # Arguments
+    ///
+    /// * `error` - what the Kafka client reported.
     fn error(&self, error: &KafkaError) -> Error {
         classify(&format!("cannot publish to topic '{}'", self.topic), error)
     }

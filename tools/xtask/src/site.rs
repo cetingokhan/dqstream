@@ -13,6 +13,7 @@ use std::{
     process::Command,
 };
 
+/// Address of the repository, from the workspace manifest.
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 /// Keep in step with `dev/Dockerfile` and `.github/workflows/site.yml`.
 const MDBOOK_VERSION: &str = "0.5.4";
@@ -21,6 +22,11 @@ const BOOK_FILES: [&str; 2] = ["book.toml", "theme.css"];
 /// The line of `docs/SUMMARY.md` that the pages of the providers replace.
 const PROVIDERS_MARKER: &str = "<!-- providers -->\n";
 
+/// Builds the landing page and the documentation into `target/site`, and checks the links.
+///
+/// # Arguments
+///
+/// * `root` - the folder of the repository.
 pub(crate) fn build(root: &Path) -> Result<(), String> {
     let root = root.canonicalize().map_err(|e| failed(root, &e))?;
     let site = root.join("target/site");
@@ -41,6 +47,10 @@ pub(crate) fn build(root: &Path) -> Result<(), String> {
 }
 
 /// Where a file of the repository is in the book, if it is part of it.
+///
+/// # Arguments
+///
+/// * `path` - relative to the repository.
 fn staged(path: &Path) -> Option<PathBuf> {
     if let Ok(page) = path.strip_prefix("docs") {
         // The navigation is in `docs/`, but it is not a page of the site.
@@ -53,6 +63,11 @@ fn staged(path: &Path) -> Option<PathBuf> {
 }
 
 /// Copies the documentation of every provider into the book, and returns its navigation.
+///
+/// # Arguments
+///
+/// * `root` - the folder of the repository.
+/// * `book` - where the book is staged.
 fn stage_providers(root: &Path, book: &Path) -> Result<String, String> {
     let providers = root.join("providers");
     let mut names: Vec<PathBuf> = fs::read_dir(&providers)
@@ -98,12 +113,21 @@ fn stage_providers(root: &Path, book: &Path) -> Result<String, String> {
     Ok(navigation)
 }
 
+/// The first `# ` heading of a page.
+///
+/// # Arguments
+///
+/// * `page` - Markdown text.
 fn title(page: &str) -> Option<&str> {
     page.lines().find_map(|line| line.strip_prefix("# "))
 }
 
 /// mdBook takes a page's source to be where the page is in the book, which for providers is not
 /// so.
+///
+/// # Arguments
+///
+/// * `built` - folder of the built provider pages.
 fn point_edit_links_at_providers(built: &Path) -> Result<(), String> {
     let edit = format!("{REPOSITORY}/edit/main/");
     for page in files(built)? {
@@ -125,6 +149,11 @@ fn point_edit_links_at_providers(built: &Path) -> Result<(), String> {
 }
 
 /// Copies what mdBook builds from, with links that leave `docs/` pointing at GitHub.
+///
+/// # Arguments
+///
+/// * `root` - the folder of the repository.
+/// * `book` - where the book is staged.
 fn stage(root: &Path, book: &Path) -> Result<(), String> {
     let docs = root.join("docs");
     for name in BOOK_FILES {
@@ -171,6 +200,12 @@ fn stage(root: &Path, book: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Builds the staged book into `out`.
+///
+/// # Arguments
+///
+/// * `book` - folder of the staged book.
+/// * `out` - where the pages are written.
 fn mdbook(book: &Path, out: &Path) -> Result<(), String> {
     eprintln!("\n==> mdbook build");
     let status = Command::new("mdbook")
@@ -193,6 +228,10 @@ fn mdbook(book: &Path, out: &Path) -> Result<(), String> {
 }
 
 /// The targets of the inline links in Markdown text.
+///
+/// # Arguments
+///
+/// * `text` - Markdown text.
 fn markdown_targets(text: &str) -> Vec<&str> {
     text.split("](")
         .skip(1)
@@ -203,6 +242,12 @@ fn markdown_targets(text: &str) -> Vec<&str> {
 
 /// Adjusts the links of a page to where things are in the book; what the book does not have
 /// is linked on GitHub.
+///
+/// # Arguments
+///
+/// * `root` - the folder of the repository.
+/// * `page` - where the page is, relative to the repository.
+/// * `text` - its Markdown.
 fn rewrite_links(root: &Path, page: &Path, text: &str) -> Result<String, String> {
     let mut out = String::with_capacity(text.len());
     let mut fenced = false;
@@ -237,6 +282,12 @@ fn rewrite_links(root: &Path, page: &Path, text: &str) -> Result<String, String>
 }
 
 /// What a link has to say in the book; `None` if it can stay as it is.
+///
+/// # Arguments
+///
+/// * `root` - the folder of the repository.
+/// * `page` - the page with the link, relative to the repository.
+/// * `target` - the link as written.
 fn book_link(root: &Path, page: &Path, target: &str) -> Result<Option<String>, String> {
     if is_external(target) || target.starts_with('#') {
         return Ok(None);
@@ -273,6 +324,11 @@ fn book_link(root: &Path, page: &Path, target: &str) -> Result<Option<String>, S
 }
 
 /// The relative link from a folder to a file, both below the same root.
+///
+/// # Arguments
+///
+/// * `folder` - where the link is.
+/// * `file` - where it leads.
 fn path_between(folder: &Path, file: &Path) -> String {
     let shared = folder
         .components()
@@ -287,6 +343,12 @@ fn path_between(folder: &Path, file: &Path) -> String {
     up.chain(down).collect::<Vec<_>>().join("/")
 }
 
+/// Fails if a link or an anchor in a built page leads nowhere.
+///
+/// # Arguments
+///
+/// * `root` - the folder of the repository, for links to its files.
+/// * `site` - the built website.
 fn check_links(root: &Path, site: &Path) -> Result<(), String> {
     let mut broken = Vec::new();
     for page in files(site)? {
@@ -318,6 +380,12 @@ fn check_links(root: &Path, site: &Path) -> Result<(), String> {
 }
 
 /// What is wrong with a link on a built page, if anything. Other sites are not visited.
+///
+/// # Arguments
+///
+/// * `root` - the folder of the repository.
+/// * `page` - the built page with the link.
+/// * `link` - the value of `href` or `src`.
 fn problem(root: &Path, page: &Path, link: &str) -> Result<Option<&'static str>, String> {
     for view in ["blob", "edit"] {
         if let Some(file) = link.strip_prefix(&format!("{REPOSITORY}/{view}/main/")) {
@@ -368,6 +436,10 @@ fn problem(root: &Path, page: &Path, link: &str) -> Result<Option<&'static str>,
 }
 
 /// The tags of an HTML document, without what scripts and comments contain.
+///
+/// # Arguments
+///
+/// * `html` - the text of a page.
 fn tags(html: &str) -> Vec<&str> {
     let mut tags = Vec::new();
     let mut rest = html;
@@ -388,6 +460,12 @@ fn tags(html: &str) -> Vec<&str> {
     tags
 }
 
+/// The value of the attribute `name` of an HTML tag.
+///
+/// # Arguments
+///
+/// * `tag` - from `<` to `>`.
+/// * `name` - the attribute, such as `href`.
 fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     let marker = format!("{name}=\"");
     tag.match_indices(&marker)
@@ -397,6 +475,10 @@ fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
 }
 
 /// Has a scheme such as `https:` or `data:`, or names another host.
+///
+/// # Arguments
+///
+/// * `link` - the link as written.
 fn is_external(link: &str) -> bool {
     link.starts_with("//")
         || link
@@ -405,6 +487,11 @@ fn is_external(link: &str) -> bool {
             .is_some_and(|start| start.contains(':'))
 }
 
+/// A link as its path and the part after `#`.
+///
+/// # Arguments
+///
+/// * `link` - the link as written.
 fn split_fragment(link: &str) -> (&str, Option<&str>) {
     match link.split_once('#') {
         Some((path, fragment)) => (path, Some(fragment)),
@@ -413,6 +500,10 @@ fn split_fragment(link: &str) -> (&str, Option<&str>) {
 }
 
 /// Resolves `.` and `..` by name; `None` if the path climbs above where it starts.
+///
+/// # Arguments
+///
+/// * `path` - a relative path.
 fn normalize(path: &Path) -> Option<PathBuf> {
     let mut resolved = PathBuf::new();
     for component in path.components() {
@@ -429,6 +520,11 @@ fn normalize(path: &Path) -> Option<PathBuf> {
     Some(resolved)
 }
 
+/// Every file below `dir`, sorted.
+///
+/// # Arguments
+///
+/// * `dir` - the folder to search, with its subfolders.
 fn files(dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mut found = Vec::new();
     for entry in fs::read_dir(dir).map_err(|e| failed(dir, &e))? {
@@ -443,24 +539,52 @@ fn files(dir: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(found)
 }
 
+/// `path` as seen from `base`; unchanged if it is not below it.
+///
+/// # Arguments
+///
+/// * `path` - the file.
+/// * `base` - the folder to see it from.
 fn relative(path: &Path, base: &Path) -> PathBuf {
     path.strip_prefix(base).unwrap_or(path).to_path_buf()
 }
 
+/// Reads a text file; the error names it.
+///
+/// # Arguments
+///
+/// * `path` - the file.
 fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| failed(path, &e))
 }
 
+/// Writes a text file, creating its folder.
+///
+/// # Arguments
+///
+/// * `path` - the file; replaced if it exists.
+/// * `text` - its new contents.
 fn write(path: &Path, text: &str) -> Result<(), String> {
     create_parent(path)?;
     fs::write(path, text).map_err(|e| failed(path, &e))
 }
 
+/// Copies a file, creating the folder it goes into.
+///
+/// # Arguments
+///
+/// * `from` - the file to copy.
+/// * `to` - where the copy goes.
 fn copy(from: &Path, to: &Path) -> Result<(), String> {
     create_parent(to)?;
     fs::copy(from, to).map(|_| ()).map_err(|e| failed(from, &e))
 }
 
+/// Creates the folder a file is to be in.
+///
+/// # Arguments
+///
+/// * `path` - the file whose folder is needed.
 fn create_parent(path: &Path) -> Result<(), String> {
     match path.parent() {
         Some(parent) => fs::create_dir_all(parent).map_err(|e| failed(parent, &e)),
@@ -468,6 +592,12 @@ fn create_parent(path: &Path) -> Result<(), String> {
     }
 }
 
+/// An I/O error, with the file it happened on.
+///
+/// # Arguments
+///
+/// * `path` - the file that was worked on.
+/// * `error` - what went wrong.
 fn failed(path: &Path, error: &std::io::Error) -> String {
     format!("{}: {error}", path.display())
 }

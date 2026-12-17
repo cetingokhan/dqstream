@@ -37,8 +37,11 @@ pub struct FileSourceConfig {
 /// Reads newline delimited JSON from a file.
 #[derive(Debug)]
 pub struct FileSource {
+    /// The path, as results report it.
     stream: String,
+    /// The file, read line by line.
     reader: BufReader<fs::File>,
+    /// Where the last committed line number is kept, if anywhere.
     position_file: Option<PathBuf>,
     /// The line being read; kept across polls while it has no newline yet.
     line: Vec<u8>,
@@ -50,6 +53,10 @@ pub struct FileSource {
 
 impl FileSource {
     /// Opens the file and finds where an earlier run stopped.
+    ///
+    /// # Arguments
+    ///
+    /// * `config` - the file to read and where to keep the position.
     ///
     /// # Errors
     ///
@@ -103,6 +110,10 @@ impl FileSource {
 }
 
 /// The number of lines an earlier run is done with.
+///
+/// # Arguments
+///
+/// * `path` - the position file; a missing one means nothing was committed.
 fn committed_lines(path: &PathBuf) -> Result<u128, Error> {
     let refuse = |reason: String| Error::Config(format!("'{}': {reason}", path.display()));
     match std::fs::read_to_string(path) {

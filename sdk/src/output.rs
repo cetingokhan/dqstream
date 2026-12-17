@@ -1,11 +1,17 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
+//! Where results and alerts go, and how the engine is observed.
+
 use crate::{BoxFuture, CheckResult, Error};
 
 /// Receives every result.
 pub trait Output: Send {
     /// Delivers the results. When it returns `Ok`, they are stored.
+    ///
+    /// # Arguments
+    ///
+    /// * `results` - stored together; `Ok` means all of them are.
     ///
     /// # Errors
     ///
@@ -25,6 +31,10 @@ pub struct Alert {
 /// Receives alerts only.
 pub trait Notifier: Send {
     /// Sends one alert.
+    ///
+    /// # Arguments
+    ///
+    /// * `alert` - what to tell, and how often the check has failed.
     ///
     /// # Errors
     ///
@@ -50,5 +60,9 @@ pub enum EngineEvent<'a> {
 /// Observes the engine. Calls must return quickly and never block.
 pub trait Telemetry: Send + Sync {
     /// Takes note of one event.
+    ///
+    /// # Arguments
+    ///
+    /// * `event` - what happened; its strings are borrowed for the call.
     fn record(&self, event: EngineEvent<'_>);
 }

@@ -11,26 +11,38 @@ use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess,
 /// What was found at one path. Text is kept as a range, so the buffer can be reused.
 #[derive(Debug, Clone, Default)]
 enum Slot {
+    /// The record has nothing at the path.
     #[default]
     Missing,
+    /// The value is `null`.
     Null,
+    /// A boolean.
     Bool(bool),
+    /// A number.
     Number(f64),
     /// Range of the payload.
     Text(Range<usize>),
     /// Range of the buffer for strings that had to be unescaped.
     Unescaped(Range<usize>),
+    /// An object or a list.
     Composite,
 }
 
 /// The configured paths, merged into one tree so that a record is parsed once.
 #[derive(Debug, Default)]
 struct Node {
+    /// Positions of the paths that end at this node.
     slots: Vec<usize>,
+    /// The next key of the longer paths, with what follows it.
     children: Vec<(String, Node)>,
 }
 
 impl Node {
+    /// The node under `name`, added if no path has named it yet.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the next key of a path.
     fn child(&mut self, name: &str) -> &mut Node {
         let at = self.children.iter().position(|(n, _)| n == name);
         let at = at.unwrap_or_else(|| {
@@ -44,13 +56,20 @@ impl Node {
 /// Extracts a fixed set of `$.a.b` paths from records.
 #[derive(Debug)]
 pub struct Extractor {
+    /// The configured paths.
     root: Node,
+    /// What the last record held at each path.
     slots: Vec<Slot>,
+    /// Text of the strings that had escapes; kept between records to reuse its memory.
     unescaped: String,
 }
 
 impl Extractor {
     /// Builds an extractor; values are later asked for by the position of their path.
+    ///
+    /// # Arguments
+    ///
+    /// * `paths` - `json_root` rules such as `$.payload.amount`, in the order values are asked for.
     ///
     /// # Errors
     ///
@@ -81,6 +100,10 @@ impl Extractor {
     }
 
     /// Reads one record. Returns `false` if it is not valid JSON.
+    ///
+    /// # Arguments
+    ///
+    /// * `payload` - the bytes of one record, expected to be a JSON value.
     pub fn extract(&mut self, payload: &[u8]) -> bool {
         self.slots.fill(Slot::Missing);
         self.unescaped.clear();
@@ -95,6 +118,11 @@ impl Extractor {
     }
 
     /// The value of the path at `index` in the record last given to [`Extractor::extract`].
+    ///
+    /// # Arguments
+    ///
+    /// * `index` - which path, counted from 0 in the order given to [`Extractor::new`]; beyond them the value is missing.
+    /// * `payload` - the bytes last given to [`Extractor::extract`], which text values borrow from.
     #[must_use]
     pub fn value<'a>(&'a self, index: usize, payload: &'a [u8]) -> Value<'a> {
         match self.slots.get(index) {
@@ -117,13 +145,22 @@ impl Extractor {
 
 /// Walks one JSON value and notes what the paths of `node` find in it.
 struct Capture<'n, 's> {
+    /// Where in the tree of paths this value is.
     node: &'n Node,
+    /// The record, to find borrowed strings in it.
     payload: &'s [u8],
+    /// Where to note what is found.
     slots: &'s mut [Slot],
+    /// Buffer for strings that had escapes.
     unescaped: &'s mut String,
 }
 
 impl Capture<'_, '_> {
+    /// Notes `found` for every path that ends here.
+    ///
+    /// # Arguments
+    ///
+    /// * `found` - what the record holds here.
     fn set(&mut self, found: &Slot) {
         for &slot in &self.node.slots {
             self.slots[slot] = found.clone();

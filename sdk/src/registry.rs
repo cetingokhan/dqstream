@@ -1,6 +1,8 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
+//! How providers offer their components, and how the configuration asks for them.
+
 use std::{collections::BTreeMap, fmt};
 
 use serde::de::DeserializeOwned;
@@ -13,6 +15,10 @@ pub struct Settings(serde_json::Value);
 
 impl Settings {
     /// Wraps the settings as read from the configuration.
+    ///
+    /// # Arguments
+    ///
+    /// * `value` - usually an object with one key per setting.
     #[must_use]
     pub fn new(value: serde_json::Value) -> Self {
         Self(value)
@@ -40,12 +46,17 @@ pub trait Provider {
 
     /// Adds what the provider offers.
     ///
+    /// # Arguments
+    ///
+    /// * `registry` - add every kind the provider offers to it.
+    ///
     /// # Errors
     ///
     /// Returns [`Error::Config`] if a kind is already taken.
     fn register(&self, registry: &mut Registry) -> Result<(), Error>;
 }
 
+/// The factories of one extension point, by kind.
 struct Kinds<T: ?Sized>(BTreeMap<&'static str, Factory<T>>);
 
 impl<T: ?Sized> Default for Kinds<T> {
@@ -61,6 +72,13 @@ impl<T: ?Sized> fmt::Debug for Kinds<T> {
 }
 
 impl<T: ?Sized> Kinds<T> {
+    /// Adds a factory, unless the kind is taken; `what` names the extension point in errors.
+    ///
+    /// # Arguments
+    ///
+    /// * `what` - the extension point, for messages.
+    /// * `kind` - the name to offer.
+    /// * `factory` - builds a component from its settings.
     fn add(&mut self, what: &str, kind: &'static str, factory: Factory<T>) -> Result<(), Error> {
         if self.0.contains_key(kind) {
             return Err(Error::Config(format!(
@@ -71,6 +89,13 @@ impl<T: ?Sized> Kinds<T> {
         Ok(())
     }
 
+    /// Builds the component of `kind`, naming the supported kinds if there is no such one.
+    ///
+    /// # Arguments
+    ///
+    /// * `what` - the extension point, for messages.
+    /// * `kind` - the configured name.
+    /// * `settings` - handed to the factory.
     fn create(&self, what: &str, kind: &str, settings: &Settings) -> Result<Box<T>, Error> {
         let factory = self.0.get(kind).ok_or_else(|| {
             let offered: Vec<&str> = self.0.keys().copied().collect();
@@ -83,6 +108,7 @@ impl<T: ?Sized> Kinds<T> {
     }
 }
 
+/// Declares the [`Registry`] with its methods for each extension point.
 macro_rules! extension_points {
     ($($field:ident: $trait:ident, $add:ident, $create:ident, $what:literal;)*) => {
         /// Everything the compiled-in providers offer, by kind.
@@ -104,6 +130,11 @@ macro_rules! extension_points {
             $(
                 #[doc = concat!("Offers a ", $what, " under the name `kind`.")]
                 ///
+                /// # Arguments
+                ///
+                /// * `kind` - the name used in the configuration.
+                /// * `factory` - builds a component from its settings.
+                ///
                 /// # Errors
                 ///
                 /// Returns [`Error::Config`] if the kind is already taken.
@@ -119,6 +150,11 @@ macro_rules! extension_points {
                 }
 
                 #[doc = concat!("Builds the ", $what, " configured as `kind`.")]
+                ///
+                /// # Arguments
+                ///
+                /// * `kind` - the name used in the configuration.
+                /// * `settings` - handed to the factory.
                 ///
                 /// # Errors
                 ///

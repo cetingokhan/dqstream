@@ -19,12 +19,21 @@ pub struct NullRatioSettings {
 /// Counts how often a field is missing or null.
 #[derive(Debug)]
 pub struct NullRatio {
+    /// Largest share of missing or null values that passes.
     max: f64,
+    /// Values of the current window.
     seen: u64,
+    /// How many of them were missing or null.
     nulls: u64,
 }
 
 impl NullRatio {
+    /// Takes the threshold from the settings.
+    ///
+    /// # Arguments
+    ///
+    /// * `settings` - the largest ratio that passes.
+    ///
     /// # Errors
     ///
     /// Returns [`Error::Config`] if `max_null_ratio` is not between 0 and 1.

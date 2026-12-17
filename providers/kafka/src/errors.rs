@@ -8,6 +8,11 @@ use rdkafka::{error::KafkaError, types::RDKafkaErrorCode as Code};
 
 /// Sorts a Kafka error. Anything not known to be hopeless is tried again, because brokers come
 /// back and topics get created.
+///
+/// # Arguments
+///
+/// * `what` - what was being done, the start of the message.
+/// * `error` - what the Kafka client reported.
 pub(crate) fn classify(what: &str, error: &KafkaError) -> Error {
     let message = format!("{what}: {error}");
     match error.rdkafka_error_code() {

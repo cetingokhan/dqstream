@@ -66,7 +66,9 @@ impl Provider for KafkaProvider {
 
 /// A Kafka source backed by an `rdkafka` [`StreamConsumer`].
 pub struct KafkaSource {
+    /// The subscribed consumer.
     consumer: Arc<StreamConsumer>,
+    /// The topic that is read, as results report it.
     topic: String,
     /// Partitions were paused by [`Source::stand_by`] and have to be resumed.
     paused: bool,
@@ -82,6 +84,10 @@ impl std::fmt::Debug for KafkaSource {
 
 impl KafkaSource {
     /// Create a new [`KafkaSource`] and subscribe to the configured topic.
+    ///
+    /// # Arguments
+    ///
+    /// * `config` - brokers, topic and consumer group.
     ///
     /// # Errors
     ///
@@ -128,11 +134,20 @@ impl KafkaSource {
         })
     }
 
+    /// An error of the consumer, saying whether it may pass.
+    ///
+    /// # Arguments
+    ///
+    /// * `error` - what the Kafka client reported.
     fn consume_error(&self, error: &rdkafka::error::KafkaError) -> Error {
         classify(&format!("Kafka error on topic '{}'", self.topic), error)
     }
 
     /// Stops or restarts fetching on every partition this consumer has now.
+    ///
+    /// # Arguments
+    ///
+    /// * `paused` - `true` stops fetching, `false` restarts it.
     fn set_paused(&mut self, paused: bool) -> Result<(), Error> {
         self.consumer
             .assignment()
@@ -149,6 +164,10 @@ impl KafkaSource {
     }
 
     /// Puts back a message that arrived while standing by, to be read again later.
+    ///
+    /// # Arguments
+    ///
+    /// * `message` - not handled yet; the consumer is moved back to it.
     fn give_back(&self, message: &BorrowedMessage<'_>) -> Result<(), Error> {
         self.consumer
             .seek(
@@ -163,11 +182,21 @@ impl KafkaSource {
             })
     }
 
+    /// An error of committing, saying whether it may pass.
+    ///
+    /// # Arguments
+    ///
+    /// * `error` - what the Kafka client reported.
     fn commit_error(&self, error: &rdkafka::error::KafkaError) -> Error {
         classify(&format!("cannot commit on topic '{}'", self.topic), error)
     }
 
     /// Lends one message to the handler; the payload stays in the buffer of `librdkafka`.
+    ///
+    /// # Arguments
+    ///
+    /// * `received` - what the consumer returned: a message or an error.
+    /// * `handler` - gets the record.
     fn hand_over(
         &self,
         received: Result<BorrowedMessage<'_>, rdkafka::error::KafkaError>,

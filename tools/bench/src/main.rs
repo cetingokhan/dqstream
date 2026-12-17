@@ -10,6 +10,7 @@ mod records;
 
 use std::process::ExitCode;
 
+/// Printed for arguments that are not understood.
 const USAGE: &str = "usage: cargo xtask bench [-- core | engine]
 
   core    time per record of extraction and checks, without Kafka

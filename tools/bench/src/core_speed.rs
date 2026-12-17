@@ -12,9 +12,12 @@ use dqstream_sdk::{Provider, Record, RecordHandler, Registry, Settings};
 
 use crate::records::{self, FIELDS, RECORD_BYTES};
 
+/// Records of each run.
 const RECORDS: u32 = 3_000_000;
+/// Runs, of which the median is reported.
 const RUNS: usize = 5;
 
+/// Measures extraction and checks, and prints the time per record.
 pub(crate) fn run() -> Result<()> {
     let sample = records::sample();
     let mut nanos = Vec::with_capacity(RUNS);

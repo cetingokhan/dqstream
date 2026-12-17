@@ -64,9 +64,45 @@ Changing this rule needs an issue and the agreement of the maintainers first.
 | Every source, check and output a provider registers has a section there with a YAML example and each of its settings | CI (`test`) |
 | YAML examples in the documentation are accepted by DQStream; `yaml ignore` marks one that cannot be | CI (`test`) |
 | The result examples of the contract match the result type | CI (`test`) |
-| Every public item is documented | CI (`clippy`, `missing_docs`) |
+| Every module, type, field, function and method has a doc comment, private ones too | CI (`clippy`: `missing_docs`, `missing_docs_in_private_items`) |
+| Public functions document when they return an error and when they panic | CI (`clippy`) |
+| Every parameter of a function or method is described under `# Arguments`, and nothing else is | CI (`doc`) |
 | Doc comments have no broken references, and their examples compile | CI (`doc`, `test`) |
 | What the documentation says is what the code does | review |
+
+### Doc comments
+
+A doc comment (`///`, or `//!` at the top of a file for a module) is what a reader, and the API
+documentation, see instead of the code.
+
+- The first line is a sentence that says what the item does or is, not how. `Publishes the
+  completed windows and only then commits their positions.`
+- Do not repeat the name. Say what the name and the types cannot: units, limits, what `None`,
+  zero or `false` means, and what the caller has to hold to.
+- Every parameter except `self` has a line under `# Arguments`, written as
+  ``* `name` - what it is``. Say what the type does not: units, range, what it is used for.
+- A public function that returns a `Result` has an `# Errors` section, and one that can panic a
+  `# Panics` section.
+- A method that implements a trait inherits the trait's documentation, parameters included. Give
+  it its own only if it adds something the caller needs.
+- Tests are exempt. Their names say what they check.
+
+```rust,ignore
+/// Publishes the results, trying again after passing errors.
+///
+/// # Arguments
+///
+/// * `output` - where results go.
+/// * `cancel_token` - cancel it to give up.
+/// * `results` - published together.
+///
+/// # Errors
+///
+/// Returns [`Error::Permanent`] if trying again cannot help.
+```
+
+The check reads the source files, so it does not see functions that a macro writes; describe
+their parameters all the same.
 
 ## Behavior
 

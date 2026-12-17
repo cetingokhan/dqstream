@@ -140,6 +140,7 @@ pub struct CheckEntry {
     pub config: serde_yaml::Value,
 }
 
+/// A check without `config` has no settings.
 fn default_check_config() -> serde_yaml::Value {
     serde_yaml::Value::Mapping(serde_yaml::Mapping::new())
 }

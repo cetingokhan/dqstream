@@ -121,10 +121,21 @@ pub struct CheckResult {
 mod position {
     use serde::{Deserialize, Deserializer, Serializer, de::Error};
 
+    /// Writes a position as a string.
+    ///
+    /// # Arguments
+    ///
+    /// * `value` - the position.
+    /// * `serializer` - writes it.
     pub(super) fn serialize<S: Serializer>(value: &u128, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(value)
     }
 
+    /// Reads a position from a string.
+    ///
+    /// # Arguments
+    ///
+    /// * `deserializer` - reads the string.
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<u128, D::Error> {

@@ -24,10 +24,15 @@ const STAND_BY_AFTER: Duration = Duration::from_secs(1);
 
 /// Runs one pipeline: reads, checks, publishes and commits.
 pub struct PipelineRunner {
+    /// Name of the pipeline.
     name: String,
+    /// Where the records come from.
     source: Box<dyn Source>,
+    /// Where the results go.
     output: Box<dyn Output>,
+    /// Windows and checks of the pipeline.
     processor: Processor,
+    /// Cancelled to stop the pipeline.
     cancel_token: CancellationToken,
 }
 
@@ -41,6 +46,14 @@ impl std::fmt::Debug for PipelineRunner {
 
 impl PipelineRunner {
     /// Puts the parts of a pipeline together.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - name of the pipeline, for logs.
+    /// * `source` - where records come from.
+    /// * `output` - where results go.
+    /// * `processor` - the windows and checks of this pipeline.
+    /// * `cancel_token` - cancel it to stop the pipeline.
     #[must_use]
     pub fn new(
         name: String,
@@ -78,6 +91,7 @@ impl PipelineRunner {
         outcome
     }
 
+    /// Reads and delivers until cancelled or failed, waiting longer after each source error in a row.
     async fn consume(&mut self) -> Result<(), Error> {
         let mut wait = RETRY.0;
         loop {
@@ -167,6 +181,10 @@ impl PipelineRunner {
     ///
     /// Nothing is read meanwhile, so memory stays as it is; a source that is kept waiting is
     /// told to stand by.
+    ///
+    /// # Arguments
+    ///
+    /// * `results` - the results of the completed windows.
     async fn publish(&mut self, results: &[CheckResult]) -> Result<bool, Error> {
         let started = Instant::now();
         let Self {
@@ -192,6 +210,14 @@ impl PipelineRunner {
     }
 }
 
+/// Publishes the results, trying again after passing errors. Returns `false` if cancelled first.
+///
+/// # Arguments
+///
+/// * `pipeline` - name of the pipeline, for logs.
+/// * `output` - where results go.
+/// * `cancel_token` - cancel it to give up.
+/// * `results` - published together.
 async fn store(
     pipeline: &str,
     output: &mut dyn Output,

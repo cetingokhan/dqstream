@@ -52,6 +52,10 @@ pub fn load_config() -> Result<AppConfig, Error> {
 
 /// Reads and validates the pipeline definitions file.
 ///
+/// # Arguments
+///
+/// * `path` - the YAML file, relative to the working directory or absolute.
+///
 /// # Errors
 ///
 /// Returns [`Error::Config`] if the file cannot be read or is invalid.
@@ -69,6 +73,10 @@ pub fn load_pipelines(path: &str) -> Result<PipelinesFile, Error> {
 }
 
 /// Parses and validates pipeline definitions from YAML text.
+///
+/// # Arguments
+///
+/// * `content` - the text of a pipeline file.
 fn parse_pipelines(content: &str) -> Result<PipelinesFile, Error> {
     reject_runtime_plugins(content)?;
 
@@ -103,7 +111,16 @@ fn parse_pipelines(content: &str) -> Result<PipelinesFile, Error> {
 /// Fails with an explanation when the file asks to load a plugin.
 ///
 /// The `config` of a check belongs to the check and is not inspected.
+///
+/// # Arguments
+///
+/// * `content` - the text of a pipeline file.
 fn reject_runtime_plugins(content: &str) -> Result<(), Error> {
+    /// The first key that asks for a plugin.
+    ///
+    /// # Arguments
+    ///
+    /// * `value` - the part of the file to search, with everything below it.
     fn find(value: &serde_yaml::Value) -> Option<&str> {
         match value {
             serde_yaml::Value::Mapping(map) => {
