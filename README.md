@@ -106,19 +106,35 @@ Every partition has its own window; results and code call it a [lane](docs/gloss
 | Key | The window closes |
 |---|---|
 | `window_size: 1000` | after this many records |
-| `window_duration: 5m` | before the first record this much later than the window's first one |
+| `window_duration: 5m` | before the first record this much later than the window's first one; see [skewed timestamps](#skewed-timestamps) |
 | `idle_timeout: 30s` | when no record arrived for this long |
 
 - Durations are written like `30s`, `5m` or `1h 30m`.
 - `window_duration` goes by record timestamps, so a window closes only when a later record
-  arrives; add `idle_timeout` if the last window must not wait. A record that is older than the
-  window stays in it.
+  arrives; add `idle_timeout` if the last window must not wait.
 - Records without a timestamp never end a time window. The file source has none.
 - `idle_timeout` goes by the clock and is looked at every few seconds. Choose it well above the
   usual gaps: reading the same records again can then give other idle windows.
 - A partition that moves to another instance loses its unfinished window there, and gets a new
   one from the last committed offset; see
   [when partitions move](providers/kafka/docs/index.md#when-partitions-move).
+
+#### Skewed timestamps
+
+Producers have their own clocks, so the timestamps of a partition can be out of order or plainly
+wrong. A time window never asks the time of the machine; its end depends only on its records, so
+reading them again ends it at the same place.
+
+- **A late record stays in the open window**, however old it is, and does not shorten it.
+- **A record dated `window_duration` or more ahead ends the window before it** and is the first
+  one of the next. So that this window does not wait for a time that may never come, it also ends
+  when at least half of its records are older than its first one and those span
+  `window_duration`.
+- A window that begins with a record dated far back ends at the next record on time.
+- `start_time` and `end_time` of a result are the earliest and latest timestamp in the window, so
+  a wrong timestamp shows there, and the two can be further apart than `window_duration`.
+- If most records of a partition hold the same time far ahead, its windows do not end by
+  duration. Set `window_size` as well if that can happen.
 
 ### When something fails
 
