@@ -53,6 +53,14 @@ Changing this rule needs an issue and the agreement of the maintainers first.
 | Tests wait for a condition with a deadline, never a fixed sleep | review |
 | Claims about speed or memory come with a benchmark | review |
 
+## Documentation
+
+| Rule | Enforced by |
+|---|---|
+| The website builds: landing page from `site/`, documentation from `docs/` | CI (`site`) |
+| A page to publish is listed in [SUMMARY.md](SUMMARY.md) | review |
+| Links within the website, and links to files of this repository, resolve | CI (`site`) |
+
 ## Behavior
 
 The [behavior contract](projectplan.en.md#5-behavior-contract) is binding. A change to the result

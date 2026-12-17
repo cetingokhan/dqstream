@@ -1,0 +1,30 @@
+/* The colors of the landing page (site/style.css), for mdBook's light and dark themes. */
+
+.light,
+html:not(.js) {
+    --bg: #eef2f9;
+    --fg: #12284c;
+    --sidebar-bg: #e4ebf7;
+    --sidebar-fg: #12284c;
+    --sidebar-active: #1f5bd8;
+    --links: #1f5bd8;
+    --theme-popup-bg: #f8faff;
+    --quote-bg: #e4ebf7;
+    --table-border-color: #ccd8ee;
+    --table-header-bg: #dbe6f8;
+    --table-alternate-bg: #e8eefa;
+}
+
+.navy {
+    --bg: #1c253a;
+    --fg: #e6ecf8;
+    --sidebar-bg: #212c44;
+    --sidebar-fg: #e6ecf8;
+    --sidebar-active: #85afff;
+    --links: #85afff;
+    --theme-popup-bg: #26314b;
+    --quote-bg: #26314b;
+    --table-border-color: #394866;
+    --table-header-bg: #2b3855;
+    --table-alternate-bg: #222c45;
+}

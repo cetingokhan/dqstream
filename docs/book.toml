@@ -1,0 +1,21 @@
+# The documentation site. `cargo xtask site` (or `./dqdev site`) builds it; see docs/development.md.
+# SUMMARY.md is the navigation: a page is published only if it is listed there.
+
+[book]
+title = "DQStream"
+language = "en"
+src = "docs"
+
+[build]
+create-missing = false
+
+[output.html]
+site-url = "/dqstream/docs/"
+default-theme = "light"
+preferred-dark-theme = "navy"
+additional-css = ["theme.css"]
+git-repository-url = "https://github.com/cetingokhan/dqstream"
+edit-url-template = "https://github.com/cetingokhan/dqstream/edit/main/{path}"
+
+[output.html.print]
+enable = false

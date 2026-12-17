@@ -1,12 +1,11 @@
 name: Site
 
-# Publishes site/ to GitHub Pages. Pull requests only build; main deploys.
+# Publishes the landing page and the documentation to GitHub Pages. Pull requests only build;
+# main deploys. There is no path filter: moving any file can break a link in the documentation.
 on:
   push:
     branches: [main]
-    paths: [site/**, .github/workflows/site.yml]
   pull_request:
-    paths: [site/**, .github/workflows/site.yml]
   workflow_dispatch:
 
 permissions:
@@ -18,9 +17,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Install mdBook
+        env:
+          VERSION: v0.5.4
+          SHA256: 5222beabd3e37dc5be0d18ff99b79058469354db5c220153a1b92db5ba12be89
+        run: |
+          archive="$RUNNER_TEMP/mdbook.tar.gz"
+          curl -fsSL -o "$archive" "https://github.com/rust-lang/mdBook/releases/download/$VERSION/mdbook-$VERSION-x86_64-unknown-linux-musl.tar.gz"
+          echo "$SHA256  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$HOME/.cargo/bin"
+      - run: cargo xtask site
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
-          path: site
+          path: target/site
 
   deploy:
     name: deploy to GitHub Pages
