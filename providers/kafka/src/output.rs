@@ -10,9 +10,10 @@ use rdkafka::{
     ClientConfig,
     error::KafkaError,
     producer::{FutureProducer, FutureRecord},
-    types::RDKafkaErrorCode,
 };
 use serde::Deserialize;
+
+use crate::errors::classify;
 
 /// How long a result may wait to be delivered before the publish fails.
 const DELIVERY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -63,15 +64,7 @@ impl KafkaOutput {
     }
 
     fn error(&self, error: &KafkaError) -> Error {
-        let message = format!("cannot publish to topic '{}': {error}", self.topic);
-        match error.rdkafka_error_code() {
-            Some(
-                RDKafkaErrorCode::TopicAuthorizationFailed
-                | RDKafkaErrorCode::ClusterAuthorizationFailed
-                | RDKafkaErrorCode::MessageSizeTooLarge,
-            ) => Error::Permanent(message),
-            _ => Error::Transient(message),
-        }
+        classify(&format!("cannot publish to topic '{}'", self.topic), error)
     }
 }
 

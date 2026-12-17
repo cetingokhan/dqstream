@@ -127,9 +127,10 @@ Measured on 2026-12-17, see [benchmarks](benchmarks.md).
 - [x] Benchmarks and a first memory and throughput measurement
 
 ### M2 - Trust
-- [ ] Reject empty `targets` or `checks`, unknown sink kinds and invalid rules, with actionable messages
-- [ ] Time-bounded windows and rebalance handling
-- [ ] Retry with backoff, pause while publishing fails, stop on permanent errors, non-zero exit when no pipeline is left
+- [x] Reject empty `targets` or `checks`, unknown sink kinds and invalid rules, with actionable messages
+- [x] Time-bounded windows and idle close
+- [ ] Rebalance handling
+- [x] Retry with backoff, pause while publishing fails, stop on permanent errors, non-zero exit when no pipeline is left
 - [ ] TLS and SASL (PLAIN, SCRAM) for Kafka
 - [ ] Connections, several outputs per pipeline, notifier interface
 - [ ] HTTP output and notifier, so a separate container can receive results and alerts
@@ -137,7 +138,7 @@ Measured on 2026-12-17, see [benchmarks](benchmarks.md).
 - [ ] Replace the deprecated `serde_yaml`
 - [ ] Property tests for the statistics, fuzzing for the parsers
 - [ ] `StateStore` and consecutive-window alerting
-- [ ] Restart and replay tests
+- [x] Restart and replay tests
 - [ ] A configurable memory budget, and a memory regression check in CI
 
 ### M3 - Checks and drift

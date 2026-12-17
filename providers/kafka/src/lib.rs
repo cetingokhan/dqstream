@@ -3,6 +3,7 @@
 
 //! The Kafka provider. Everything that needs `librdkafka` lives here.
 
+mod errors;
 mod kafka;
 mod output;
 

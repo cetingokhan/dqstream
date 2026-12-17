@@ -8,4 +8,7 @@ mod extract;
 mod window;
 
 pub use extract::Extractor;
-pub use window::{CheckBuilder, CheckSpec, ClosedWindow, Processor, TargetSpec, result_id};
+pub use window::{
+    CheckBuilder, CheckSpec, ClosedWindow, Processor, TargetSpec, WindowLimits, parse_duration,
+    result_id,
+};

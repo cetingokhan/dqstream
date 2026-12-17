@@ -1,11 +1,15 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
-//! Count windows per lane.
+//! Windows per lane, closed by record count, by record time or for lack of data.
+//!
+//! Count and time windows depend only on the records and their order, so reading the same
+//! records again gives the same windows. Closing an idle window depends on the clock.
 
 use std::{
     collections::BTreeMap,
     fmt::{self, Write as _},
+    time::{Duration, Instant},
 };
 
 use dqstream_sdk::{
@@ -43,6 +47,35 @@ pub struct TargetSpec {
     /// A `json_root` rule such as `$.payload.amount`.
     pub path: String,
     pub checks: Vec<CheckSpec>,
+}
+
+/// When a window closes. At least one of `records` and `duration` must be set.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WindowLimits {
+    /// Close after this many records.
+    pub records: Option<u64>,
+    /// Close when a record is at least this much later than the first one of the window,
+    /// going by record timestamps. That record starts the next window.
+    pub duration: Option<Duration>,
+    /// Close when no record has arrived for this long.
+    pub idle: Option<Duration>,
+}
+
+/// Parses a duration such as `30s`, `5m` or `1h 30m`.
+///
+/// # Errors
+///
+/// Returns [`Error::Config`] if the text is not a duration greater than zero.
+pub fn parse_duration(text: &str) -> Result<Duration, Error> {
+    text.parse::<jiff::SignedDuration>()
+        .ok()
+        .and_then(|duration| Duration::try_from(duration).ok())
+        .filter(|duration| !duration.is_zero())
+        .ok_or_else(|| {
+            Error::Config(format!(
+                "'{text}' is not a duration; write for example 30s or 5m"
+            ))
+        })
 }
 
 /// A window that is complete and whose results are waiting to be published.
@@ -85,14 +118,20 @@ struct Lane {
     malformed: u64,
     first_position: u128,
     last_position: u128,
+    /// Earliest and latest record time.
     times_ms: Option<(i64, i64)>,
+    /// Time of the first record that had one; time windows are measured from it.
+    opened_ms: Option<i64>,
+    /// A record arrived since the last look for idle windows.
+    touched: bool,
+    quiet_since: Option<Instant>,
 }
 
 /// Turns the records of one pipeline into check results.
 pub struct Processor {
     pipeline: String,
     stream: String,
-    window_size: u64,
+    limits: WindowLimits,
     targets: Vec<TargetSpec>,
     extractor: Extractor,
     lanes: BTreeMap<u32, Lane>,
@@ -104,7 +143,7 @@ impl fmt::Debug for Processor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Processor")
             .field("pipeline", &self.pipeline)
-            .field("window_size", &self.window_size)
+            .field("limits", &self.limits)
             .field("targets", &self.targets)
             .finish_non_exhaustive()
     }
@@ -115,21 +154,38 @@ impl Processor {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Config`] for a window size of zero, a repeated field or check name, a name
-    /// with control characters, a rule that cannot be followed or settings a check refuses.
+    /// Returns [`Error::Config`] for windows that would never close, a field without checks, a
+    /// repeated field or check name, a name with control characters, a rule that cannot be
+    /// followed or settings a check refuses.
     pub fn new(
         pipeline: impl Into<String>,
         stream: impl Into<String>,
-        window_size: u64,
+        limits: WindowLimits,
         targets: Vec<TargetSpec>,
     ) -> Result<Self, Error> {
         let (pipeline, stream) = (pipeline.into(), stream.into());
-        if window_size == 0 {
+        if limits.records == Some(0) {
             return Err(Error::Config("window_size must be greater than 0".into()));
         }
+        if limits.records.is_none() && limits.duration.is_none() {
+            return Err(Error::Config(
+                "processing needs window_size, window_duration or both".into(),
+            ));
+        }
         usable_name("pipeline", &pipeline)?;
+        if targets.is_empty() {
+            return Err(Error::Config("targets must list at least one field".into()));
+        }
         for (i, target) in targets.iter().enumerate() {
             usable_name("field", &target.field)?;
+            if target.checks.is_empty() {
+                return Err(Error::Config(format!(
+                    "field '{}' has no checks",
+                    target.field
+                )));
+            }
+            Extractor::new([target.path.as_str()])
+                .map_err(|e| Error::Config(format!("field '{}': {e}", target.field)))?;
             if targets[..i].iter().any(|t| t.field == target.field) {
                 return Err(Error::Config(format!(
                     "field '{}' is listed twice",
@@ -152,7 +208,7 @@ impl Processor {
         Ok(Self {
             pipeline,
             stream,
-            window_size,
+            limits,
             targets,
             extractor,
             lanes: BTreeMap::new(),
@@ -169,6 +225,46 @@ impl Processor {
     /// An error that happened while a record was handled.
     pub fn take_failure(&mut self) -> Option<Error> {
         self.failure.take()
+    }
+
+    /// How long a lane may be quiet before its window closes, if that is configured.
+    #[must_use]
+    pub fn idle_timeout(&self) -> Option<Duration> {
+        self.limits.idle
+    }
+
+    /// Closes the windows of lanes that have had no record for the idle timeout.
+    ///
+    /// Call it regularly; a lane counts as quiet from the first call that finds nothing new.
+    pub fn close_idle(&mut self, now: Instant) {
+        let Some(timeout) = self.limits.idle else {
+            return;
+        };
+        for (&number, lane) in &mut self.lanes {
+            if lane.count == 0 || std::mem::take(&mut lane.touched) {
+                lane.quiet_since = None;
+                continue;
+            }
+            let since = *lane.quiet_since.get_or_insert(now);
+            if now.saturating_duration_since(since) >= timeout {
+                let closed = close(
+                    &self.pipeline,
+                    &self.stream,
+                    &self.targets,
+                    number,
+                    lane,
+                    CloseReason::Idle,
+                );
+                self.closed.push(closed);
+            }
+        }
+    }
+
+    /// Forgets how long lanes have been quiet. For when records were not asked for a while.
+    pub fn restart_idle_clocks(&mut self) {
+        for lane in self.lanes.values_mut() {
+            lane.quiet_since = None;
+        }
     }
 
     /// Records in windows that are not complete yet.
@@ -188,6 +284,9 @@ impl Processor {
                 first_position: 0,
                 last_position: 0,
                 times_ms: None,
+                opened_ms: None,
+                touched: false,
+                quiet_since: None,
             }),
         };
 
@@ -200,10 +299,29 @@ impl Processor {
             lane.count = 0;
             lane.malformed = 0;
         }
+        // A record beyond the duration closes the window before it, and starts the next one.
+        if lane.count > 0
+            && let (Some(duration), Some(opened), Some(now)) =
+                (self.limits.duration, lane.opened_ms, record.timestamp_ms)
+            && u128::try_from(now.saturating_sub(opened)).is_ok_and(|ms| ms >= duration.as_millis())
+        {
+            let closed = close(
+                &self.pipeline,
+                &self.stream,
+                &self.targets,
+                record.lane,
+                lane,
+                CloseReason::Duration,
+            );
+            self.closed.push(closed);
+        }
         if lane.count == 0 {
             lane.first_position = record.position;
             lane.times_ms = None;
+            lane.opened_ms = None;
         }
+        lane.opened_ms = lane.opened_ms.or(record.timestamp_ms);
+        lane.touched = true;
         lane.last_position = record.position;
         if let Some(t) = record.timestamp_ms {
             lane.times_ms = Some(
@@ -227,13 +345,14 @@ impl Processor {
         }
 
         lane.count += 1;
-        if lane.count >= self.window_size {
+        if self.limits.records.is_some_and(|size| lane.count >= size) {
             let closed = close(
                 &self.pipeline,
                 &self.stream,
                 &self.targets,
                 record.lane,
                 lane,
+                CloseReason::Count,
             );
             self.closed.push(closed);
         }
@@ -275,6 +394,7 @@ fn close(
     targets: &[TargetSpec],
     lane_number: u32,
     lane: &mut Lane,
+    close_reason: CloseReason,
 ) -> ClosedWindow {
     let time = |ms: i64| {
         jiff::Timestamp::from_millisecond(ms)
@@ -289,7 +409,7 @@ fn close(
         record_count: lane.count,
         start_time: lane.times_ms.and_then(|(first, _)| time(first)),
         end_time: lane.times_ms.and_then(|(_, last)| time(last)),
-        close_reason: CloseReason::Count,
+        close_reason,
     };
     let records = Records {
         evaluated: lane.count - lane.malformed,
@@ -365,11 +485,20 @@ pub fn result_id(pipeline: &str, window: &Window, target: &str, check: &str) -> 
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use dqstream_sdk::{
-        Check, CheckResult, Outcome, Record, RecordHandler, Severity, Status, Value,
+        Check, CheckResult, CloseReason, Outcome, Record, RecordHandler, Severity, Status, Value,
     };
 
-    use super::{CheckSpec, Processor, TargetSpec};
+    use super::{CheckSpec, Processor, TargetSpec, WindowLimits, parse_duration};
+
+    fn counted(records: u64) -> WindowLimits {
+        WindowLimits {
+            records: Some(records),
+            ..WindowLimits::default()
+        }
+    }
 
     /// Counts the numbers it has seen.
     #[derive(Default)]
@@ -408,13 +537,12 @@ mod tests {
     }
 
     fn processor(window_size: u64) -> Processor {
-        Processor::new(
-            "p",
-            "orders",
-            window_size,
-            vec![target("amount", &["numbers"])],
-        )
-        .expect("a valid configuration")
+        with_limits(counted(window_size))
+    }
+
+    fn with_limits(limits: WindowLimits) -> Processor {
+        Processor::new("p", "orders", limits, vec![target("amount", &["numbers"])])
+            .expect("a valid configuration")
     }
 
     fn feed(processor: &mut Processor, lane: u32, position: u128, payload: &str) {
@@ -503,7 +631,8 @@ mod tests {
     #[test]
     fn counts_what_could_not_be_read_for_each_field() {
         let targets = vec![target("a", &["numbers"]), target("b", &["numbers"])];
-        let mut processor = Processor::new("p", "s", 4, targets).expect("a valid configuration");
+        let mut processor =
+            Processor::new("p", "s", counted(4), targets).expect("a valid configuration");
         for (position, payload) in (0..).zip([
             r#"{"a":1,"b":[1]}"#,
             r#"{"a":null,"b":{}}"#,
@@ -533,7 +662,7 @@ mod tests {
         let mut processor = Processor::new(
             "orders-quality",
             "orders",
-            1000,
+            counted(1000),
             vec![target("amount", &["null_ratio"])],
         )
         .expect("a valid configuration");
@@ -547,13 +676,149 @@ mod tests {
     }
 
     #[test]
+    fn a_time_window_ends_before_the_first_record_beyond_it() {
+        let mut processor = with_limits(WindowLimits {
+            duration: Some(Duration::from_secs(10)),
+            ..WindowLimits::default()
+        });
+        // The time of a record is its position in seconds; 3 is late and stays in the window.
+        for position in [5, 6, 14] {
+            feed(&mut processor, 0, position, r#"{"amount":1}"#);
+        }
+        assert_eq!(processor.take_closed(), []);
+
+        feed(&mut processor, 0, 15, r#"{"amount":1}"#);
+        let result = only_result(&mut processor);
+        assert_eq!(result.window.close_reason, CloseReason::Duration);
+        assert_eq!(
+            (result.window.first_position, result.window.last_position),
+            (5, 14)
+        );
+        assert_eq!(processor.open_records(), 1);
+    }
+
+    #[test]
+    fn reading_again_after_a_commit_gives_the_same_time_windows() {
+        let limits = WindowLimits {
+            duration: Some(Duration::from_secs(10)),
+            ..WindowLimits::default()
+        };
+        let results = |from: u128| {
+            let mut processor = with_limits(limits);
+            for position in (from..60).step_by(3) {
+                feed(&mut processor, 0, position, r#"{"amount":1}"#);
+            }
+            processor.take_closed()
+        };
+
+        let all = results(0);
+        assert!(all.len() > 2);
+        // Restart after each window in turn.
+        for (index, window) in all.iter().enumerate() {
+            assert_eq!(results(window.last_position + 3), all[index + 1..]);
+        }
+    }
+
+    #[test]
+    fn records_without_a_time_do_not_end_a_time_window() {
+        let mut processor = with_limits(WindowLimits {
+            records: Some(3),
+            duration: Some(Duration::from_secs(1)),
+            idle: None,
+        });
+        for position in 0..3 {
+            processor.record(Record {
+                lane: 0,
+                position,
+                timestamp_ms: None,
+                payload: b"{}",
+            });
+        }
+        assert_eq!(
+            only_result(&mut processor).window.close_reason,
+            CloseReason::Count
+        );
+    }
+
+    #[test]
+    fn a_quiet_lane_closes_and_a_busy_one_does_not() {
+        let mut processor = with_limits(WindowLimits {
+            records: Some(100),
+            duration: None,
+            idle: Some(Duration::from_secs(10)),
+        });
+        let start = Instant::now();
+        let later = |seconds| start + Duration::from_secs(seconds);
+        feed(&mut processor, 0, 0, "{}");
+        feed(&mut processor, 1, 0, "{}");
+
+        processor.close_idle(later(0));
+        for second in [5_u32, 10, 15] {
+            feed(&mut processor, 1, u128::from(second), "{}");
+            processor.close_idle(later(u64::from(second)));
+        }
+
+        // Lane 0 was first found quiet at 5 seconds, and closed 10 seconds after that.
+        let result = only_result(&mut processor);
+        assert_eq!(result.window.lane, 0);
+        assert_eq!(result.window.close_reason, CloseReason::Idle);
+        assert_eq!(processor.open_records(), 4);
+    }
+
+    #[test]
+    fn the_idle_clock_can_start_again() {
+        let mut processor = with_limits(WindowLimits {
+            records: Some(100),
+            duration: None,
+            idle: Some(Duration::from_secs(10)),
+        });
+        let start = Instant::now();
+        feed(&mut processor, 0, 0, "{}");
+        processor.close_idle(start);
+        processor.close_idle(start + Duration::from_secs(1));
+        processor.restart_idle_clocks();
+        processor.close_idle(start + Duration::from_mins(1));
+        assert_eq!(processor.take_closed(), []);
+    }
+
+    #[test]
+    fn reads_durations() {
+        assert_eq!(parse_duration("30s").ok(), Some(Duration::from_secs(30)));
+        assert_eq!(parse_duration("1h 30m").ok(), Some(Duration::from_mins(90)));
+        for wrong in ["", "30", "-5s", "0s", "soon"] {
+            assert!(parse_duration(wrong).is_err(), "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn refuses_configurations_that_would_check_nothing() {
+        let never_closes = WindowLimits::default();
+        let no_checks = vec![target("amount", &[])];
+        let mut bad_rule = vec![target("amount", &["x"])];
+        bad_rule[0].path = "amount".into();
+        for (limits, targets, expected) in [
+            (counted(1), Vec::new(), "targets"),
+            (counted(1), no_checks, "field 'amount' has no checks"),
+            (counted(1), bad_rule, "field 'amount'"),
+            (counted(0), vec![target("a", &["x"])], "window_size"),
+            (never_closes, vec![target("a", &["x"])], "window_duration"),
+        ] {
+            let error = Processor::new("p", "s", limits, targets)
+                .map(|_| ())
+                .expect_err("a refusal")
+                .to_string();
+            assert!(error.contains(expected), "{error}");
+        }
+    }
+
+    #[test]
     fn refuses_names_that_would_make_ids_ambiguous() {
         for targets in [
             vec![target("a", &["x", "x"])],
             vec![target("a", &["x"]), target("a", &["y"])],
             vec![target("a", &["x\u{1f}y"])],
         ] {
-            assert!(Processor::new("p", "s", 1, targets).is_err());
+            assert!(Processor::new("p", "s", counted(1), targets).is_err());
         }
     }
 }

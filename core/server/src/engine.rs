@@ -5,7 +5,7 @@
 
 use std::{process::ExitCode, sync::Arc};
 
-use dqstream_processor::{CheckSpec, Processor, TargetSpec};
+use dqstream_processor::{CheckSpec, Processor, TargetSpec, WindowLimits, parse_duration};
 use dqstream_sdk::{Error, Output, Provider, Registry, Settings, Source};
 use tokio::task::{JoinError, JoinHandle, JoinSet};
 use tokio_util::sync::CancellationToken;
@@ -186,9 +186,19 @@ impl Engine {
             });
         }
 
-        let window_size = u64::try_from(config.processing.window_size)
-            .map_err(|e| Error::Config(format!("window_size: {e}")))?;
-        let processor = Processor::new(&config.name, source.stream(), window_size, targets)?;
+        let duration = |key: &str, text: &Option<String>| {
+            text.as_deref()
+                .map(parse_duration)
+                .transpose()
+                .map_err(|e| within(key, e))
+        };
+        let processing = &config.processing;
+        let limits = WindowLimits {
+            records: processing.window_size,
+            duration: duration("window_duration", &processing.window_duration)?,
+            idle: duration("idle_timeout", &processing.idle_timeout)?,
+        };
+        let processor = Processor::new(&config.name, source.stream(), limits, targets)?;
         Ok(Parts {
             name: config.name.clone(),
             source,

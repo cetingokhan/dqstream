@@ -10,14 +10,14 @@ use std::{sync::Arc, time::Duration};
 
 use dqstream_sdk::{BoxFuture, Error, Provider, Record, RecordHandler, Registry, Source};
 
-use crate::KafkaOutput;
+use crate::{KafkaOutput, errors::classify};
 use rdkafka::{
     ClientConfig, Message, Offset, TopicPartitionList,
     consumer::{CommitMode, Consumer, StreamConsumer},
     message::BorrowedMessage,
 };
 use serde::Deserialize;
-use tracing::info;
+use tracing::{info, warn};
 
 /// How long [`KafkaSource`] waits for the first message of a poll.
 const POLL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -29,6 +29,9 @@ const PREFETCH_KIB: &str = "16384";
 /// How long `librdkafka` waits before reading ahead again once that limit is reached. With its
 /// default of a second, a small limit would starve the engine.
 const PREFETCH_BACKOFF_MS: &str = "10";
+
+/// How long one look at the broker lasts while standing by.
+const STAND_BY_POLL: Duration = Duration::from_millis(500);
 
 /// Settings of a `kind: kafka` source.
 #[derive(Debug, Clone, Deserialize)]
@@ -65,6 +68,8 @@ impl Provider for KafkaProvider {
 pub struct KafkaSource {
     consumer: Arc<StreamConsumer>,
     topic: String,
+    /// Partitions were paused by [`Source::stand_by`] and have to be resumed.
+    paused: bool,
 }
 
 impl std::fmt::Debug for KafkaSource {
@@ -119,11 +124,47 @@ impl KafkaSource {
         Ok(Self {
             consumer: Arc::new(consumer),
             topic: config.topic,
+            paused: false,
         })
     }
 
+    fn consume_error(&self, error: &rdkafka::error::KafkaError) -> Error {
+        classify(&format!("Kafka error on topic '{}'", self.topic), error)
+    }
+
+    /// Stops or restarts fetching on every partition this consumer has now.
+    fn set_paused(&mut self, paused: bool) -> Result<(), Error> {
+        self.consumer
+            .assignment()
+            .and_then(|assigned| {
+                if paused {
+                    self.consumer.pause(&assigned)
+                } else {
+                    self.consumer.resume(&assigned)
+                }
+            })
+            .map_err(|e| self.consume_error(&e))?;
+        self.paused = paused;
+        Ok(())
+    }
+
+    /// Puts back a message that arrived while standing by, to be read again later.
+    fn give_back(&self, message: &BorrowedMessage<'_>) -> Result<(), Error> {
+        self.consumer
+            .seek(
+                message.topic(),
+                message.partition(),
+                Offset::Offset(message.offset()),
+                Duration::from_secs(5),
+            )
+            .map_err(|e| {
+                // Going on would skip the message.
+                Error::Permanent(format!("cannot rewind topic '{}': {e}", self.topic))
+            })
+    }
+
     fn commit_error(&self, error: &rdkafka::error::KafkaError) -> Error {
-        Error::Transient(format!("cannot commit on topic '{}': {error}", self.topic))
+        classify(&format!("cannot commit on topic '{}'", self.topic), error)
     }
 
     /// Lends one message to the handler; the payload stays in the buffer of `librdkafka`.
@@ -132,8 +173,7 @@ impl KafkaSource {
         received: Result<BorrowedMessage<'_>, rdkafka::error::KafkaError>,
         handler: &mut dyn RecordHandler,
     ) -> Result<(), Error> {
-        let message = received
-            .map_err(|e| Error::Transient(format!("Kafka error on topic '{}': {e}", self.topic)))?;
+        let message = received.map_err(|e| self.consume_error(&e))?;
         let (Ok(lane), Ok(position)) = (
             u32::try_from(message.partition()),
             u128::try_from(message.offset()),
@@ -166,6 +206,9 @@ impl Source for KafkaSource {
         Box::pin(async move {
             if max == 0 {
                 return Ok(0);
+            }
+            if self.paused {
+                self.set_paused(false)?;
             }
             match tokio::time::timeout(POLL_TIMEOUT, self.consumer.recv()).await {
                 Err(_idle) => return Ok(0),
@@ -205,6 +248,34 @@ impl Source for KafkaSource {
                 .await
                 .map_err(|e| Error::Permanent(format!("the commit task failed: {e}")))?
                 .map_err(|e| self.commit_error(&e))
+        })
+    }
+
+    fn stand_by(&mut self) -> BoxFuture<'_, Error> {
+        Box::pin(async move {
+            loop {
+                // Every time round, for partitions assigned in the meantime.
+                if let Err(e) = self.set_paused(true) {
+                    warn!(topic = %self.topic, error = %e, "Cannot pause");
+                    self.paused = true;
+                }
+                // Polling keeps the consumer in its group; paused partitions hand out nothing.
+                match tokio::time::timeout(STAND_BY_POLL, self.consumer.recv()).await {
+                    Err(_quiet) => {}
+                    Ok(Ok(message)) => {
+                        if let Err(e) = self.give_back(&message) {
+                            return e;
+                        }
+                    }
+                    Ok(Err(e)) => match self.consume_error(&e) {
+                        e @ Error::Permanent(_) => return e,
+                        e => {
+                            warn!(topic = %self.topic, error = %e, "Error while standing by");
+                            tokio::time::sleep(STAND_BY_POLL).await;
+                        }
+                    },
+                }
+            }
         })
     }
 }

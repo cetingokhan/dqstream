@@ -126,6 +126,8 @@ The smallest examples are the file [source](../providers/standard/src/file_sourc
   partition) and a `position` that only grows and can be read again. `commit` stores how far the
   results are published. `poll` waits a while when there is nothing to read, and must not lose
   records if it is cancelled.
+- A source that has to stay in touch with its server implements `stand_by`, which runs while
+  results cannot be published.
 - An **output** returns `Ok` from `publish` only when the results are stored.
 
 Return `Error::Transient` for a failure that trying again may fix, and `Error::Permanent`

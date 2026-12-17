@@ -72,8 +72,15 @@ pub struct SinkConfig {
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ProcessingConfig {
-    /// Number of records in a window; each partition counts its own.
-    pub window_size: usize,
+    /// Close a window after this many records; each partition counts its own.
+    #[serde(default)]
+    pub window_size: Option<u64>,
+    /// Close a window when its records span this long by their timestamps, for example `5m`.
+    #[serde(default)]
+    pub window_duration: Option<String>,
+    /// Close a window when no record arrived for this long, for example `30s`.
+    #[serde(default)]
+    pub idle_timeout: Option<String>,
 }
 
 /// Supported extraction strategy for target fields.

@@ -95,12 +95,6 @@ fn parse_pipelines(content: &str) -> Result<PipelinesFile, Error> {
         if !seen.insert(name) {
             return Err(Error::Config(format!("Duplicate pipeline name: '{name}'")));
         }
-
-        if pipeline.processing.window_size == 0 {
-            return Err(Error::Config(format!(
-                "Pipeline '{name}': window_size must be greater than 0"
-            )));
-        }
     }
 
     Ok(file)
@@ -217,12 +211,6 @@ mod tests {
             matches!(&error, Err(e) if e.contains("shared_object")),
             "{error:?}"
         );
-    }
-
-    #[test]
-    fn rejects_zero_window_size() {
-        let entries = [pipeline("a", "kafka", 0)];
-        assert!(error_of(&entries).contains("window_size"));
     }
 
     #[test]
