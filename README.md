@@ -104,8 +104,8 @@ only when the file asks for it.
 ### Windows
 
 Every partition has its own window; results and code call it a [lane](docs/glossary.md).
-`processing` says when it closes; `window_size`,
-`window_duration` or both must be set.
+`processing` says when it closes; `window_size` must be
+set, and the other keys close a window earlier.
 
 | Key | The window closes |
 |---|---|
@@ -118,6 +118,10 @@ Every partition has its own window; results and code call it a [lane](docs/gloss
   arrives; add `idle_timeout` if the last window must not wait. A record that is older than the
   window stays in it.
 - Records without a timestamp never end a time window. The file source has none.
+- Timestamps come from producers and can be wrong. A record dated `window_duration` or more
+  ahead ends the window before it and is the first one of the next, which may then never end by
+  duration. `window_size` ends it after that many records at most, which is why
+  `window_duration` cannot be set without it.
 - `idle_timeout` goes by the clock and is looked at every few seconds. Choose it well above the
   usual gaps: reading the same records again can then give other idle windows.
 - A partition that moves to another instance loses its unfinished window there, and gets a new

@@ -331,7 +331,12 @@ impl Setup {
         let Broker { address } = &self.broker;
         let processing = match load.window {
             Window::Count(records) => format!("window_size: {records}"),
-            Window::Duration(millis) => format!("window_duration: {}s", millis / 1000),
+            // A duration needs a size as well; this one is never reached.
+            Window::Duration(millis) => format!(
+                "window_duration: {}s, window_size: {}",
+                millis / 1000,
+                u64::MAX
+            ),
         };
         let mut yaml = "version: 1\npipelines:\n".to_string();
         for (pipeline, input) in topics.inputs.iter().enumerate() {
