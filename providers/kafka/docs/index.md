@@ -74,7 +74,9 @@ sink:
 ```
 
 `${KAFKA_PASSWORD}` is taken from the environment, so the file holds no secret; see
-[variables](../../../docs/running.md#secrets-and-variables).
+[variables](../../../docs/running.md#secrets-and-variables). To write the brokers and `security`
+once for several sources and sinks, declare a
+[named connection](../../../docs/running.md#named-connections).
 
 | Key | Meaning |
 |---|---|
