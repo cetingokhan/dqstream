@@ -26,6 +26,21 @@ pub trait RecordHandler: Send {
     ///
     /// * `record` - borrowed from the source; copy what has to be kept.
     fn record(&mut self, record: Record<'_>);
+
+    /// Says that lanes were taken away from the source, for example Kafka partitions that moved
+    /// to another consumer of the group.
+    ///
+    /// What was handed over of them and not committed yet is to be forgotten: whoever reads such
+    /// a lane next starts after its last committed position. So does a lane that comes back, and
+    /// its records are handed over after this call. By default it does nothing, which suits a
+    /// handler that keeps nothing between records.
+    ///
+    /// # Arguments
+    ///
+    /// * `lanes` - the lanes this source no longer has, or had to give up in between.
+    fn revoked(&mut self, lanes: &[u32]) {
+        let _ = lanes;
+    }
 }
 
 /// Reads records from a stream.
@@ -37,6 +52,11 @@ pub trait Source: Send {
     ///
     /// Waits a bounded time for the first record and returns `Ok(0)` if none arrives.
     /// Records already given to the handler stay handled if the future is dropped.
+    ///
+    /// A source whose lanes can be taken away reports them with [`RecordHandler::revoked`],
+    /// after the records it handed over before and before any it reads again. It reports each
+    /// loss even if the lane is back already, in this call or, if the future is dropped first,
+    /// in the next one.
     ///
     /// # Arguments
     ///
@@ -54,6 +74,8 @@ pub trait Source: Send {
 
     /// Marks every record of `lane` up to and including `position` as processed.
     ///
+    /// For a lane that was taken away and is not reported yet, it does nothing and succeeds.
+    ///
     /// # Arguments
     ///
     /// * `lane` - which part of the stream.
@@ -67,9 +89,19 @@ pub trait Source: Send {
     /// Runs while the engine cannot take records, because results cannot be published.
     ///
     /// A source that has to stay in touch with its server does so here, without handing out or
-    /// losing records. The future is dropped when the engine is ready again, and resolves only
-    /// if the source can no longer be used. By default it does nothing.
-    fn stand_by(&mut self) -> BoxFuture<'_, Error> {
+    /// losing records. Lanes that are taken away meanwhile are passed to `revoked`, as
+    /// [`RecordHandler::revoked`] would be; what is not passed before the future is dropped is
+    /// reported by the next [`Source::poll`]. The future is dropped when the engine is ready
+    /// again, and resolves only if the source can no longer be used. By default it does nothing.
+    ///
+    /// # Arguments
+    ///
+    /// * `revoked` - told which lanes the source no longer has, or had to give up in between.
+    fn stand_by<'a>(
+        &'a mut self,
+        revoked: &'a mut (dyn FnMut(&[u32]) + Send),
+    ) -> BoxFuture<'a, Error> {
+        let _ = revoked;
         Box::pin(std::future::pending())
     }
 }
