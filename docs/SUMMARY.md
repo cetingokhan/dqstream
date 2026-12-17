@@ -4,6 +4,7 @@
 
 # User guide
 
+- [Terms](glossary.md)
 - [Result and configuration contracts](contracts.md)
 - [Benchmarks](benchmarks.md)
 
