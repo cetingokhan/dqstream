@@ -111,7 +111,7 @@ Measured on 2026-12-17, see [benchmarks](benchmarks.md).
 - [x] Containerized development and test environment (`./dqdev`)
 - [x] Extension model written down and enforced (`cargo xtask arch`, dependency bans, start-up refusal)
 - [x] Project standards in one place, with Apache Magpie configuration
-- [ ] Adopt Apache Magpie (maintainer runs its setup)
+- [x] Adopt Apache Magpie (maintainer runs its setup)
 
 ### M1 - Thin end-to-end slice
 - [x] Define the public contracts: result message schema, configuration version ([contracts](contracts.md))
