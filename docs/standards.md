@@ -67,6 +67,7 @@ Changing this rule needs an issue and the agreement of the maintainers first.
 | Every public item is documented | CI (`clippy`, `missing_docs`) |
 | Doc comments have no broken references, and their examples compile | CI (`doc`, `test`) |
 | What the documentation says is what the code does | review |
+| A word DQStream uses in its own sense is in [Terms](glossary.md), added by the change that introduces it | review |
 
 ## Behavior
 

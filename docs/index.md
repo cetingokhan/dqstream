@@ -14,5 +14,6 @@ you can rely on, and the [project plan](projectplan.en.md) where it is going.
 | Read from and write to Kafka | [Kafka provider](../providers/kafka/docs/index.md) |
 | Use files and the built-in checks | [Standard provider](../providers/standard/docs/index.md) |
 | Use its results | [Result and configuration contracts](contracts.md) |
+| Know what a word means here, such as lane | [Terms](glossary.md) |
 | Add a check or a provider | [Writing a check or a provider](writing-a-check.md) |
 | Contribute | [Contributing](../CONTRIBUTING.md) and the [development guide](development.md) |

@@ -96,7 +96,8 @@ Each completed window produces one result per check on the sink topic, in the fo
 
 ### Windows
 
-Every partition has its own window. `processing` says when it closes; `window_size`,
+Every partition has its own window; results and code call it a [lane](docs/glossary.md).
+`processing` says when it closes; `window_size`,
 `window_duration` or both must be set.
 
 | Key | The window closes |

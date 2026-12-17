@@ -18,7 +18,7 @@ source:
 | `topic` | yes | The topic to read |
 | `group_id` | yes | The consumer group. Offsets are committed under this name |
 
-A partition is one lane, and the position of a record is its offset. A group that has no
+A partition is one [lane](../../../docs/glossary.md), and the position of a record is its offset. A group that has no
 committed offset starts at the earliest record of the topic.
 
 ## Output: `kafka`

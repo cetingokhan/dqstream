@@ -1,0 +1,58 @@
+# Terms
+
+Words that DQStream uses in a particular sense, in its configuration, its results and its code.
+
+## Reading and writing
+
+| Term | Meaning |
+|---|---|
+| Pipeline | One configured route: a source, the fields to check, the window and a sink. Pipelines run independently of each other |
+| Source | Reads records from a stream, such as a Kafka topic or a file |
+| Sink, output | Where results go. The pipeline file says `sink`; the code and the provider documentation call the component an output |
+| Record | One message of the stream: its bytes, its lane, its position and, if the source has one, its time |
+| Stream | What a source reads, as results report it: the topic, or the file |
+| Lane | An ordered part of a stream that is read and checked on its own. In Kafka it is a **partition**; a file is a single lane |
+| Position | The number of a record within its lane. It only grows, and records can be read again from it. In Kafka it is the offset, in a file the line number counted from 0 |
+| Commit | Telling the source that everything up to a position is done. It happens only after the results are published |
+
+**Why lane and not partition?** The engine is not tied to Kafka. All it needs from a source is an
+ordered part with growing positions that can be read again, and systems name that differently. A
+word of its own keeps one broker's vocabulary out of the interfaces and the results.
+
+Positions of different lanes cannot be compared with each other.
+
+## Checking
+
+| Term | Meaning |
+|---|---|
+| Target | A field that is checked, with the rule that finds it and its checks |
+| Extraction | Taking the field out of a record. `json_root` is a path from the root of a JSON record, such as `$.payload.amount` |
+| Missing, null, composite | The record has no such field; the field holds `null`; the field holds an object or a list where a value was expected |
+| Malformed record | A record that could not be read, such as one that is not valid JSON. It is counted, not checked |
+| Check | A rule that looks at the values of one field in one window and decides. It keeps a summary, never the records |
+| Kind | The name a provider registers a component under, such as `kafka` or `null_ratio` |
+| Check name | What tells the checks of one field apart. It is the kind unless the configuration says otherwise |
+| Window | The records of one lane that are judged together. Every lane has its own, so `window_size` is a number of records per lane |
+| Close reason | Why a window ended: `count`, `duration` (by record time) or `idle` (nothing arrived, by the clock) |
+
+## Results
+
+| Term | Meaning |
+|---|---|
+| Result | What one check decided about one field in one window; see the [contract](contracts.md#result-message) |
+| Status | `passed`, `failed`, or `error` when the check could not decide |
+| Severity | How much the result matters: `info`, `warning` or `critical` |
+| Observed, threshold | The measured value, and the limit it was compared with |
+| Result ID | The same for the same window and check, so that a result delivered twice can be [recognized](contracts.md#result-id) |
+| At-least-once | After a crash or restart a result can be written again, but none is left out |
+
+## Extending
+
+| Term | Meaning |
+|---|---|
+| Provider | A crate that adds components. It is compiled into the binary, never loaded at run time ([why](standards.md#extension-model)) |
+| Component | Something a provider adds: a source, a check, an output, a notifier or telemetry |
+| Engine | The part that runs pipelines. It knows the interfaces, not the providers |
+| Stand by | What a source does while results cannot be published: stay connected without handing out records |
+| Notifier, alert | An interface for telling people about repeated failures. **The engine does not use it yet** |
+| Telemetry, engine event | An interface for metrics about the engine. **The engine does not use it yet** |
