@@ -97,7 +97,9 @@ pipelines:
         wait_for(|| self.results().len() == records as usize / 10);
         drop(running);
         let results = by_id(&self.results());
-        for file in ["in.ndjson", "out.ndjson", "position"] {
+        // The kill can come between staging a position and renaming it, which leaves the
+        // staged file behind.
+        for file in ["in.ndjson", "out.ndjson", "position", "position.tmp"] {
             let _ = fs::remove_file(self.path(file));
         }
         results
