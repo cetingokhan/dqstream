@@ -1,45 +1,145 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
-//! The records of the reference load.
+//! The records of the reference load, and which of their values are null.
+//!
+//! Record `n` of a lane is one of [`TEMPLATES`] prepared records, chosen by `n` and the lane, so
+//! its bytes and its nulls are known without keeping what was sent.
 
 /// Size of every record.
 pub(crate) const RECORD_BYTES: usize = 1024;
 
-/// The five fields that are checked, as `json_root` rules.
-pub(crate) const FIELDS: [(&str, &str); 5] = [
-    ("amount", "$.payload.amount"),
-    ("price", "$.payload.price"),
-    ("currency", "$.payload.currency"),
-    ("segment", "$.payload.segment"),
-    ("items", "$.payload.items"),
-];
+/// Names of the first fields; further ones are called `field05`, `field06` and so on.
+const NAMES: [&str; 5] = ["amount", "price", "currency", "segment", "items"];
 
-/// A thousand different records; one value in twenty is null. Some fields come after the
-/// padding, so that the whole record has to be read.
-pub(crate) fn sample() -> Vec<Vec<u8>> {
-    (0..1000_u32)
-        .map(|i| {
-            let or_null = |salt: u32, value: String| {
-                if (i + salt).is_multiple_of(20) {
-                    "null".to_string()
-                } else {
-                    value
-                }
-            };
-            let head = format!(
-                r#"{{"id":"order-{i:06}","payload":{{"amount":{},"price":{},"pad":""#,
-                or_null(0, format!("{}.25", i * 7)),
-                or_null(3, format!("{}.5", i % 500)),
-            );
-            let tail = format!(
-                r#"","currency":{},"segment":{},"items":{}}}}}"#,
-                or_null(5, r#""EUR""#.to_string()),
-                or_null(7, r#""standard""#.to_string()),
-                or_null(11, (i % 20).to_string()),
-            );
-            let pad = "x".repeat(RECORD_BYTES - head.len() - tail.len());
-            format!("{head}{pad}{tail}").into_bytes()
-        })
-        .collect()
+/// Prepared records; a multiple of [`NULL_EVERY`], so that the nulls go on evenly.
+const TEMPLATES: u64 = 1000;
+/// One value in this many is null.
+const NULL_EVERY: u64 = 20;
+/// How far the templates of neighboring lanes are apart.
+const LANE_SHIFT: u64 = 13;
+
+/// The name of a field.
+///
+/// # Arguments
+///
+/// * `field` - its number, from 0.
+pub(crate) fn field_name(field: usize) -> String {
+    NAMES
+        .get(field)
+        .map_or_else(|| format!("field{field:02}"), |name| (*name).to_string())
+}
+
+/// The template a record of a lane is made from, counted on without wrapping.
+///
+/// # Arguments
+///
+/// * `lane` - the lane of the record, counted over all topics.
+/// * `number` - the record's position in the lane.
+fn template(lane: u64, number: u64) -> u64 {
+    number + lane * LANE_SHIFT
+}
+
+/// Where the nulls of a field start, so that fields are not null in the same records.
+///
+/// # Arguments
+///
+/// * `field` - its number, from 0.
+fn salt(field: usize) -> u64 {
+    (field as u64 * 3) % NULL_EVERY
+}
+
+/// How many of a lane's records from `first` to `last`, both included, hold null in a field.
+///
+/// # Arguments
+///
+/// * `lane` - the lane, counted over all topics.
+/// * `field` - number of the field.
+/// * `first` - position of the first record.
+/// * `last` - position of the last record, at least `first`.
+pub(crate) fn nulls(lane: u64, field: usize, first: u64, last: u64) -> u64 {
+    let from = template(lane, first) + salt(field);
+    let to = template(lane, last) + salt(field);
+    to / NULL_EVERY + 1 - from.div_ceil(NULL_EVERY)
+}
+
+/// The prepared records.
+#[derive(Debug)]
+pub(crate) struct Records {
+    /// One payload per template.
+    payloads: Vec<Vec<u8>>,
+}
+
+impl Records {
+    /// Prepares records with `fields` checked fields. The padding comes before all but the first
+    /// two, so that the whole record has to be read.
+    ///
+    /// # Arguments
+    ///
+    /// * `fields` - how many fields the records have, at least 2.
+    pub(crate) fn new(fields: usize) -> Self {
+        let payloads = (0..TEMPLATES)
+            .map(|template| {
+                let pair = |field: usize| {
+                    let value = if (template + salt(field)).is_multiple_of(NULL_EVERY) {
+                        "null".to_string()
+                    } else if field == 2 || field == 3 {
+                        r#""standard""#.to_string()
+                    } else {
+                        format!("{}.25", template % 500)
+                    };
+                    format!(r#""{}":{value}"#, field_name(field))
+                };
+                let head = format!(
+                    r#"{{"id":"order-{template:06}","payload":{{{},{},"pad":""#,
+                    pair(0),
+                    pair(1)
+                );
+                let rest: Vec<String> = (2..fields).map(pair).collect();
+                let tail = format!(r#"",{}}}}}"#, rest.join(","));
+                let pad = "x".repeat(RECORD_BYTES.saturating_sub(head.len() + tail.len()));
+                format!("{head}{pad}{tail}").into_bytes()
+            })
+            .collect();
+        Self { payloads }
+    }
+
+    /// The bytes of a record.
+    ///
+    /// # Arguments
+    ///
+    /// * `lane` - the lane, counted over all topics.
+    /// * `number` - the record's position in the lane.
+    pub(crate) fn payload(&self, lane: u64, number: u64) -> &[u8] {
+        let index = usize::try_from(template(lane, number) % TEMPLATES).unwrap_or(0);
+        &self.payloads[index]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RECORD_BYTES, Records, field_name, nulls};
+
+    #[test]
+    fn counts_the_nulls_that_the_records_hold() {
+        let records = Records::new(20);
+        for (lane, field, first, last) in [(0, 0, 0, 999), (1, 4, 7, 7), (95, 19, 990, 2_500)] {
+            let name = field_name(field);
+            let counted = (first..=last)
+                .filter(|&number| {
+                    let record: serde_json::Value =
+                        serde_json::from_slice(records.payload(lane, number)).expect("JSON");
+                    record["payload"][&name].is_null()
+                })
+                .count();
+            assert_eq!(nulls(lane, field, first, last), counted as u64);
+        }
+    }
+
+    #[test]
+    fn records_have_the_reference_size() {
+        for fields in [5, 20] {
+            assert_eq!(Records::new(fields).payload(2, 3).len(), RECORD_BYTES);
+        }
+    }
 }

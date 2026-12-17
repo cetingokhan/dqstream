@@ -9,8 +9,12 @@ use anyhow::{Result, ensure};
 use dqstream_processor::{CheckSpec, Processor, TargetSpec, WindowLimits};
 use dqstream_provider_standard::StandardProvider;
 use dqstream_sdk::{Provider, Record, RecordHandler, Registry, Settings};
+use serde_json::{Value, json};
 
-use crate::records::{self, FIELDS, RECORD_BYTES};
+use crate::records::{RECORD_BYTES, Records, field_name};
+
+/// Checked fields of each record.
+const FIELDS: usize = 5;
 
 /// Records of each run.
 const RECORDS: u32 = 3_000_000;
@@ -18,19 +22,19 @@ const RECORDS: u32 = 3_000_000;
 const RUNS: usize = 5;
 
 /// Measures extraction and checks, and prints the time per record.
-pub(crate) fn run() -> Result<()> {
-    let sample = records::sample();
+pub(crate) fn run() -> Result<Value> {
+    let records = Records::new(FIELDS);
     let mut nanos = Vec::with_capacity(RUNS);
     for _ in 0..RUNS {
         let mut processor = processor()?;
         let mut windows = 0;
         let start = Instant::now();
-        for (number, payload) in (0..RECORDS).zip(sample.iter().cycle()) {
+        for number in 0..RECORDS {
             processor.record(Record {
                 lane: number % 3,
                 position: u128::from(number),
                 timestamp_ms: Some(i64::from(number)),
-                payload: black_box(payload),
+                payload: black_box(records.payload(0, u64::from(number))),
             });
             if number % 1000 == 999 {
                 windows += black_box(processor.take_closed()).len();
@@ -45,8 +49,7 @@ pub(crate) fn run() -> Result<()> {
     nanos.sort_by(f64::total_cmp);
     let median = nanos[RUNS / 2];
     println!(
-        "core: {RECORD_BYTES} B records, {} fields, window 1000, one thread, median of {RUNS} runs",
-        FIELDS.len()
+        "core: {RECORD_BYTES} B records, {FIELDS} fields, window 1000, one thread, median of {RUNS} runs"
     );
     println!(
         "  {median:.0} ns per record, {:.0} records per second (runs: {:.0} to {:.0} ns)",
@@ -54,7 +57,9 @@ pub(crate) fn run() -> Result<()> {
         nanos[0],
         nanos[RUNS - 1]
     );
-    Ok(())
+    Ok(json!({
+        "nanoseconds_per_record": { "median": median, "low": nanos[0], "high": nanos[RUNS - 1] },
+    }))
 }
 
 /// A processor with a `null_ratio` check on each field, as the engine would build it.
@@ -62,13 +67,13 @@ fn processor() -> Result<Processor> {
     let mut registry = Registry::default();
     StandardProvider.register(&mut registry)?;
     let registry = Arc::new(registry);
-    let targets = FIELDS
-        .iter()
-        .map(|(field, path)| {
+    let targets = (0..FIELDS)
+        .map(field_name)
+        .map(|field| {
             let registry = Arc::clone(&registry);
             TargetSpec {
-                field: (*field).into(),
-                path: (*path).into(),
+                path: format!("$.payload.{field}"),
+                field,
                 checks: vec![CheckSpec {
                     name: "null_ratio".into(),
                     kind: "null_ratio".into(),

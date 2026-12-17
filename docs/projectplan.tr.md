@@ -95,8 +95,8 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 
 | Hedef | Durum |
 |---|---|
-| En yüksek bellek kullanımı (RSS) 100 MB'ın altında | Doğrulandı: Linux'ta referans yükte 11 MiB, birikmiş veriyi işlerken 37 MiB |
-| Pencere boyutu 100 kat büyüdüğünde bellek sabit kalır | Doğrulandı |
+| En yüksek bellek kullanımı (RSS) 100 MB'ın altında | Doğrulandı: Linux'ta referans yükte 16 MiB, birikmiş veriyi işlerken 40 MiB |
+| Pencere boyutu 100 kat büyüdüğünde bellek sabit kalır | Doğrulandı: 1.000 kayıtlık pencerede 17 MiB, 1.000.000'da 12 MiB |
 | Sonuçlar kullanılan donanımla birlikte yayınlanır | Yapıldı |
 | Ayarlanabilir bellek bütçesi | Yapılmadı; M2'ye taşındı |
 | CI'da bellek regresyon kontrolü | Yapılmadı; M2'ye taşındı |
@@ -159,7 +159,7 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 - [ ] Builder imajı: provider listesi girer, onları içeren imaj çıkar
 - [ ] Yayınlanmış container imajı ve binary'ler
 - [ ] 10 dakikalık başlangıç rehberi
-- [ ] Yayınlanmış benchmark sonuçları
+- [x] Yayınlanmış benchmark sonuçları
 - [x] Yazılı sürüm çıkarma süreci
 
 ### v0.1 sonrası

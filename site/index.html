@@ -19,6 +19,7 @@
   <nav aria-label="Main">
     <a href="#how">How it works</a>
     <a href="#why">Why DQStream</a>
+    <a href="#measured">Benchmarks</a>
     <a href="#contribute">Get involved</a>
     <a href="https://github.com/cetingokhan/dqstream">GitHub</a>
   </nav>
@@ -69,6 +70,32 @@
     <li><h3>Private</h3><p>Results carry measurements, never the content of your records.</p></li>
     <li><h3>Extensible</h3><p>New sources and checks can be added without changing the core.</p></li>
   </ul>
+</section>
+
+<section class="wrap measured" id="measured">
+  <h2>Measured</h2>
+  <p>With one <code>null_ratio</code> check on each of 5 fields of 1 KiB records, 3 partitions and
+  windows of 1,000 records:</p>
+  <ul class="figures">
+    <li><strong>646,000</strong><span>records per second sustained by one pipeline, using 0.76 of a
+    core and 42 MiB</span></li>
+    <li><strong>13 ms</strong><span>median latency at 100,000 records per second; 19 ms at the 99th
+    percentile</span></li>
+    <li><strong>16 MiB</strong><span>peak memory at 100,000 records per second</span></li>
+  </ul>
+  <p class="fine">Measured on 17 December 2026 on one Apple M2 Pro, with the broker and the load
+  generator on the same machine in Docker: no network, no TLS. At the highest rate, the 99th
+  percentile of latency was 844 ms (148 ms to 1.8 s over five runs). Every window was checked
+  against what was sent.</p>
+  <p class="fine">The method follows Karimov et al.,
+  <a href="https://arxiv.org/abs/1802.08496">Benchmarking Distributed Stream Data Processing
+  Systems</a> (ICDE 2018), and takes its data quality side from Papastergios and Gounaris,
+  <a href="https://arxiv.org/abs/2506.06147">Stream DaQ: Stream-First Data Quality Monitoring</a>
+  (2025). The workload is our own, so these figures are not comparable with those in the
+  papers.</p>
+  <p class="actions">
+    <a class="button" href="docs/benchmarks.html">All results and how to repeat them</a>
+  </p>
 </section>
 
 <section class="wrap contribute" id="contribute">

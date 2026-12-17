@@ -172,6 +172,15 @@ h3 { font-size: 1.05rem; margin-bottom: 8px; }
 .cards li { padding: 22px; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); }
 .steps p, .cards p { margin: 0; color: var(--muted); }
 
+.measured { border-top: 1px solid var(--line); }
+.measured p { margin: 0; color: var(--muted); max-width: 46em; }
+.measured .actions { margin-top: 24px; }
+.figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 24px 0; padding: 0; list-style: none; }
+.figures li { padding: 22px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.figures strong { display: block; font-size: 2rem; line-height: 1.15; letter-spacing: -0.02em; }
+.figures span { display: block; margin-top: 8px; color: var(--muted); }
+.measured p.fine { margin-top: 12px; font-size: 0.9rem; }
+
 .contribute { border-top: 1px solid var(--line); }
 .contribute p { margin: 0; color: var(--muted); }
 .contribute .actions { margin-top: 24px; }
@@ -182,7 +191,7 @@ footer p { margin: 0; }
 @media (max-width: 720px) {
   section { padding-block: 40px; }
   .hero { padding-block: 32px 40px; }
-  .steps, .cards { grid-template-columns: minmax(0, 1fr); }
+  .steps, .cards, .figures { grid-template-columns: minmax(0, 1fr); }
   .stream { padding: 12px; }
   .lane { gap: 8px; }
   .lane ol { gap: 2px; }
