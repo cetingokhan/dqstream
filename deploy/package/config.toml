@@ -1,0 +1,4 @@
+# Settings of the dqstream process. See docs/running.md in the repository.
+pipelines_path = "/etc/dqstream/pipelines.yaml"
+# Health probes: /livez and /readyz. Remove the line to open no port.
+health_address = "127.0.0.1:9000"

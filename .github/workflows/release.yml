@@ -1,0 +1,110 @@
+name: Release
+
+# Publishes a release. A maintainer starts it by hand on main, and nothing else does: merging
+# publishes nothing. See docs/releasing.md.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, as in Cargo.toml, without a v
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  ready:
+    name: ready to release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - name: Releases are made from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::start this workflow on main"
+          exit 1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0 # the tags
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+      - name: The version is prepared and not released yet
+        run: cargo xtask release verify "$VERSION"
+      - name: CI passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for check in "architecture, format, lint, unit tests" "integration tests" "licenses and advisories"; do
+            conclusion=$(gh api --method GET "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
+              -f check_name="$check" --jq '.check_runs[0].conclusion')
+            if [ "$conclusion" != success ]; then
+              echo "::error::'$check' has not passed on $GITHUB_SHA"
+              exit 1
+            fi
+          done
+
+  package:
+    needs: ready
+    uses: ./.github/workflows/package.yml
+
+  publish:
+    name: publish
+    needs: package
+    runs-on: ubuntu-latest
+    # A maintainer can require an approval for this environment in the repository settings.
+    environment: release
+    permissions:
+      contents: write # the tag and the GitHub release
+      packages: write # the image
+      id-token: write # signing the provenance
+      attestations: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - name: Push the image
+        id: image
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          for arch in amd64 arm64; do
+            gunzip -c "dist/image-$arch.tar.gz" | docker load
+            docker tag "dqstream:$arch" "$IMAGE:$VERSION-$arch"
+            docker push "$IMAGE:$VERSION-$arch"
+          done
+          docker buildx imagetools create --tag "$IMAGE:$VERSION" --tag "$IMAGE:${VERSION%.*}" \
+            "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
+          digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{.Manifest.Digest}}')
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
+      - name: Checksums of the archives
+        run: cd dist && sha256sum dqstream-*.tar.gz >SHA256SUMS
+      - name: Provenance of the archives
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/dqstream-*.tar.gz
+      - name: Provenance of the image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+      - name: Tag and publish the release
+        run: |
+          cargo xtask release notes "$VERSION" >notes.md
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "DQStream $VERSION" \
+            --notes-file notes.md dist/dqstream-*.tar.gz dist/SHA256SUMS

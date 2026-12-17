@@ -1,0 +1,52 @@
+name: Package
+
+# Builds what a release would publish, and tries it. Publishes nothing: see release.yml.
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - about.toml
+      - deploy/**
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/package.yml
+      - .github/workflows/release.yml
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: package ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Build the image
+        run: docker build --tag "dqstream:$ARCH" .
+      - name: Try the image
+        run: sh deploy/smoke-test.sh "dqstream:$ARCH"
+      - name: Pack the archive and the image
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[workspace.dependencies\]/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          name="dqstream-$version-linux-$ARCH"
+          docker build --target package --output "type=local,dest=out/$name" .
+          mkdir dist
+          tar -C out -czf "dist/$name.tar.gz" "$name"
+          docker save "dqstream:$ARCH" | gzip >"dist/image-$ARCH.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ matrix.arch }}
+          path: dist/
+          retention-days: 5

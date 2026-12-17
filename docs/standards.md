@@ -136,6 +136,16 @@ security advisories.
 - You are responsible for every line you submit, including code written with AI tools,
   and you must be able to explain it.
 
+## Releases
+
+| Rule | Enforced by |
+|---|---|
+| Only the Release workflow publishes, and only a maintainer starts it; merging publishes nothing | [release.yml](../.github/workflows/release.yml) |
+| A released version has a changelog entry and is the version in `Cargo.toml` | Release workflow |
+| What is published was built and tried by the same run | Release workflow |
+
+The steps are in [releasing](releasing.md).
+
 ## Language
 
 Code, comments, documentation, issues and pull requests are in English.
