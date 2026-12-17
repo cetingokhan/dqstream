@@ -140,7 +140,7 @@ Measured on 2026-12-17, see [benchmarks](benchmarks.md).
 - [ ] HTTP output and notifier, so a separate container can receive results and alerts
 - [ ] Provider conformance tests
 - [ ] Replace the deprecated `serde_yaml`
-- [ ] Property tests for the statistics, fuzzing for the parsers
+- [x] Property tests for the statistics, fuzzing for the parsers
 - [ ] `StateStore` and consecutive-window alerting
 - [x] Restart and replay tests
 - [ ] A configurable memory budget, and a memory regression check in CI

@@ -88,6 +88,49 @@ python3 -m http.server --bind 127.0.0.1 --directory target/site
 
 Examples: `providers/kafka/tests/kafka_source.rs` and `bin/dqstream/tests/engine.rs`.
 
+## Property tests and fuzzing
+
+A property test says what has to hold for any input and tries it on random ones, with
+[proptest](https://docs.rs/proptest). They run with the other tests:
+
+| File | What it holds |
+|---|---|
+| `providers/standard/tests/windows.rs` | Windows of several lanes, with rewinds, revocations and idle time |
+| `providers/standard/tests/ratios.rs` | The ratios and violation counts of the built-in checks |
+| `core/processor/tests/extraction.rs` | Field extraction finds what a document tree holds |
+| `bin/dqstream/tests/configuration_properties.rs` | A damaged pipeline file is accepted or refused, without a panic |
+
+A failing property prints the smallest input it found, and notes the case in a
+`.proptest-regressions` file beside the test, which later runs try first; commit it with the fix.
+To try more cases than usual, in `./dqdev shell` or with your own Rust:
+
+```bash
+PROPTEST_CASES=100000 cargo test --release -p dqstream_provider_standard --test windows
+```
+
+Fuzzing also tries random inputs, steered towards code that was not reached yet, for as long as
+it is left running. The targets are in `fuzz/`, outside the workspace:
+
+| Target | Input |
+|---|---|
+| `extraction` | The payload of a record |
+| `configuration` | A pipeline file; sources and sinks open nothing |
+
+```bash
+fuzz/run.sh extraction -max_total_time=300
+```
+
+The script works with the pinned toolchain and needs a C++ compiler, which the dev container has.
+It runs without sanitizers, which need a nightly toolchain. Options after the target are those of
+[libFuzzer](https://llvm.org/docs/LibFuzzer.html#options). The `configuration` target writes a
+file for every input, which makes it many times slower on macOS than in the dev container.
+
+What a target checks is in `fuzz/harness/`. The tests of the workspace compile and run the same
+code on the seeds in `fuzz/seeds/`; the targets themselves are built only by the script. An input
+that fails is written to `fuzz/artifacts/`. Copy it to `fuzz/seeds/<target>/` and the tests fail
+on it too, and keep it fixed afterwards. There, the name of a pipeline file starts with `valid-`
+if the engine has to accept it.
+
 ## Troubleshooting
 
 | Symptom | Fix |

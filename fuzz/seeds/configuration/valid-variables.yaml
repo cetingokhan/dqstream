@@ -1,0 +1,14 @@
+version: 1
+pipelines:
+  - name: secured
+    source: &broker { kind: kafka, connection: "${BROKER}", topic: orders, group_id: "a-$${literal}" }
+    sink: *broker
+    processing: { window_size: 500, window_duration: 1h 30m }
+    targets:
+      - field: id
+        extract: { mode: json_root, rule: $.id }
+        checks: &checks
+          - { kind: duplicate_ratio, config: { max_duplicate_ratio: 0 } }
+      - field: key
+        extract: { mode: json_root, rule: $.key }
+        checks: *checks
