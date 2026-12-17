@@ -85,6 +85,47 @@ pub struct Records {
     pub malformed: u64,
 }
 
+/// The records of a window that broke the rule of a check.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Violations {
+    /// How many records broke the rule, at least 1.
+    pub count: u64,
+    /// The first of them, in the order they were read, up to the configured limit. Shorter than
+    /// `count` when the limit was reached, and empty when the limit is 0.
+    pub records: Vec<Violation>,
+}
+
+/// One record that broke the rule.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Violation {
+    /// Position of the record within the lane of the window.
+    #[serde(with = "position")]
+    pub position: u128,
+    /// The value of the field, only if the pipeline file asks for values. `None` also for a
+    /// record without the field, and for an object or a list, which are not kept. A field that
+    /// holds `null` is `Some` of a JSON null.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub value: Option<serde_json::Value>,
+    /// `value` is the beginning of a longer string.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+}
+
+/// Reads a value that is there, so that `null` is told apart from no value at all.
+///
+/// # Arguments
+///
+/// * `deserializer` - reads the value.
+fn present<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<serde_json::Value>, D::Error> {
+    serde_json::Value::deserialize(deserializer).map(Some)
+}
+
 /// The outcome of one check on one field over one window.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CheckResult {
@@ -110,6 +151,10 @@ pub struct CheckResult {
     pub threshold: Option<f64>,
     /// What happened to the records of the window.
     pub records: Records,
+    /// The records that broke the rule; `None` if the check reported none, either because none
+    /// did or because it judges no single record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub violations: Option<Violations>,
     /// One sentence for people; not to be parsed.
     pub message: String,
     /// Extra information; its content is not part of the contract.
@@ -147,7 +192,25 @@ mod position {
 
 #[cfg(test)]
 mod tests {
-    use super::{CheckResult, RESULT_SCHEMA_VERSION};
+    use super::{CheckResult, RESULT_SCHEMA_VERSION, Violation};
+
+    #[test]
+    fn a_null_value_is_told_apart_from_no_value() {
+        for (written, value) in [
+            (r#"{"position":"7"}"#, None),
+            (
+                r#"{"position":"7","value":null}"#,
+                Some(serde_json::Value::Null),
+            ),
+        ] {
+            let violation: Violation = serde_json::from_str(written).expect("a violation");
+            assert_eq!(violation.value, value);
+            assert_eq!(
+                serde_json::to_string(&violation).expect("serializable"),
+                written
+            );
+        }
+    }
 
     /// The examples of the contract must be exactly what the type reads and writes.
     #[test]

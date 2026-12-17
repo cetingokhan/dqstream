@@ -45,6 +45,34 @@ to exist. Relative paths are relative to the working directory. Environment vari
 file. `RUST_LOG` sets what is logged (`info` by default), and a `.env` file in the working
 directory is loaded at start.
 
+## Records that break a rule
+
+Some checks judge single records: for [`null_ratio`](../providers/standard/docs/index.md#check-null_ratio),
+a record whose field is missing or `null`. Their results count those records and name them by
+[position](glossary.md), as the [result contract](contracts.md#violations) describes. Each check
+of a pipeline can say how much:
+
+```yaml
+checks:
+  - kind: null_ratio
+    violations:
+      max_records: 20
+      include_values: false
+    config:
+      max_null_ratio: 0.05
+```
+
+| Key of `violations` | Default | Meaning |
+|---|---|---|
+| `max_records` | `100` | Most records a result lists, from 0 to 1000; further ones are only counted |
+| `include_values` | `false` | Whether the result carries what the field held in each listed record |
+
+With `include_values`, data of the records leaves the stream they are in: everyone who can read
+the results can read those values. Turn it on only if they may.
+
+A check of an open window keeps the listed records in memory, once per partition, so a high
+`max_records` costs memory and makes results larger.
+
 ## Secrets and variables
 
 In the settings of a `source` or a `sink`, `${NAME}` stands for the environment variable `NAME`:

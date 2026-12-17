@@ -13,12 +13,12 @@ use std::{
 };
 
 use dqstream_sdk::{
-    Check, CheckId, CheckResult, CloseReason, Error, RESULT_SCHEMA_VERSION, Record, RecordHandler,
-    Records, Value, Window,
+    Check, CheckId, CheckResult, CloseReason, Error, Observation, RESULT_SCHEMA_VERSION, Record,
+    RecordHandler, Records, Value, Window,
 };
 use sha2::{Digest, Sha256};
 
-use crate::Extractor;
+use crate::{Extractor, ViolationSettings, violations::Judge};
 
 /// Makes a fresh instance of a check; each lane needs its own.
 pub type CheckBuilder = Box<dyn Fn() -> Result<Box<dyn Check>, Error> + Send>;
@@ -29,6 +29,8 @@ pub struct CheckSpec {
     pub name: String,
     /// Kind of the check, as registered by its provider.
     pub kind: String,
+    /// What the results say about the records that break the rule.
+    pub violations: ViolationSettings,
     /// Makes an instance of the check.
     pub build: CheckBuilder,
 }
@@ -129,7 +131,7 @@ impl FieldCounts {
 /// The open window of one lane.
 struct Lane {
     /// The checks of all fields, in configuration order.
-    checks: Vec<Box<dyn Check>>,
+    checks: Vec<Judge>,
     /// One for each field.
     fields: Vec<FieldCounts>,
     /// Records so far, the malformed ones included.
@@ -194,7 +196,8 @@ impl Processor {
     ///
     /// Returns [`Error::Config`] for windows that would never close, a field without checks, a
     /// repeated field or check name, a name with control characters, a rule that cannot be
-    /// followed or settings a check refuses.
+    /// followed, a violation limit above [`MAX_VIOLATION_RECORDS`](crate::MAX_VIOLATION_RECORDS)
+    /// or settings a check refuses.
     pub fn new(
         pipeline: impl Into<String>,
         stream: impl Into<String>,
@@ -232,6 +235,12 @@ impl Processor {
             }
             for (j, check) in target.checks.iter().enumerate() {
                 usable_name("check", &check.name)?;
+                check.violations.validate().map_err(|e| {
+                    Error::Config(format!(
+                        "field '{}', check '{}': {e}",
+                        target.field, check.name
+                    ))
+                })?;
                 if target.checks[..j].iter().any(|c| c.name == check.name) {
                     return Err(Error::Config(format!(
                         "field '{}' has two checks named '{}'; give one a different name",
@@ -383,8 +392,9 @@ impl Processor {
             for (index, (target, counts)) in fields.enumerate() {
                 let value = self.extractor.value(index, record.payload);
                 counts.add(value);
+                let observation = Observation::new(record.position, value);
                 for check in checks.by_ref().take(target.checks.len()) {
-                    check.observe(value);
+                    check.observe(observation);
                 }
             }
         } else {
@@ -438,11 +448,11 @@ fn usable_name(what: &str, name: &str) -> Result<(), Error> {
 /// # Arguments
 ///
 /// * `targets` - the fields whose checks are built.
-fn build_checks(targets: &[TargetSpec]) -> Result<Vec<Box<dyn Check>>, Error> {
+fn build_checks(targets: &[TargetSpec]) -> Result<Vec<Judge>, Error> {
     targets
         .iter()
         .flat_map(|target| &target.checks)
-        .map(|check| (check.build)())
+        .map(|check| Ok(Judge::new((check.build)()?, check.violations)))
         .collect()
 }
 
@@ -493,7 +503,7 @@ fn close(
             "composite": counts.composite,
         });
         for (spec, check) in target.checks.iter().zip(checks.by_ref()) {
-            let mut outcome = check.finish();
+            let (mut outcome, violations) = check.finish();
             outcome
                 .details
                 .insert("extraction".into(), extraction.clone());
@@ -512,6 +522,7 @@ fn close(
                 observed: outcome.observed,
                 threshold: outcome.threshold,
                 records,
+                violations,
                 message: outcome.message,
                 details: outcome.details,
             });
@@ -563,10 +574,13 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use dqstream_sdk::{
-        Check, CheckResult, CloseReason, Outcome, Record, RecordHandler, Severity, Status, Value,
+        Check, CheckResult, CloseReason, Observation, Outcome, Record, RecordHandler,
+        RecordVerdict, Severity, Status, Value, Violation, Violations,
     };
 
-    use super::{CheckSpec, Processor, TargetSpec, WindowLimits, parse_duration};
+    use super::{
+        CheckSpec, Processor, TargetSpec, ViolationSettings, WindowLimits, parse_duration,
+    };
 
     fn counted(records: u64) -> WindowLimits {
         WindowLimits {
@@ -575,13 +589,18 @@ mod tests {
         }
     }
 
-    /// Counts the numbers it has seen.
+    /// Counts the numbers it has seen; anything else breaks its rule.
     #[derive(Default)]
     struct Numbers(u32);
 
     impl Check for Numbers {
-        fn observe(&mut self, value: Value<'_>) {
-            self.0 += u32::from(matches!(value, Value::Number(_)));
+        fn observe(&mut self, observation: Observation<'_>) -> RecordVerdict {
+            if matches!(observation.value, Value::Number(_)) {
+                self.0 += 1;
+                RecordVerdict::Pass
+            } else {
+                RecordVerdict::Violation
+            }
         }
 
         fn finish(&mut self) -> Outcome {
@@ -605,6 +624,7 @@ mod tests {
                 .map(|name| CheckSpec {
                     name: (*name).into(),
                     kind: "numbers".into(),
+                    violations: ViolationSettings::default(),
                     build: Box::new(|| Ok(Box::new(Numbers::default()))),
                 })
                 .collect(),
@@ -701,6 +721,99 @@ mod tests {
         let result = only_result(&mut processor);
         assert_eq!(result.window.first_position, 5);
         assert_eq!(result.observed, Some(3.0));
+    }
+
+    /// What a result lists when only positions are asked for.
+    fn listed(count: u64, positions: &[u128]) -> Violations {
+        Violations {
+            count,
+            records: positions
+                .iter()
+                .map(|&position| Violation {
+                    position,
+                    value: None,
+                    truncated: false,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn names_the_records_that_broke_the_rule_of_each_check() {
+        let mut targets = vec![target("a", &["all", "two"]), target("b", &["numbers"])];
+        targets[0].checks[1].violations.max_records = 2;
+        let mut processor =
+            Processor::new("p", "s", counted(4), targets).expect("a valid configuration");
+        for (position, payload) in (20..).zip([
+            r#"{"a":null,"b":1}"#,
+            r#"{"b":1}"#,
+            "not json",
+            r#"{"a":"x","b":1}"#,
+        ]) {
+            feed(&mut processor, 0, position, payload);
+        }
+        let violations: Vec<_> = processor
+            .take_closed()
+            .remove(0)
+            .results
+            .into_iter()
+            .map(|result| result.violations)
+            .collect();
+        // A malformed record is not judged, and records beyond the limit are only counted.
+        assert_eq!(
+            violations,
+            [
+                Some(listed(3, &[20, 21, 23])),
+                Some(listed(3, &[20, 21])),
+                None,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_window_keeps_no_violation_of_the_one_before_it_or_of_a_rewound_one() {
+        let mut processor = processor(3);
+        // The window closes, the next one is rewound after a record that broke the rule.
+        for position in 0..3 {
+            feed(&mut processor, 0, position, "{}");
+        }
+        assert_eq!(
+            only_result(&mut processor).violations,
+            Some(listed(3, &[0, 1, 2]))
+        );
+
+        feed(&mut processor, 0, 3, "{}");
+        for position in 3..6 {
+            let payload = if position == 4 {
+                "{}"
+            } else {
+                r#"{"amount":1}"#
+            };
+            feed(&mut processor, 0, position, payload);
+        }
+        assert_eq!(
+            only_result(&mut processor).violations,
+            Some(listed(1, &[4]))
+        );
+
+        for position in 6..9 {
+            feed(&mut processor, 0, position, r#"{"amount":1}"#);
+        }
+        assert_eq!(only_result(&mut processor).violations, None);
+    }
+
+    #[test]
+    fn refuses_a_violation_limit_that_could_make_a_result_too_large() {
+        let mut targets = vec![target("a", &["x"])];
+        targets[0].checks[0].violations.max_records = crate::MAX_VIOLATION_RECORDS + 1;
+        let error = Processor::new("p", "s", counted(1), targets)
+            .map(|_| ())
+            .expect_err("a refusal")
+            .to_string();
+        assert!(
+            error.contains("field 'a', check 'x'") && error.contains("max_records"),
+            "{error}"
+        );
     }
 
     #[test]

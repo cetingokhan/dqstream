@@ -3,9 +3,10 @@
 
 //! The share of records in which a field is missing or null.
 //!
-//! This is the reference check: a few counters, a verdict in `finish`, and no record kept.
+//! This is the reference check: a few counters, a verdict in `finish`, and no record kept. A
+//! record whose field is missing or null breaks its rule, and is reported as such.
 
-use dqstream_sdk::{Check, Error, Outcome, Severity, Status, Value};
+use dqstream_sdk::{Check, Error, Observation, Outcome, RecordVerdict, Severity, Status, Value};
 use serde::Deserialize;
 
 /// Settings of a `kind: null_ratio` check.
@@ -53,9 +54,14 @@ impl NullRatio {
 }
 
 impl Check for NullRatio {
-    fn observe(&mut self, value: Value<'_>) {
+    fn observe(&mut self, observation: Observation<'_>) -> RecordVerdict {
         self.seen += 1;
-        self.nulls += u64::from(matches!(value, Value::Missing | Value::Null));
+        if matches!(observation.value, Value::Missing | Value::Null) {
+            self.nulls += 1;
+            RecordVerdict::Violation
+        } else {
+            RecordVerdict::Pass
+        }
     }
 
     #[expect(
@@ -99,7 +105,7 @@ impl Check for NullRatio {
 
 #[cfg(test)]
 mod tests {
-    use dqstream_sdk::{Check, Status, Value};
+    use dqstream_sdk::{Check, Observation, RecordVerdict, Status, Value};
 
     use super::{NullRatio, NullRatioSettings};
 
@@ -108,8 +114,8 @@ mod tests {
     }
 
     fn verdict(check: &mut NullRatio, values: &[Value<'_>]) -> (Status, Option<f64>) {
-        for value in values {
-            check.observe(*value);
+        for (position, value) in (0..).zip(values) {
+            check.observe(Observation::new(position, *value));
         }
         let outcome = check.finish();
         (outcome.status, outcome.observed)
@@ -134,6 +140,25 @@ mod tests {
             verdict(&mut check, &[Value::Missing, Value::Null, one]),
             (Status::Failed, Some(2.0 / 3.0))
         );
+    }
+
+    #[test]
+    fn a_record_without_the_field_or_with_null_breaks_the_rule() {
+        let mut check = check(1.0);
+        for (value, verdict) in [
+            (Value::Missing, RecordVerdict::Violation),
+            (Value::Null, RecordVerdict::Violation),
+            (Value::Text(""), RecordVerdict::Pass),
+            (Value::Number(0.0), RecordVerdict::Pass),
+            (Value::Bool(false), RecordVerdict::Pass),
+            (Value::Composite, RecordVerdict::Pass),
+        ] {
+            assert_eq!(
+                check.observe(Observation::new(0, value)),
+                verdict,
+                "{value:?}"
+            );
+        }
     }
 
     #[test]

@@ -25,6 +25,7 @@ One JSON object per check, per field, per window, described by
 | `severity` | `info`, `warning` or `critical` |
 | `observed`, `threshold` | The measured value and the limit, when the check has them |
 | `records.evaluated`, `malformed` | Records the check looked at, and records that could not be read |
+| `violations` | Optional: the [records that broke the rule](#violations) of the check |
 | `message` | One sentence for people; do not parse it |
 | `details` | Extra information of the check; its content is not part of the contract |
 
@@ -33,7 +34,30 @@ window lacked the field (`missing`), held `null`, or held an object or array (`c
 
 Positions are strings because some brokers use numbers that JSON cannot hold exactly.
 The Kafka output uses `pipeline/lane` as the message key, so the results of a partition stay in order.
-A result never contains record payloads or field values.
+A result never contains record payloads, and contains field values only if the pipeline file
+[asks for them](running.md#records-that-break-a-rule).
+
+### Violations
+
+Some checks judge single records as well as the window: for `null_ratio`, a record whose field is
+missing or `null` breaks the rule. Their results say which records did, whatever the `status` of
+the window.
+
+| Field | Meaning |
+|---|---|
+| `violations.count` | How many records of the window broke the rule, at least 1 |
+| `violations.records` | The first of them in reading order, up to the configured limit; shorter than `count` when the limit was reached |
+| `violations.records[].position` | Position of the record, in the lane of the window |
+| `violations.records[].value` | Only if values are asked for: what the field held |
+| `violations.records[].truncated` | `true` when `value` is the beginning of a longer string; absent otherwise |
+
+`violations` is absent when the check reported no record: none broke its rule, or the check does
+not judge single records. Records counted in `records.malformed` are not judged.
+
+`value` is a JSON string, number, boolean or `null`. It is absent, also when values are asked for,
+if the record had no such field or held an object or an array. A string is cut to at most 128
+bytes of UTF-8. A number is the double precision value the check saw, so a whole number beyond
+2^53 is rounded.
 
 ### Examples
 
@@ -59,6 +83,10 @@ A result never contains record payloads or field values.
   "observed": 0.01,
   "threshold": 0.05,
   "records": { "evaluated": 1000, "malformed": 0 },
+  "violations": {
+    "count": 10,
+    "records": [{ "position": "1017" }, { "position": "1102" }, { "position": "1256" }]
+  },
   "message": "null ratio 0.01 is within 0.05"
 }
 ```
@@ -85,6 +113,10 @@ A result never contains record payloads or field values.
   "observed": 0.12,
   "threshold": 0.05,
   "records": { "evaluated": 998, "malformed": 2 },
+  "violations": {
+    "count": 120,
+    "records": [{ "position": "2003", "value": null }, { "position": "2011" }]
+  },
   "message": "null ratio 0.12 is above 0.05"
 }
 ```
@@ -114,6 +146,10 @@ A result never contains record payloads or field values.
   "message": "no record in the window could be read"
 }
 ```
+
+The first example lists three of its ten records, as with `max_records: 3`. The second asks for
+values with `max_records: 2`: the field of the record at 2003 held `null`, and the record at 2011
+did not have it.
 
 ### Result ID
 

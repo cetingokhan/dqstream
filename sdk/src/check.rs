@@ -23,6 +23,42 @@ pub enum Value<'a> {
     Composite,
 }
 
+/// What a check is given of one record.
+///
+/// It is lent for one call of [`Check::observe`]. Outside this crate it is built with
+/// [`Observation::new`], so that it can gain fields without breaking a check.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct Observation<'a> {
+    /// Position of the record within its lane, as [`Record::position`](crate::Record) has it.
+    pub position: u128,
+    /// The configured field of the record.
+    pub value: Value<'a>,
+}
+
+impl<'a> Observation<'a> {
+    /// What the engine hands to a check; for the tests of a check.
+    ///
+    /// # Arguments
+    ///
+    /// * `position` - position of the record within its lane.
+    /// * `value` - the configured field of the record.
+    #[must_use]
+    pub fn new(position: u128, value: Value<'a>) -> Self {
+        Self { position, value }
+    }
+}
+
+/// Whether one record keeps the rule of a check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordVerdict {
+    /// Nothing to report. Also the answer of a check that judges no single record.
+    Pass,
+    /// The record breaks the rule. The result of the window counts it, and names it by its
+    /// position while the configured limit is not reached.
+    Violation,
+}
+
 /// What a check decided about one window.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outcome {
@@ -42,12 +78,15 @@ pub struct Outcome {
 
 /// A data quality check. It keeps a bounded summary of a window, never the records.
 pub trait Check: Send {
-    /// Adds one value to the current window.
+    /// Adds one record to the current window and says whether it breaks the rule.
+    ///
+    /// The engine keeps what is reported: how many records, their positions and, if the user
+    /// asks for it, their values. A check does not keep them itself.
     ///
     /// # Arguments
     ///
-    /// * `value` - the configured field of one record.
-    fn observe(&mut self, value: Value<'_>);
+    /// * `observation` - the position of one record and its configured field.
+    fn observe(&mut self, observation: Observation<'_>) -> RecordVerdict;
 
     /// Returns the verdict for the window and starts the next one.
     fn finish(&mut self) -> Outcome;

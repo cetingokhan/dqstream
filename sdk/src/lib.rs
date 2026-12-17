@@ -14,12 +14,13 @@ mod registry;
 mod result;
 mod source;
 
-pub use check::{Check, Outcome, Value};
+pub use check::{Check, Observation, Outcome, RecordVerdict, Value};
 pub use error::Error;
 pub use output::{Alert, EngineEvent, Notifier, Output, Telemetry};
 pub use registry::{Factory, Provider, Registry, Settings};
 pub use result::{
-    CheckId, CheckResult, CloseReason, RESULT_SCHEMA_VERSION, Records, Severity, Status, Window,
+    CheckId, CheckResult, CloseReason, RESULT_SCHEMA_VERSION, Records, Severity, Status, Violation,
+    Violations, Window,
 };
 pub use source::{Record, RecordHandler, Source};
 

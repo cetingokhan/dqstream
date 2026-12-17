@@ -52,6 +52,10 @@ checks:
 |---|---|---|
 | `max_null_ratio` | yes | The largest share that still passes, from 0 to 1 |
 
+A record in which the field is missing or null breaks the rule of this check. The result counts
+those records and names them by position, also when the window passes; see
+[records that break a rule](../../../docs/running.md#records-that-break-a-rule).
+
 | Status | Severity | When |
 |---|---|---|
 | `passed` | `info` | The share is at most `max_null_ratio` |
@@ -66,4 +70,6 @@ checks:
   removed before the next one is written. A file that does not end with a newline and is not a
   results file is refused at start.
 - A line may be at most 16 MiB.
-- A check keeps two counters per window, never the records.
+- A check keeps two counters per window, never the records. The engine keeps the positions of at
+  most `violations.max_records` records that broke the rule, and their values only with
+  `violations.include_values`.

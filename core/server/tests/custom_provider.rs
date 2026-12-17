@@ -12,8 +12,8 @@ use std::{
 };
 
 use dqstream_sdk::{
-    BoxFuture, Check, CheckResult, Error, Outcome, Output, Provider, Record, RecordHandler,
-    Registry, Severity, Source, Status, Value,
+    BoxFuture, Check, CheckResult, Error, Observation, Outcome, Output, Provider, Record,
+    RecordHandler, RecordVerdict, Registry, Severity, Source, Status, Value,
 };
 use dqstream_server::{Engine, config::PipelinesFile};
 use serde::Deserialize;
@@ -111,8 +111,9 @@ struct AllMissing {
 }
 
 impl Check for AllMissing {
-    fn observe(&mut self, value: Value<'_>) {
-        self.present += u64::from(value != Value::Missing);
+    fn observe(&mut self, observation: Observation<'_>) -> RecordVerdict {
+        self.present += u64::from(observation.value != Value::Missing);
+        RecordVerdict::Pass
     }
 
     fn finish(&mut self) -> Outcome {

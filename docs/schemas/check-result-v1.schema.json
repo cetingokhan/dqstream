@@ -44,6 +44,26 @@
         "malformed": { "type": "integer", "minimum": 0 }
       }
     },
+    "violations": {
+      "description": "The records that broke the rule of the check; absent if it reported none.",
+      "type": "object",
+      "required": ["count", "records"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 1 },
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["position"],
+            "properties": {
+              "position": { "$ref": "#/$defs/position" },
+              "value": { "type": ["string", "number", "boolean", "null"] },
+              "truncated": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
     "message": { "type": "string" },
     "details": { "type": "object" }
   },

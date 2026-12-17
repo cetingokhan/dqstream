@@ -5,9 +5,11 @@
 //! a window per lane and feeds the checks. Records are never kept.
 
 mod extract;
+mod violations;
 mod window;
 
 pub use extract::Extractor;
+pub use violations::{MAX_VALUE_BYTES, MAX_VIOLATION_RECORDS, ViolationSettings};
 pub use window::{
     CheckBuilder, CheckSpec, ClosedWindow, Processor, TargetSpec, WindowLimits, parse_duration,
     result_id,

@@ -32,6 +32,7 @@ Positions of different lanes cannot be compared with each other.
 | Check | A rule that looks at the values of one field in one window and decides. It keeps a summary, never the records |
 | Kind | The name a provider registers a component under, such as `kafka` or `null_ratio` |
 | Check name | What tells the checks of one field apart. It is the kind unless the configuration says otherwise |
+| Violation | A record that breaks the rule of a check that judges single records. A window can pass and still have violations |
 | Window | The records of one lane that are judged together. Every lane has its own, so `window_size` is a number of records per lane |
 | Close reason | Why a window ended: `count`, `duration` (by record time) or `idle` (nothing arrived, by the clock) |
 
