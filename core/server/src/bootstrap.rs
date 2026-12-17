@@ -3,7 +3,7 @@
 
 //! Process start-up: logging, global configuration and pipeline definitions.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, path::Path};
 
 use dqstream_sdk::Error;
 use figment::{
@@ -33,15 +33,28 @@ pub fn init_logging() {
         .init();
 }
 
-/// Loads the global configuration: defaults, then `config.toml`, then the environment.
+/// Loads the global configuration: defaults, then a TOML file, then the environment.
+///
+/// # Arguments
+///
+/// * `file` - the file to read, which has to exist; `config.toml`, if there is one, when `None`.
 ///
 /// # Errors
 ///
-/// Returns [`Error::Config`] if a source cannot be parsed or has a wrong type.
-pub fn load_config() -> Result<AppConfig, Error> {
+/// Returns [`Error::Config`] if the named file is missing, or a source cannot be parsed or has
+/// a wrong type.
+pub fn load_config(file: Option<&Path>) -> Result<AppConfig, Error> {
+    if let Some(file) = file
+        && !file.is_file()
+    {
+        return Err(Error::Config(format!(
+            "there is no configuration file '{}'",
+            file.display()
+        )));
+    }
     let config: AppConfig = Figment::new()
         .merge(Serialized::defaults(AppConfig::default()))
-        .merge(Toml::file("config.toml"))
+        .merge(Toml::file(file.unwrap_or(Path::new("config.toml"))))
         .merge(Env::prefixed(ENV_PREFIX).split(ENV_NESTING_SEPARATOR))
         .extract()
         .map_err(|e| Error::Config(e.to_string()))?;
@@ -240,7 +253,7 @@ mod tests {
             jail.create_file("config.toml", r#"pipelines_path = "from-file.yaml""#)?;
             jail.set_env("DQSTREAM_PIPELINES_PATH", "from-env.yaml");
 
-            let config = load_config().map_err(|e| e.to_string())?;
+            let config = load_config(None).map_err(|e| e.to_string())?;
 
             assert_eq!(config.pipelines_path, "from-env.yaml");
             Ok(())

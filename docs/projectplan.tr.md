@@ -131,7 +131,7 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 - [x] Süre sınırlı pencereler ve boşta kapanma
 - [ ] Rebalance yönetimi
 - [x] Bekleyerek yeniden deneme, yayın başarısızken duraklatma, kalıcı hatada durdurma, pipeline kalmayınca hata koduyla çıkış
-- [ ] Kafka için TLS ve SASL (PLAIN, SCRAM)
+- [x] Kafka için TLS ve SASL (PLAIN, SCRAM)
 - [ ] Bağlantı tanımları, pipeline başına birden fazla çıkış, bildirim arayüzü
 - [ ] HTTP çıkışı ve bildirimi: sonuçları ve alarmları ayrı bir container alabilsin
 - [ ] Provider uyumluluk testleri

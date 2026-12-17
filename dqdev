@@ -40,7 +40,10 @@ compose() {
 }
 
 start_kafka() {
+    # The image also makes the certificates of the secured listener, so it comes first.
+    compose build --quiet dev
     compose up --detach --wait kafka
+    compose run --rm -T kafka-users >/dev/null
 }
 
 in_dev() {

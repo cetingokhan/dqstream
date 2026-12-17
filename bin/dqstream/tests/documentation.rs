@@ -285,6 +285,8 @@ async fn every_configuration_example_is_accepted() {
     let engine = Engine::builder()
         .provider(&StandardProvider)
         .provider(&KafkaProvider)
+        // Examples take their passwords from variables, which need not be set here.
+        .variables(|_| Some("example".to_string()))
         .build()
         .expect("an engine");
     let mut problems = Vec::new();

@@ -1,6 +1,8 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
+use std::net::SocketAddr;
+
 use serde::{Deserialize, Serialize};
 
 // ---------------------------------------------------------------------------
@@ -12,12 +14,15 @@ use serde::{Deserialize, Serialize};
 pub struct AppConfig {
     /// Path to the pipelines YAML definition file.
     pub pipelines_path: String,
+    /// Where to answer health probes, such as `0.0.0.0:9000`; nowhere if not set.
+    pub health_address: Option<SocketAddr>,
 }
 
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
             pipelines_path: "pipelines.yaml".to_string(),
+            health_address: None,
         }
     }
 }

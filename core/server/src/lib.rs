@@ -15,9 +15,12 @@
 //! ```
 
 pub mod bootstrap;
+mod cli;
 /// The configuration files.
 pub mod config;
 mod engine;
+pub mod health;
 pub mod pipeline;
+mod variables;
 
 pub use engine::{Engine, EngineBuilder, Running};

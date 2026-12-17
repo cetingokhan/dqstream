@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use dqstream_provider_kafka::{KafkaSource, KafkaSourceConfig};
+use dqstream_provider_kafka::{KafkaSource, KafkaSourceConfig, Security};
 use dqstream_sdk::{Record, RecordHandler, Source};
 use rdkafka::{
     ClientConfig,
@@ -65,6 +65,7 @@ async fn standing_by_loses_and_repeats_nothing() {
         connection: brokers(),
         topic: topic.clone(),
         group_id: unique("it-group"),
+        security: Security::default(),
     })
     .expect("a source");
 
@@ -96,6 +97,7 @@ async fn reads_produced_messages_in_order_with_offsets() {
         connection: brokers(),
         topic: topic.clone(),
         group_id: unique("it-group"),
+        security: Security::default(),
     })
     .expect("a source");
 

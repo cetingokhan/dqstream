@@ -48,7 +48,16 @@ figment = { version = "0.10", features = ["toml", "env"] }
 dotenvy = "0.15"
 
 # Kafka
-rdkafka = { version = "0.36", features = ["cmake-build", "tokio"] }
+# OpenSSL, zlib and zstd are built in, so the binary needs none of them on the machine it runs on.
+# `tracing` puts the messages of librdkafka, such as a refused password, into the log.
+rdkafka = { version = "0.36", features = [
+    "cmake-build",
+    "tokio",
+    "tracing",
+    "ssl-vendored",
+    "libz-static",
+    "zstd",
+] }
 
 # Internal crates
 dqstream_sdk = { path = "sdk" }

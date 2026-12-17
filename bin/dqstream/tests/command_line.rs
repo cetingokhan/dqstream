@@ -1,0 +1,123 @@
+// Licensed under the Apache License, Version 2.0
+// See LICENSE file for details.
+
+//! The command line of the `dqstream` binary. Needs no Kafka.
+
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+/// An empty folder of its own for a test.
+fn folder(name: &str) -> PathBuf {
+    let path = env::temp_dir().join(format!("dqstream-cli-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&path);
+    fs::create_dir_all(&path).expect("a temporary folder");
+    path
+}
+
+fn run(directory: &Path, arguments: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_dqstream"))
+        .args(arguments)
+        .current_dir(directory)
+        .env_remove("DQSTREAM_PIPELINES_PATH")
+        .env_remove("DQSTREAM_HEALTH_ADDRESS")
+        .env_remove("MISSING_VARIABLE")
+        .output()
+        .expect("the program runs")
+}
+
+/// Writes a pipeline that reads a file, with `sink` as its sink.
+fn write_pipeline(directory: &Path, sink: &str) {
+    fs::write(directory.join("orders.ndjson"), "{}\n").expect("the input");
+    let pipelines = format!(
+        r#"
+version: 1
+pipelines:
+  - name: "cli"
+    source: {{ kind: file, path: orders.ndjson }}
+    sink: {sink}
+    processing: {{ window_size: 1 }}
+    targets:
+      - field: amount
+        extract: {{ mode: json_root, rule: $.amount }}
+        checks:
+          - kind: null_ratio
+            config: {{ max_null_ratio: 0.5 }}
+"#
+    );
+    fs::write(directory.join("pipelines.yaml"), pipelines).expect("the pipeline file");
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[test]
+fn says_its_version() {
+    let output = run(&folder("version"), &["--version"]);
+
+    assert!(output.status.success());
+    let expected = format!("dqstream {}\n", env!("CARGO_PKG_VERSION"));
+    assert_eq!(text(&output.stdout), expected);
+}
+
+#[test]
+fn refuses_an_unknown_argument() {
+    let output = run(&folder("unknown"), &["--daemon"]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(text(&output.stderr).contains("unknown argument '--daemon'"));
+}
+
+#[test]
+fn checks_a_configuration_without_touching_anything() {
+    let directory = folder("check");
+    write_pipeline(&directory, "{ kind: file, path: results.ndjson }");
+
+    let output = run(&directory, &["check"]);
+
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert!(text(&output.stdout).contains("configuration is valid: 1 pipeline(s)"));
+    assert!(!directory.join("results.ndjson").exists());
+}
+
+#[test]
+fn reads_the_named_configuration_file() {
+    let directory = folder("named");
+    let settings = folder("named-settings");
+    write_pipeline(&directory, "{ kind: file, path: results.ndjson }");
+    fs::rename(
+        directory.join("pipelines.yaml"),
+        directory.join("other.yaml"),
+    )
+    .expect("renamed");
+    let config = settings.join("dqstream.toml");
+    fs::write(&config, "pipelines_path = \"other.yaml\"\n").expect("the configuration");
+
+    let output = run(
+        &directory,
+        &["check", "--config", &config.display().to_string()],
+    );
+    assert!(output.status.success(), "{}", text(&output.stderr));
+
+    let output = run(&directory, &["check", "--config", "missing.toml"]);
+    assert!(!output.status.success());
+    assert!(text(&output.stderr).contains("no configuration file 'missing.toml'"));
+}
+
+#[test]
+fn says_which_variable_is_not_set() {
+    let directory = folder("variable");
+    write_pipeline(&directory, "{ kind: file, path: \"${MISSING_VARIABLE}\" }");
+
+    let output = run(&directory, &["check"]);
+
+    assert!(!output.status.success());
+    let error = text(&output.stderr);
+    assert!(
+        error.contains("MISSING_VARIABLE is not set") && error.contains("Pipeline 'cli': sink"),
+        "{error}"
+    );
+}

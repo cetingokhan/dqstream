@@ -62,7 +62,8 @@ checks:
 
 - The file output returns only after the results are on disk. Positions are committed after
   that, so delivery is at-least-once.
-- A result that a crash left half written is removed at the next start. A file that does not end
-  with a newline and is not a results file is refused instead.
+- The results file is created with the first result. A result that a crash left half written is
+  removed before the next one is written. A file that does not end with a newline and is not a
+  results file is refused at start.
 - A line may be at most 16 MiB.
 - A check keeps two counters per window, never the records.
