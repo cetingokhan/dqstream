@@ -2,9 +2,9 @@
 
 A memory-efficient **data quality and drift monitor for Kafka**, written in Rust.
 
-> **Status: early development.** One check works end to end: `null_ratio` on JSON fields, per
-> partition window, with results published to a Kafka topic. The [plan](docs/projectplan.en.md)
-> ([Türkçe](docs/projectplan.tr.md)) describes where it is going.
+> **Status: early development.** Two checks work, `null_ratio` and `duplicate_ratio` on JSON
+> fields, per partition window, with results published to a Kafka topic. The
+> [plan](docs/projectplan.en.md) ([Türkçe](docs/projectplan.tr.md)) describes where it is going.
 
 [Website](https://cetingokhan.github.io/dqstream/) ·
 [Documentation](https://cetingokhan.github.io/dqstream/docs/)
@@ -23,6 +23,7 @@ bounded, [measured and published](docs/benchmarks.md).
 | File source and output (newline delimited JSON), without any external system | Works |
 | `json_root` field extraction, without building a document tree | Works |
 | `null_ratio` check over count, time and idle windows per partition | Works |
+| [`duplicate_ratio` check](providers/standard/docs/index.md#check-duplicate_ratio): repeated values within one window, in bounded memory | Works |
 | Offsets committed only after results are published (at-least-once), tested by killing the process | Works |
 | Your own sources, checks and outputs, compiled in | Works, interfaces may change |
 | YAML configuration, refused with a message when it cannot work | Works |
