@@ -4,6 +4,7 @@
 //! The standard provider: the built-in checks, and a file source and output that need no
 //! external system.
 
+mod duplicate_ratio;
 mod file_output;
 mod file_source;
 mod null_ratio;
@@ -12,6 +13,7 @@ mod test_dir;
 
 use dqstream_sdk::{Error, Provider, Registry};
 
+pub use duplicate_ratio::{DuplicateRatio, DuplicateRatioSettings};
 pub use file_output::{FileOutput, FileOutputConfig};
 pub use file_source::{FileSource, FileSourceConfig};
 pub use null_ratio::{NullRatio, NullRatioSettings};
@@ -34,6 +36,9 @@ impl Provider for StandardProvider {
         })?;
         registry.add_check("null_ratio", |settings| {
             Ok(Box::new(NullRatio::new(&settings.parse()?)?))
+        })?;
+        registry.add_check("duplicate_ratio", |settings| {
+            Ok(Box::new(DuplicateRatio::new(&settings.parse()?)?))
         })
     }
 }
