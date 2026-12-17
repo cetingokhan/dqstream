@@ -30,6 +30,7 @@ Positions of different lanes cannot be compared with each other.
 | Missing, null, composite | The record has no such field; the field holds `null`; the field holds an object or a list where a value was expected |
 | Malformed record | A record that could not be read, such as one that is not valid JSON. It is counted, not checked |
 | Check | A rule that looks at the values of one field in one window and decides. It keeps a summary, never the records |
+| Duplicate | A value that appeared before in the same window, so in the same lane. A result written twice is something else, see [Result ID](contracts.md#result-id) |
 | Kind | The name a provider registers a component under, such as `kafka` or `null_ratio` |
 | Check name | What tells the checks of one field apart. It is the kind unless the configuration says otherwise |
 | Window | The records of one lane that are judged together. Every lane has its own, so `window_size` is a number of records per lane |
