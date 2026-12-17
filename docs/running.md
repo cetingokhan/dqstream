@@ -77,9 +77,50 @@ check, so a high `max_records` costs memory on each of them. It also makes resul
 values, a listed record can take about 0.85 KB of a result, so a sink topic whose
 `max.message.bytes` was lowered can refuse a long list, which stops the pipeline.
 
+## Named connections
+
+Settings that several sources and sinks share can be declared once, under `connections` at the top
+of the pipeline file, and referred to by name with `connection_ref`:
+
+```yaml
+version: 1
+connections:
+  main:
+    connection: "broker.example.com:9093"
+    security:
+      protocol: sasl_ssl
+      mechanism: SCRAM-SHA-512
+      username: dqstream
+      password: ${KAFKA_PASSWORD}
+pipelines:
+  - name: orders-quality
+    source: { kind: kafka, connection_ref: main, topic: orders, group_id: dqstream-orders }
+    sink: { kind: kafka, connection_ref: main, topic: dqstream-orders-results }
+    processing: { window_size: 1000 }
+    targets:
+      - field: amount
+        extract: { mode: json_root, rule: "$.payload.amount" }
+        checks:
+          - { kind: null_ratio, config: { max_null_ratio: 0.05 } }
+```
+
+A connection is a map of settings of a `source` or a `sink`. `connection_ref` adds them to the
+settings written next to it, and the provider validates the whole as if it had been written in one
+place. In the example, `connection` is the Kafka setting for the brokers and `main` is the name of
+the connection.
+
+- `kind` stays with the source or sink.
+- A key is written in one place: DQStream refuses one that is both in the connection and next to
+  `connection_ref`. Nothing is merged below that, so `security` is written whole in one of the two.
+- A connection holds only settings that everything referring to it accepts, so a `group_id` stays
+  with the source.
+- `connection_ref` is a name written out, not a variable.
+- DQStream refuses a name that is not declared, and a connection that nothing refers to.
+
 ## Secrets and variables
 
-In the settings of a `source` or a `sink`, `${NAME}` stands for the environment variable `NAME`:
+In the settings of a `source` or a `sink`, and so also in a [connection](#named-connections),
+`${NAME}` stands for the environment variable `NAME`:
 
 ```yaml ignore
 security:
@@ -87,6 +128,19 @@ security:
 ```
 
 DQStream refuses to start if a variable is not set. Write `$${` for a literal `${`.
+
+What a variable held is kept out of messages like this:
+
+- When settings are refused, or a source or sink cannot be created, the message shows `${NAME}`
+  where it would have quoted the value. With a very short value, other parts of the message that
+  happen to read the same are replaced too.
+- A Kafka `password` or `key_password` is not written to a message or a log.
+- What names the things that are connected to is shown while DQStream runs, also when it came from
+  a variable: broker addresses, topics, consumer groups and file paths appear in logs, and the
+  topic or path that is read is part of every [result](contracts.md#result-message). Keep secrets
+  in the settings made for them.
+- A value written into the file itself, rather than taken from a variable, can be quoted by a
+  message that refuses it.
 
 ## Health
 

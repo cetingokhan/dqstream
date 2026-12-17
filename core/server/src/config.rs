@@ -38,6 +38,10 @@ impl Default for AppConfig {
 pub struct PipelinesFile {
     /// Version of the file format, see `docs/contracts.md`.
     pub version: u32,
+    /// Settings declared once, by name: a source or sink that names one with `connection_ref`
+    /// gets them as its own. Each is a map of settings, which its provider validates there.
+    #[serde(default)]
+    pub connections: serde_yaml::Mapping,
     /// The pipelines to run.
     pub pipelines: Vec<PipelineConfig>,
 }

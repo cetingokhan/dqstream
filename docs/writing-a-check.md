@@ -164,6 +164,10 @@ The smallest examples are the file [source](../providers/standard/src/file_sourc
 Return `Error::Transient` for a failure that trying again may fix, and `Error::Permanent`
 otherwise.
 
+Settings can hold secrets. The engine keeps what a variable held out of the errors of building a
+source or an output, but not out of what a provider logs, or returns once it is running: do not
+put a password or token into either.
+
 ## Before you open a pull request
 
 - [ ] `./dqdev all` passes

@@ -18,6 +18,7 @@ pub mod bootstrap;
 mod cli;
 /// The configuration files.
 pub mod config;
+mod connections;
 mod engine;
 pub mod health;
 pub mod pipeline;

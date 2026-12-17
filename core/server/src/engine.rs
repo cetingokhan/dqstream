@@ -7,6 +7,7 @@ use std::{path::Path, process::ExitCode, sync::Arc};
 
 use dqstream_processor::{CheckSpec, Processor, TargetSpec, WindowLimits, parse_duration};
 use dqstream_sdk::{Error, Output, Provider, Registry, Settings, Source};
+use serde_yaml::Mapping;
 use tokio::{
     net::TcpListener,
     task::{JoinError, JoinHandle, JoinSet},
@@ -18,6 +19,7 @@ use crate::{
     bootstrap,
     cli::{self, Arguments, Command},
     config::{AppConfig, ExtractMode, PipelineConfig, PipelinesFile},
+    connections,
     health::Health,
     pipeline::PipelineRunner,
     variables::Variables,
@@ -196,7 +198,7 @@ impl Engine {
     ) -> Result<Vec<Running>, Error> {
         let mut pipelines = Vec::new();
         for config in &file.pipelines {
-            match self.assemble(config) {
+            match self.assemble(config, &file.connections) {
                 Ok(parts) => pipelines.push(parts),
                 Err(Error::Config(e)) => {
                     return Err(Error::Config(format!("Pipeline '{}': {e}", config.name)));
@@ -233,14 +235,17 @@ impl Engine {
     /// # Arguments
     ///
     /// * `config` - one pipeline of the pipeline file.
-    fn assemble(&self, config: &PipelineConfig) -> Result<Parts, Error> {
+    /// * `connections` - the connections of that file.
+    fn assemble(&self, config: &PipelineConfig, connections: &Mapping) -> Result<Parts, Error> {
         let source = self
-            .connection_settings(&config.source.settings)
-            .and_then(|own| self.registry.create_source(&config.source.kind, &own))
+            .component(connections, &config.source.settings, |own| {
+                self.registry.create_source(&config.source.kind, own)
+            })
             .map_err(|e| within("source", e))?;
         let output = self
-            .connection_settings(&config.sink.settings)
-            .and_then(|own| self.registry.create_output(&config.sink.kind, &own))
+            .component(connections, &config.sink.settings, |own| {
+                self.registry.create_output(&config.sink.kind, own)
+            })
             .map_err(|e| within("sink", e))?;
 
         let mut targets = Vec::new();
@@ -297,15 +302,23 @@ impl Engine {
         })
     }
 
-    /// The settings of a source or sink, with `${NAME}` replaced.
+    /// Builds a source or sink from its settings and those of its connection, with `${NAME}`
+    /// replaced. An error never shows what a variable held.
     ///
     /// # Arguments
     ///
+    /// * `connections` - the connections of the pipeline file.
     /// * `written` - the settings as the pipeline file has them.
-    fn connection_settings(&self, written: &impl serde::Serialize) -> Result<Settings, Error> {
-        let mut value = json(written)?;
-        self.variables.expand(&mut value)?;
-        Ok(Settings::new(value))
+    /// * `create` - builds the component from the finished settings.
+    fn component<T>(
+        &self,
+        connections: &Mapping,
+        written: &Mapping,
+        create: impl FnOnce(&Settings) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let mut value = json(&connections::resolve(connections, written)?)?;
+        let inserted = self.variables.expand(&mut value)?;
+        create(&Settings::new(value)).map_err(|e| inserted.hide(e))
     }
 
     /// Reads the configuration, then checks it or runs the pipelines.
@@ -340,7 +353,7 @@ impl Engine {
     /// Returns the first pipeline that cannot be built.
     pub fn check(&self, file: &PipelinesFile) -> Result<(), Error> {
         for config in &file.pipelines {
-            self.assemble(config)
+            self.assemble(config, &file.connections)
                 .map_err(|e| within(&format!("Pipeline '{}'", config.name), e))?;
         }
         Ok(())

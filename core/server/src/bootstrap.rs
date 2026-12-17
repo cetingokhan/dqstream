@@ -13,7 +13,10 @@ use figment::{
 use tracing::info;
 use tracing_subscriber::{EnvFilter, fmt};
 
-use crate::config::{AppConfig, CONFIG_VERSION, PipelinesFile};
+use crate::{
+    config::{AppConfig, CONFIG_VERSION, PipelinesFile},
+    connections,
+};
 
 /// Prefix of the environment variables that override `config.toml`.
 const ENV_PREFIX: &str = "DQSTREAM_";
@@ -117,6 +120,7 @@ fn parse_pipelines(content: &str) -> Result<PipelinesFile, Error> {
             return Err(Error::Config(format!("Duplicate pipeline name: '{name}'")));
         }
     }
+    connections::refuse_unused(&file)?;
 
     Ok(file)
 }
@@ -149,9 +153,14 @@ fn reject_runtime_plugins(content: &str) -> Result<(), Error> {
     }
 
     // Syntax errors are reported by the typed parser, which gives the position.
-    let Ok(document) = serde_yaml::from_str::<serde_yaml::Value>(content) else {
+    let Ok(mut document) = serde_yaml::from_str::<serde_yaml::Value>(content) else {
         return Ok(());
     };
+    // The names of connections are the user's own, so only what they hold is looked at.
+    if let Some(serde_yaml::Value::Mapping(named)) = document.get_mut("connections") {
+        let held = std::mem::take(named).into_iter().map(|(_, value)| value);
+        document["connections"] = serde_yaml::Value::Sequence(held.collect());
+    }
     match find(&document) {
         Some(key) => Err(Error::Config(format!(
             "'{key}': DQStream does not load plugins at run time. Compile the provider into \
@@ -214,18 +223,53 @@ mod tests {
     }
 
     #[test]
-    fn refuses_to_load_plugins_at_run_time() {
+    fn takes_connections_that_are_used_under_any_name() {
         let yaml = format!(
-            "version: 1\nplugins: [libcustom.so]\npipelines:{}",
-            pipeline("a", "kafka", 1)
+            "version: 1\nconnections: {{ library: {{ connection: c }} }}\npipelines:{}",
+            pipeline("a", "kafka", 1).replace(r#"connection: "c""#, "connection_ref: library")
         );
-        let error = parse_pipelines(&yaml)
-            .map(|_| ())
-            .map_err(|e| e.to_string());
-        assert!(
-            matches!(&error, Err(e) if e.contains("does not load plugins")),
-            "{error:?}"
-        );
+        let file = parse_pipelines(&yaml).map_err(|e| e.to_string());
+        assert!(file.is_ok(), "{file:?}");
+    }
+
+    #[test]
+    fn rejects_connections_that_are_unused_or_declared_twice() {
+        for (connections, expected) in [
+            ("{ spare: { connection: c } }", "'spare' is not used"),
+            ("{ a: {}, a: {} }", "duplicate"),
+        ] {
+            let yaml = format!(
+                "version: 1\nconnections: {connections}\npipelines:{}",
+                pipeline("a", "kafka", 1)
+            );
+            let error = parse_pipelines(&yaml)
+                .map(|_| ())
+                .map_err(|e| e.to_string());
+            assert!(
+                matches!(&error, Err(e) if e.contains(expected)),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_to_load_plugins_at_run_time() {
+        for header in [
+            "plugins: [libcustom.so]",
+            "connections: { main: { library: libcustom.so } }",
+        ] {
+            let yaml = format!(
+                "version: 1\n{header}\npipelines:{}",
+                pipeline("a", "kafka", 1)
+            );
+            let error = parse_pipelines(&yaml)
+                .map(|_| ())
+                .map_err(|e| e.to_string());
+            assert!(
+                matches!(&error, Err(e) if e.contains("does not load plugins")),
+                "{error:?}"
+            );
+        }
     }
 
     #[test]
