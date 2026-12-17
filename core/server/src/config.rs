@@ -86,11 +86,12 @@ pub struct SinkConfig {
     pub settings: serde_yaml::Mapping,
 }
 
-/// When a window closes. At least one of the first two keys must be set.
+/// When a window closes. `window_size` must be set; the other keys close a window earlier.
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ProcessingConfig {
-    /// Close a window after this many records; each partition counts its own.
+    /// Close a window after this many records; each partition counts its own. Required, but
+    /// optional here so that leaving it out is refused with the reason.
     #[serde(default)]
     pub window_size: Option<u64>,
     /// Close a window when its records span this long by their timestamps, for example `5m`.

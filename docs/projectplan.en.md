@@ -50,7 +50,7 @@ Data and platform engineers whose messages are individually valid but drift over
 
 ## 5. Behavior Contract
 
-- **Windows are per partition.** A window closes on a record count or on a duration measured with record timestamps. An idle timeout closes it when no data arrives; only this case may differ on replay.
+- **Windows are per partition.** A window closes on a record count, or earlier on a duration measured with record timestamps if one is set. The count is required, so that a wrong timestamp cannot keep a window open. An idle timeout closes it when no data arrives; only this case may differ on replay.
 - **No raw buffering.** Each check updates a fixed-size accumulator per message. The one exception has to be asked for in the pipeline file: the positions, and with `include_values` the values, of at most `violations.max_records` records that broke a rule are held until their result is published.
 - **Commit after publish.** An offset is committed only after the results covering it are published. Delivery is at-least-once; each result has a deterministic ID (pipeline, topic, partition, offset range, field, check) so consumers can deduplicate.
 - **Unfinished windows are not persisted.** After a restart, or when a partition moves to another instance, they are rebuilt from uncommitted offsets. Once an instance knows that a partition was taken away, it publishes and commits nothing more of it.
@@ -80,8 +80,8 @@ Data and platform engineers whose messages are individually valid but drift over
 |---|---|---|
 | Providers | Every external system is a provider crate, compiled in; outputs and notifiers may also be separate containers | Extensible without changing the core, no `unsafe`, no run-time cost |
 | Core library | Windows, accumulators and checks have no broker or async dependency; brokers are adapters | Testable without Kafka, reusable from Apache Iggy |
-| Check API | `observe`, which judges each record, then `finish()` for the window | The current API needs the whole window in memory |
-| Source API | Lend the payload without copying | `RawMessage` currently copies every payload |
+| Check API | `observe`, which judges each record, then `finish()` for the window | No check needs the whole window in memory |
+| Source API | Lend the payload without copying | No copy per message |
 | Apache Arrow | Not in the core path | Incremental accumulators do not need it |
 | Rules | Built-in checks in Rust first; rules written as expressions come later, in a provider of their own | Who does not use expressions pays nothing for them |
 | Reference windows | The engine keeps the aggregates; after a restart they are built again by reading the data again | No state file or database for them |
@@ -148,8 +148,10 @@ Measured on 2026-12-17, see [benchmarks](benchmarks.md).
 ### M3 - Checks and drift
 - [ ] Type/schema, range and set, volume and freshness checks
 - [ ] Rules across the fields of a record, with a built-in check for conditions and comparisons
-- [ ] Duplicate, unreadable record and text pattern checks
-- [ ] Groundwork for rules: records that break a rule are reported, and the engine keeps aggregates over a reference window
+- [x] Duplicate check (`duplicate_ratio`)
+- [ ] Unreadable record and text pattern checks
+- [x] Groundwork for rules: records that break a rule are reported
+- [ ] Groundwork for rules: the engine keeps aggregates over a reference window
 - [ ] Check for deviation from the average of the reference window
 - [ ] `profile` command
 - [ ] Baseline format and PSI

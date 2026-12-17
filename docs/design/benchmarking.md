@@ -82,6 +82,7 @@ windows.
 
 - Count windows: the time the window took to fill is not part of the latency.
 - Duration windows close when the next record of the lane arrives, so the gap until then is.
+  DQStream requires a `window_size` with them; the driver sets one that is never reached.
 - Idle windows include `idle_timeout` and are reported apart.
 
 ### Sustainable throughput
