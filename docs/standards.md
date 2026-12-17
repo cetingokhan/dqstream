@@ -57,9 +57,16 @@ Changing this rule needs an issue and the agreement of the maintainers first.
 
 | Rule | Enforced by |
 |---|---|
-| The website builds: landing page from `site/`, documentation from `docs/` | CI (`site`) |
+| The website builds: landing page from `site/`, documentation from `docs/` and `providers/*/docs/` | CI (`site`) |
 | A page to publish is listed in [SUMMARY.md](SUMMARY.md) | review |
 | Links within the website, and links to files of this repository, resolve | CI (`site`) |
+| Every provider has `providers/<name>/docs/index.md`, ending with its guarantees and limits | CI (`test`) |
+| Every source, check and output a provider registers has a section there with a YAML example and each of its settings | CI (`test`) |
+| YAML examples in the documentation are accepted by DQStream; `yaml ignore` marks one that cannot be | CI (`test`) |
+| The result examples of the contract match the result type | CI (`test`) |
+| Every public item is documented | CI (`clippy`, `missing_docs`) |
+| Doc comments have no broken references, and their examples compile | CI (`doc`, `test`) |
+| What the documentation says is what the code does | review |
 
 ## Behavior
 

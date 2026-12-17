@@ -19,11 +19,12 @@ steps:
   format   rewrite files with rustfmt
   clippy   lint, with warnings as errors
   test     unit tests
+  doc      API documentation, with warnings as errors
   it       integration tests, which need Kafka (KAFKA_BOOTSTRAP_SERVERS)
   deny     licenses and security advisories (needs cargo-deny)
   site     the website in target/site, with its links checked (needs mdbook)
   bench    speed and memory measurements, see docs/benchmarks.md
-  check    arch, fmt, clippy, test, deny and site
+  check    arch, fmt, clippy, test, doc, deny and site
   all      check and it";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +34,7 @@ enum Step {
     Format,
     Clippy,
     Test,
+    Doc,
     Integration,
     Deny,
     Site,
@@ -40,11 +42,12 @@ enum Step {
 }
 
 impl Step {
-    const CHECK: [Self; 6] = [
+    const CHECK: [Self; 7] = [
         Self::Arch,
         Self::Fmt,
         Self::Clippy,
         Self::Test,
+        Self::Doc,
         Self::Deny,
         Self::Site,
     ];
@@ -65,6 +68,7 @@ impl Step {
                 "warnings",
             ],
             Self::Test => &["test", "--workspace", "--locked"],
+            Self::Doc => &["doc", "--workspace", "--no-deps", "--locked"],
             // Integration tests are marked `#[ignore]`, so `cargo test` works without Kafka.
             Self::Integration => &["test", "--workspace", "--locked", "--", "--ignored"],
             Self::Deny => &["deny", "check"],
@@ -85,7 +89,13 @@ impl Step {
         match self {
             Self::Test if !extra.is_empty() => extra.insert(0, "--"),
             Self::Test | Self::Integration | Self::Bench => {}
-            Self::Arch | Self::Fmt | Self::Format | Self::Clippy | Self::Deny | Self::Site => {
+            Self::Arch
+            | Self::Doc
+            | Self::Fmt
+            | Self::Format
+            | Self::Clippy
+            | Self::Deny
+            | Self::Site => {
                 extra.clear();
             }
         }
@@ -109,6 +119,7 @@ fn parse(args: &[String]) -> Result<(Vec<Step>, &[String]), String> {
             "format" => steps.push(Step::Format),
             "clippy" => steps.push(Step::Clippy),
             "test" => steps.push(Step::Test),
+            "doc" => steps.push(Step::Doc),
             "it" => steps.push(Step::Integration),
             "deny" => steps.push(Step::Deny),
             "site" => steps.push(Step::Site),
@@ -154,7 +165,12 @@ fn cargo(root: &Path, step: Step, args: &[&str]) -> Result<(), String> {
     let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
 
     eprintln!("\n==> cargo {}", args.join(" "));
-    let status = Command::new(cargo)
+    let mut command = Command::new(cargo);
+    if step == Step::Doc {
+        // A broken reference in a doc comment is only a warning otherwise.
+        command.env("RUSTDOCFLAGS", "-D warnings");
+    }
+    let status = command
         .args(args)
         .current_dir(root)
         .status()
@@ -198,7 +214,7 @@ mod tests {
     fn all_is_check_followed_by_integration() {
         let line = args("all");
         let (steps, test_args) = parse(&line).expect("a valid command line");
-        assert_eq!(steps.len(), 7);
+        assert_eq!(steps.len(), 8);
         assert_eq!(steps.last(), Some(&Step::Integration));
         assert_eq!(test_args, &[] as &[String]);
     }

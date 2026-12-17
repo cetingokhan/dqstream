@@ -20,6 +20,7 @@ pub struct FileOutputConfig {
     pub path: PathBuf,
 }
 
+/// Appends results to a file.
 #[derive(Debug)]
 pub struct FileOutput {
     path: PathBuf,

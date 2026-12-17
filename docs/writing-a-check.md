@@ -80,7 +80,7 @@ first, and refused settings.
 
 **9. Use it** in a pipeline file, and document the `kind` and its settings in the README:
 
-```yaml
+```yaml ignore
 targets:
   - field: comment
     extract: { mode: json_root, rule: $.comment }
@@ -113,7 +113,11 @@ DQStream never loads code at run time ([why](standards.md#extension-model)).
        .run()
    ```
 
-`cargo xtask arch` checks the rules a provider has to follow.
+4. Document it in `providers/<name>/docs/index.md`, and add it to `PROVIDERS` in
+   [`bin/dqstream/tests/documentation.rs`](../bin/dqstream/tests/documentation.rs).
+
+`cargo xtask arch` checks the rules a provider has to follow, and `cargo test` its
+documentation.
 
 A provider outside this repository does the same in its own binary.
 
@@ -137,4 +141,5 @@ otherwise.
 
 - [ ] `./dqdev all` passes
 - [ ] The behavior has tests
-- [ ] The `kind` and its settings are documented
+- [ ] The `kind` has a section in the provider's `docs/index.md`, like those of the
+  [standard provider](../providers/standard/docs/index.md), with an example and every setting

@@ -16,7 +16,9 @@ pub trait Output: Send {
 /// A check that has failed often enough to tell someone.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Alert {
+    /// The latest failing result.
     pub result: CheckResult,
+    /// How many windows in a row have failed.
     pub consecutive_failures: u32,
 }
 
@@ -34,14 +36,19 @@ pub trait Notifier: Send {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum EngineEvent<'a> {
+    /// A window ended and its checks were asked for their verdicts.
     WindowClosed {
+        /// Name of the pipeline.
         pipeline: &'a str,
+        /// Ordered part of the stream the window belongs to.
         lane: u32,
+        /// How many records it held.
         records: u64,
     },
 }
 
 /// Observes the engine. Calls must return quickly and never block.
 pub trait Telemetry: Send + Sync {
+    /// Takes note of one event.
     fn record(&self, event: EngineEvent<'_>);
 }

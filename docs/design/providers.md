@@ -163,7 +163,7 @@ Performance rules built into the interfaces:
 Each `kind` is looked up in the registry, and each provider validates its own `config`.
 Connections are declared once and reused; secrets come from the environment.
 
-```yaml
+```yaml ignore
 version: 1
 connections:
   main:

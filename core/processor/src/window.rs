@@ -27,7 +27,9 @@ pub type CheckBuilder = Box<dyn Fn() -> Result<Box<dyn Check>, Error> + Send>;
 pub struct CheckSpec {
     /// Unique per field.
     pub name: String,
+    /// Kind of the check, as registered by its provider.
     pub kind: String,
+    /// Makes an instance of the check.
     pub build: CheckBuilder,
 }
 
@@ -43,9 +45,11 @@ impl fmt::Debug for CheckSpec {
 /// One configured field and its checks.
 #[derive(Debug)]
 pub struct TargetSpec {
+    /// Name of the field, as results report it.
     pub field: String,
     /// A `json_root` rule such as `$.payload.amount`.
     pub path: String,
+    /// The checks that look at this field.
     pub checks: Vec<CheckSpec>,
 }
 
@@ -81,10 +85,13 @@ pub fn parse_duration(text: &str) -> Result<Duration, Error> {
 /// A window that is complete and whose results are waiting to be published.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClosedWindow {
+    /// Partition the window belongs to.
     pub lane: u32,
     /// The position that may be committed once the results are stored.
     pub last_position: u128,
+    /// How many records the window held.
     pub record_count: u64,
+    /// One result for each check of each field.
     pub results: Vec<CheckResult>,
 }
 

@@ -9,9 +9,13 @@ use crate::{Severity, Status};
 pub enum Value<'a> {
     /// The record has no such field.
     Missing,
+    /// The field holds `null`.
     Null,
+    /// A boolean.
     Bool(bool),
+    /// A number.
     Number(f64),
+    /// A string, borrowed from the record.
     Text(&'a str),
     /// An object or a list.
     Composite,
@@ -20,10 +24,15 @@ pub enum Value<'a> {
 /// What a check decided about one window.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outcome {
+    /// Whether the window passed.
     pub status: Status,
+    /// How much the verdict matters.
     pub severity: Severity,
+    /// The measured value, if there is one.
     pub observed: Option<f64>,
+    /// The limit it was compared with, if there is one.
     pub threshold: Option<f64>,
+    /// One sentence for people.
     pub message: String,
     /// Extra information of the check; not part of the result contract.
     pub details: serde_json::Map<String, serde_json::Value>,

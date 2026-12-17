@@ -16,6 +16,7 @@ pub struct NullRatioSettings {
     pub max_null_ratio: f64,
 }
 
+/// Counts how often a field is missing or null.
 #[derive(Debug)]
 pub struct NullRatio {
     max: f64,

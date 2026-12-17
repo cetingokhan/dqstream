@@ -12,6 +12,7 @@ use crate::{Check, Error, Notifier, Output, Source, Telemetry};
 pub struct Settings(serde_json::Value);
 
 impl Settings {
+    /// Wraps the settings as read from the configuration.
     #[must_use]
     pub fn new(value: serde_json::Value) -> Self {
         Self(value)
@@ -91,6 +92,15 @@ macro_rules! extension_points {
         }
 
         impl Registry {
+            /// Everything on offer, as pairs of extension point and kind, such as
+            /// `("source", "kafka")`.
+            #[must_use]
+            pub fn kinds(&self) -> Vec<(&'static str, &'static str)> {
+                let mut kinds = Vec::new();
+                $(kinds.extend(self.$field.0.keys().map(|kind| ($what, *kind)));)*
+                kinds
+            }
+
             $(
                 #[doc = concat!("Offers a ", $what, " under the name `kind`.")]
                 ///

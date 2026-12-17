@@ -7,6 +7,10 @@
 - [Result and configuration contracts](contracts.md)
 - [Benchmarks](benchmarks.md)
 
+# Providers
+
+<!-- providers -->
+
 # Developer guide
 
 - [Writing a check or a provider](writing-a-check.md)

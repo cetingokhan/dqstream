@@ -145,7 +145,7 @@ Within version 1:
 
 The pipeline file starts with its version:
 
-```yaml
+```yaml ignore
 version: 1
 pipelines:
   - name: orders-quality

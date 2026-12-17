@@ -22,6 +22,7 @@ const RETRY: (Duration, Duration) = (Duration::from_millis(500), Duration::from_
 /// How long publishing may take before the source is told to stand by.
 const STAND_BY_AFTER: Duration = Duration::from_secs(1);
 
+/// Runs one pipeline: reads, checks, publishes and commits.
 pub struct PipelineRunner {
     name: String,
     source: Box<dyn Source>,
@@ -39,6 +40,7 @@ impl std::fmt::Debug for PipelineRunner {
 }
 
 impl PipelineRunner {
+    /// Puts the parts of a pipeline together.
     #[must_use]
     pub fn new(
         name: String,
