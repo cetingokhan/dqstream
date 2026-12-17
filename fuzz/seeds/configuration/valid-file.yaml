@@ -1,0 +1,16 @@
+version: 1
+pipelines:
+  - name: orders
+    source: { kind: file, path: orders.ndjson, position_file: orders.position }
+    sink: { kind: file, path: results.ndjson }
+    processing: { window_size: 100, window_duration: 5m, idle_timeout: 30s }
+    targets:
+      - field: amount
+        extract: { mode: json_root, rule: $.payload.amount }
+        checks:
+          - kind: null_ratio
+            name: often_missing
+            config: { max_null_ratio: 0.05 }
+            violations: { max_records: 10, include_values: true }
+          - kind: duplicate_ratio
+            config: { max_duplicate_ratio: 0.5, max_distinct_values: 1000 }

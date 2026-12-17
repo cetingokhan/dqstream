@@ -1,0 +1,5 @@
+# The lock file is left out: the targets follow the versions the workspace uses.
+/Cargo.lock
+/artifacts/
+/corpus/
+/target/

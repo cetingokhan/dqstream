@@ -4,3 +4,5 @@ data/
 .venv/
 scripts/
 docs/
+fuzz/corpus/
+fuzz/target/
