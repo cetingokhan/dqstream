@@ -111,9 +111,9 @@ bytes of UTF-8. A number is the double precision value the check saw, so a whole
   "severity": "warning",
   "observed": 0.12,
   "threshold": 0.05,
-  "records": { "evaluated": 998, "malformed": 2 },
+  "records": { "evaluated": 975, "malformed": 25 },
   "violations": {
-    "count": 120,
+    "count": 117,
     "records": [{ "position": "2003", "value": null }, { "position": "2011" }]
   },
   "message": "null ratio 0.12 is above 0.05"
@@ -146,7 +146,7 @@ bytes of UTF-8. A number is the double precision value the check saw, so a whole
 }
 ```
 
-The first example only counts its records, which is the default. The second lists two of its 120
+The first example only counts its records, which is the default. The second lists two of its 117
 records with their values, as with `max_records: 2` and `include_values: true`: the field of the
 record at 2003 held `null`, and the record at 2011 did not have it.
 

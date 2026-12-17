@@ -46,7 +46,8 @@ impl EmptyRatio {
 
 impl Check for EmptyRatio {
     /// Called once for every record of the window; keep it cheap. Answer `Violation` for a
-    /// record that breaks the rule, and the result counts it and says where it was.
+    /// record that breaks the rule: the result counts it, and names it only if the pipeline file
+    /// sets a limit.
     fn observe(&mut self, observation: Observation<'_>) -> RecordVerdict {
         self.seen += 1;
         if observation.value == Value::Text("") {

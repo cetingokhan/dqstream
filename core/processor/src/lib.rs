@@ -2,7 +2,9 @@
 // See LICENSE file for details.
 
 //! The broker independent core: reads the configured fields of each record, counts records into
-//! a window per lane and feeds the checks. Records are never kept.
+//! a window per lane and feeds the checks. Records are not kept, except that the positions, and
+//! if asked for the values, of those that break a rule are held for the result, up to the
+//! configured limit.
 
 mod extract;
 mod violations;

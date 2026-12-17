@@ -72,8 +72,10 @@ checks:
 With `include_values`, data of the records leaves the stream they are in: everyone who can read
 the results can read those values. Turn it on only if they may.
 
-A check of an open window keeps the listed records in memory, once per partition, so a high
-`max_records` costs memory and makes results larger.
+The listed records of an open window are kept in memory, separately for every partition and every
+check, so a high `max_records` costs memory on each of them. It also makes results larger: with
+values, a listed record can take about 0.85 KB of a result, so a sink topic whose
+`max.message.bytes` was lowered can refuse a long list, which stops the pipeline.
 
 ## Secrets and variables
 
