@@ -3,15 +3,17 @@
 
 //! Publishes results to a Kafka topic, and returns only when the brokers have them.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use dqstream_sdk::{BoxFuture, CheckResult, Error, Output};
 use rdkafka::{
-    ClientConfig,
+    ClientConfig, ClientContext,
+    client::DefaultClientContext,
     error::KafkaError,
     producer::{FutureProducer, FutureRecord},
 };
 use serde::Deserialize;
+use tokio::sync::watch;
 
 use crate::{Security, errors::classify};
 
@@ -51,6 +53,58 @@ fn groups(mut rest: &[Message], limit: usize) -> impl Iterator<Item = &[Message]
     })
 }
 
+/// Whether an error that the client reports on its own, outside of any message, means that the
+/// brokers will not let it in.
+///
+/// # Arguments
+///
+/// * `error` - what the Kafka client reported.
+/// * `reason` - the text that came with it.
+fn is_refusal(error: &KafkaError, reason: &str) -> bool {
+    // `librdkafka` calls it a failed authentication when the connection breaks while the SASL
+    // mechanism is agreed on, and names the local error.
+    !reason.contains("mechanism handshake failed: Local: ")
+        && matches!(classify("", error), Error::Permanent(_))
+}
+
+/// The context of the producer. A failed authentication is reported only here: the messages
+/// waiting to be sent just time out.
+#[derive(Debug, Clone)]
+struct Refusals(Arc<watch::Sender<Option<String>>>);
+
+impl Refusals {
+    /// Nothing refused yet.
+    fn new() -> Self {
+        Self(Arc::new(watch::Sender::new(None)))
+    }
+
+    /// Waits until the brokers have refused the producer, and says why.
+    async fn refused(&self) -> String {
+        let mut reported = self.0.subscribe();
+        let why = reported.wait_for(Option::is_some).await.ok();
+        match why.and_then(|why| why.clone()) {
+            Some(why) => why,
+            // The sender lives in `self`, so the channel cannot close.
+            None => std::future::pending().await,
+        }
+    }
+
+    /// Forgets the refusal, because the brokers have since taken a message.
+    fn clear(&self) {
+        self.0.send_replace(None);
+    }
+}
+
+impl ClientContext for Refusals {
+    fn error(&self, error: KafkaError, reason: &str) {
+        if is_refusal(&error, reason) {
+            self.0.send_replace(Some(format!("{error}: {reason}")));
+        }
+        // Logged as it would be without this.
+        DefaultClientContext.error(error, reason);
+    }
+}
+
 /// Settings of a `kind: kafka` sink.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,7 +121,9 @@ pub struct KafkaOutputConfig {
 /// A Kafka output backed by an idempotent producer.
 pub struct KafkaOutput {
     /// Idempotent, so that its own retries neither duplicate nor reorder.
-    producer: FutureProducer,
+    producer: FutureProducer<Refusals>,
+    /// What the producer's context was told.
+    refusals: Refusals,
     /// Topic the results go to.
     topic: String,
 }
@@ -94,7 +150,8 @@ impl KafkaOutput {
     pub fn new(config: KafkaOutputConfig) -> Result<Self, Error> {
         let mut client = ClientConfig::new();
         config.security.apply(&mut client)?;
-        let producer: FutureProducer = client
+        let refusals = Refusals::new();
+        let producer: FutureProducer<Refusals> = client
             .set("bootstrap.servers", &config.connection)
             .set("enable.idempotence", "true")
             .set("acks", "all")
@@ -102,10 +159,11 @@ impl KafkaOutput {
                 "message.timeout.ms",
                 DELIVERY_TIMEOUT.as_millis().to_string(),
             )
-            .create()
+            .create_with_context(refusals.clone())
             .map_err(|e| Error::Permanent(format!("Failed to create Kafka producer: {e}")))?;
         Ok(Self {
             producer,
+            refusals,
             topic: config.topic,
         })
     }
@@ -128,7 +186,8 @@ impl KafkaOutput {
     /// # Errors
     ///
     /// Returns [`Error::Transient`] or [`Error::Permanent`] if a message could not be queued or
-    /// was not delivered.
+    /// was not delivered, and [`Error::Permanent`] without waiting for the receipts if the
+    /// brokers refuse the producer.
     async fn send(&self, group: &[Message]) -> Result<(), Error> {
         let mut pending = Vec::with_capacity(group.len());
         for (key, body) in group {
@@ -139,12 +198,24 @@ impl KafkaOutput {
                 .map_err(|(e, _)| self.error(&e))?;
             pending.push(delivery);
         }
+        let mut refused = std::pin::pin!(self.refusals.refused());
         for delivery in pending {
-            delivery
-                .await
+            let receipt = tokio::select! {
+                biased;
+
+                receipt = delivery => receipt,
+                why = &mut refused => {
+                    return Err(Error::Permanent(format!(
+                        "cannot publish to topic '{}': {why}",
+                        self.topic
+                    )));
+                }
+            };
+            receipt
                 .map_err(|_| Error::Transient("the Kafka producer stopped".into()))?
                 .map_err(|(e, _)| self.error(&e))?;
         }
+        self.refusals.clear();
         Ok(())
     }
 }
@@ -173,7 +244,9 @@ impl Output for KafkaOutput {
 
 #[cfg(test)]
 mod tests {
-    use super::{Message, groups};
+    use rdkafka::{ClientContext, error::KafkaError, types::RDKafkaErrorCode as Code};
+
+    use super::{Message, Refusals, groups, is_refusal};
 
     /// Messages with a key of one byte and bodies of these lengths.
     fn messages(bodies: &[usize]) -> Vec<Message> {
@@ -204,6 +277,48 @@ mod tests {
         assert_eq!(
             grouped(&[20, 2, 20, 20], 10),
             [vec![20], vec![2], vec![20], vec![20]]
+        );
+    }
+
+    #[test]
+    fn a_refused_authentication_is_told_apart_from_a_broker_that_is_away() {
+        let refusal = |code, reason| is_refusal(&KafkaError::Global(code), reason);
+        assert!(refusal(
+            Code::Authentication,
+            "sasl_ssl://b:9093/1: SASL authentication error: Authentication failed"
+        ));
+        assert!(refusal(
+            Code::Authentication,
+            "SASL GSSAPI mechanism handshake failed: Broker: Unsupported SASL mechanism"
+        ));
+        // Retrying helps with these.
+        assert!(!refusal(
+            Code::Authentication,
+            "SASL PLAIN mechanism handshake failed: Local: Broker transport failure"
+        ));
+        assert!(!refusal(Code::BrokerTransportFailure, "Connection refused"));
+        assert!(!refusal(Code::AllBrokersDown, "1/1 brokers are down"));
+    }
+
+    #[tokio::test]
+    async fn a_refusal_is_kept_until_it_is_cleared() {
+        let refusals = Refusals::new();
+        let wait = std::time::Duration::from_millis(10);
+        assert!(
+            tokio::time::timeout(wait, refusals.refused())
+                .await
+                .is_err()
+        );
+
+        refusals.error(KafkaError::Global(Code::Authentication), "wrong password");
+        // Also for whoever asks only afterwards.
+        assert!(refusals.refused().await.contains("wrong password"));
+
+        refusals.clear();
+        assert!(
+            tokio::time::timeout(wait, refusals.refused())
+                .await
+                .is_err()
         );
     }
 

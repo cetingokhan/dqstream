@@ -88,6 +88,15 @@ sink:
 The brokers' certificate has to name the host that is connected to. Use `PLAIN` only with
 `sasl_ssl`: otherwise the password crosses the network as it is.
 
+## When the pipeline stops
+
+Most errors are tried again. This one stops the pipeline, with a message that names the topic:
+
+- **The source or the sink is refused:** authentication or authorization fails. A sink publishes
+  nothing before its first window completes, so a pipeline whose sink has a wrong password runs
+  until then. A TLS connection that cannot be set up, for example because the brokers'
+  certificate is not trusted, is tried again.
+
 ## Guarantees and limits
 
 - Offsets are committed only after their results are published, so delivery is at-least-once.
@@ -102,7 +111,7 @@ The brokers' certificate has to name the host that is connected to. Use `PLAIN` 
   the same `id`, or, for an `idle` window, two results whose offsets overlap. The same happens
   when an instance learns only afterwards that it had dropped out of the group.
 - The cooperative assignment and static membership are not supported.
-- An authorization or authentication failure stops the pipeline. Other errors are tried again.
+- A failed authentication or authorization [stops the pipeline](#when-the-pipeline-stops).
 - Connections are plaintext unless `security` says otherwise. Kerberos and OAuth are not
   supported.
 - The source reads ahead at most 16 MiB.
