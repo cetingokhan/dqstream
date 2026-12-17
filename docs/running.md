@@ -45,6 +45,38 @@ to exist. Relative paths are relative to the working directory. Environment vari
 file. `RUST_LOG` sets what is logged (`info` by default), and a `.env` file in the working
 directory is loaded at start.
 
+## Records that break a rule
+
+Some checks judge single records: for [`null_ratio`](../providers/standard/docs/index.md#check-null_ratio),
+a record whose field is missing or `null`, and for
+[`duplicate_ratio`](../providers/standard/docs/index.md#check-duplicate_ratio), one whose value
+repeats an earlier one of its window. Their results count those records, as the
+[result contract](contracts.md#violations) describes. They name none of them unless the check is
+given a limit, which lists them by [position](glossary.md):
+
+```yaml
+checks:
+  - kind: null_ratio
+    violations:
+      max_records: 20
+      include_values: false
+    config:
+      max_null_ratio: 0.05
+```
+
+| Key of `violations` | Default | Meaning |
+|---|---|---|
+| `max_records` | `0` | Most records a result lists, from 0 to 1000; further ones are only counted. `0` lists none |
+| `include_values` | `false` | Whether the result carries what the field held in each listed record; without effect while `max_records` is `0` |
+
+With `include_values`, data of the records leaves the stream they are in: everyone who can read
+the results can read those values. Turn it on only if they may.
+
+The listed records of an open window are kept in memory, separately for every partition and every
+check, so a high `max_records` costs memory on each of them. It also makes results larger: with
+values, a listed record can take about 0.85 KB of a result, so a sink topic whose
+`max.message.bytes` was lowered can refuse a long list, which stops the pipeline.
+
 ## Secrets and variables
 
 In the settings of a `source` or a `sink`, `${NAME}` stands for the environment variable `NAME`:

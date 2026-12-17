@@ -5,14 +5,15 @@
 //!
 //! The check remembers a 64-bit hash of each different value, never the value, so a long string
 //! takes as much memory as a short one. `max_distinct_values` bounds how many it remembers. A
-//! window with a value that could not be compared never passes.
+//! window with a value that could not be compared never passes. A record whose value is found to
+//! repeat an earlier one breaks the rule, and is reported as such.
 
 use std::{
     collections::HashSet,
     hash::{BuildHasher, RandomState},
 };
 
-use dqstream_sdk::{Check, Error, Outcome, Severity, Status, Value};
+use dqstream_sdk::{Check, Error, Observation, Outcome, RecordVerdict, Severity, Status, Value};
 use serde::Deserialize;
 
 /// `max_distinct_values`, if the settings do not say.
@@ -114,28 +115,34 @@ impl DuplicateRatio {
 }
 
 impl Check for DuplicateRatio {
-    fn observe(&mut self, value: Value<'_>) {
-        let key = match value {
+    fn observe(&mut self, observation: Observation<'_>) -> RecordVerdict {
+        let key = match observation.value {
             Value::Bool(b) => Key::Bool(b),
             // Adding zero turns -0 into 0, which is the same number.
             Value::Number(n) if n.abs() < INEXACT_FROM => Key::Number((n + 0.0).to_bits()),
             Value::Number(_) => {
                 self.counts.values += 1;
                 self.counts.inexact_numbers += 1;
-                return;
+                return RecordVerdict::Pass;
             }
             Value::Text(text) => Key::Text(text),
             // Missing, null and composite: there is no value to compare.
-            _ => return,
+            _ => return RecordVerdict::Pass,
         };
         self.counts.values += 1;
         let hash = self.hasher.hash_one(key);
-        if self.seen.len() < self.limit {
-            self.counts.duplicates += u64::from(!self.seen.insert(hash));
-        } else if self.seen.contains(&hash) {
-            self.counts.duplicates += 1;
+        let repeats = if self.seen.len() < self.limit {
+            !self.seen.insert(hash)
         } else {
-            self.counts.over_limit += 1;
+            let remembered = self.seen.contains(&hash);
+            self.counts.over_limit += u64::from(!remembered);
+            remembered
+        };
+        if repeats {
+            self.counts.duplicates += 1;
+            RecordVerdict::Violation
+        } else {
+            RecordVerdict::Pass
         }
     }
 
@@ -212,7 +219,7 @@ impl Check for DuplicateRatio {
 
 #[cfg(test)]
 mod tests {
-    use dqstream_sdk::{Check, Outcome, Settings, Status, Value};
+    use dqstream_sdk::{Check, Observation, Outcome, RecordVerdict, Settings, Status, Value};
 
     use super::{DuplicateRatio, DuplicateRatioSettings};
 
@@ -225,8 +232,8 @@ mod tests {
     }
 
     fn outcome(check: &mut DuplicateRatio, values: &[Value<'_>]) -> Outcome {
-        for value in values {
-            check.observe(*value);
+        for (position, value) in (0..).zip(values) {
+            check.observe(Observation::new(position, *value));
         }
         check.finish()
     }
@@ -251,6 +258,44 @@ mod tests {
         assert_eq!(
             verdict(&mut check, &texts(&["a", "a", "a"])),
             (Status::Failed, Some(2.0 / 3.0))
+        );
+    }
+
+    /// Which of the values, by their place in the list, are reported.
+    fn reported(check: &mut DuplicateRatio, values: &[Value<'_>]) -> Vec<u128> {
+        (0..)
+            .zip(values)
+            .filter(|&(position, value)| {
+                check.observe(Observation::new(position, *value)) == RecordVerdict::Violation
+            })
+            .map(|(position, _)| position)
+            .collect()
+    }
+
+    #[test]
+    fn reports_every_appearance_of_a_value_after_its_first() {
+        let mut check = check(1.0, 10);
+        assert_eq!(
+            reported(&mut check, &texts(&["a", "a", "b", "a", "b"])),
+            [1, 3, 4]
+        );
+        assert_eq!(check.finish().details["duplicates"], 3);
+        // The next window knows nothing of this one.
+        assert_eq!(reported(&mut check, &texts(&["a", "b"])), [] as [u128; 0]);
+    }
+
+    #[test]
+    fn reports_no_record_without_a_value_that_could_be_compared() {
+        let large = Value::Number(1e19);
+        let none = [Value::Missing, Value::Null, Value::Composite, large];
+        assert_eq!(
+            reported(&mut check(1.0, 10), &[none, none].concat()),
+            [] as [u128; 0]
+        );
+        // Over the limit a new value is unknown, and a remembered one is still a repeat.
+        assert_eq!(
+            reported(&mut check(1.0, 1), &texts(&["a", "b", "b", "a"])),
+            [3]
         );
     }
 
@@ -359,7 +404,7 @@ mod tests {
         let limit = 1_000;
         let mut check = check(1.0, limit);
         for number in 0..100_000 {
-            check.observe(Value::Number(f64::from(number)));
+            check.observe(Observation::new(0, Value::Number(f64::from(number))));
         }
         assert_eq!(check.seen.len(), limit);
         assert!(

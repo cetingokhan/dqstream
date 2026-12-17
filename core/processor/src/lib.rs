@@ -2,12 +2,16 @@
 // See LICENSE file for details.
 
 //! The broker independent core: reads the configured fields of each record, counts records into
-//! a window per lane and feeds the checks. Records are never kept.
+//! a window per lane and feeds the checks. Records are not kept, except that the positions, and
+//! if asked for the values, of those that break a rule are held for the result, up to the
+//! configured limit.
 
 mod extract;
+mod violations;
 mod window;
 
 pub use extract::Extractor;
+pub use violations::{MAX_VALUE_BYTES, MAX_VIOLATION_RECORDS, ViolationSettings};
 pub use window::{
     CheckBuilder, CheckSpec, ClosedWindow, Processor, TargetSpec, WindowLimits, parse_duration,
     result_id,

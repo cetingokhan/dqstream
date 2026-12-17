@@ -184,11 +184,13 @@ mod tests {
     use serde::Deserialize;
 
     use super::{Registry, Settings};
-    use crate::{Check, Error, Outcome, Severity, Status, Value};
+    use crate::{Check, Error, Observation, Outcome, RecordVerdict, Severity, Status};
 
     struct Nothing;
     impl Check for Nothing {
-        fn observe(&mut self, _value: Value<'_>) {}
+        fn observe(&mut self, _observation: Observation<'_>) -> RecordVerdict {
+            RecordVerdict::Pass
+        }
         fn finish(&mut self) -> Outcome {
             Outcome {
                 status: Status::Passed,

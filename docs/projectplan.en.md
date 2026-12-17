@@ -51,7 +51,7 @@ Data and platform engineers whose messages are individually valid but drift over
 ## 5. Behavior Contract
 
 - **Windows are per partition.** A window closes on a record count or on a duration measured with record timestamps. An idle timeout closes it when no data arrives; only this case may differ on replay.
-- **No raw buffering.** Each check updates a fixed-size accumulator per message.
+- **No raw buffering.** Each check updates a fixed-size accumulator per message. The one exception has to be asked for in the pipeline file: the positions, and with `include_values` the values, of at most `violations.max_records` records that broke a rule are held until their result is published.
 - **Commit after publish.** An offset is committed only after the results covering it are published. Delivery is at-least-once; each result has a deterministic ID (pipeline, topic, partition, offset range, field, check) so consumers can deduplicate.
 - **Unfinished windows are not persisted.** After a restart, or when a partition moves to another instance, they are rebuilt from uncommitted offsets. Once an instance knows that a partition was taken away, it publishes and commits nothing more of it.
 - **Baselines are explicit.** A baseline is a versioned file with fixed histogram bins (numeric) or top-K categories. It is created by `profile`, and is replaced only on request. Without a baseline, a PSI check is a configuration error.
@@ -80,7 +80,7 @@ Data and platform engineers whose messages are individually valid but drift over
 |---|---|---|
 | Providers | Every external system is a provider crate, compiled in; outputs and notifiers may also be separate containers | Extensible without changing the core, no `unsafe`, no run-time cost |
 | Core library | Windows, accumulators and checks have no broker or async dependency; brokers are adapters | Testable without Kafka, reusable from Apache Iggy |
-| Check API | `observe(value)` then `finish()` | The current API needs the whole window in memory |
+| Check API | `observe`, which judges each record, then `finish()` for the window | The current API needs the whole window in memory |
 | Source API | Lend the payload without copying | `RawMessage` currently copies every payload |
 | Apache Arrow | Not in the core path | Incremental accumulators do not need it |
 | Rules | Built-in checks in Rust first; rules written as expressions come later, in a provider of their own | Who does not use expressions pays nothing for them |

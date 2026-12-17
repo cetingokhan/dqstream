@@ -433,13 +433,15 @@ mod tests {
     }
 
     mod counting {
-        use dqstream_processor::CheckSpec;
-        use dqstream_sdk::{Check, Outcome, Severity, Status, Value};
+        use dqstream_processor::{CheckSpec, ViolationSettings};
+        use dqstream_sdk::{Check, Observation, Outcome, RecordVerdict, Severity, Status};
 
         struct Nothing;
 
         impl Check for Nothing {
-            fn observe(&mut self, _: Value<'_>) {}
+            fn observe(&mut self, _: Observation<'_>) -> RecordVerdict {
+                RecordVerdict::Pass
+            }
 
             fn finish(&mut self) -> Outcome {
                 Outcome {
@@ -457,6 +459,7 @@ mod tests {
             CheckSpec {
                 name: "nothing".into(),
                 kind: "nothing".into(),
+                violations: ViolationSettings::default(),
                 build: Box::new(|| Ok(Box::new(Nothing))),
             }
         }

@@ -3,6 +3,7 @@
 
 use std::net::SocketAddr;
 
+use dqstream_processor::ViolationSettings;
 use serde::{Deserialize, Serialize};
 
 // ---------------------------------------------------------------------------
@@ -143,6 +144,10 @@ pub struct CheckEntry {
     /// The settings of the check.
     #[serde(default = "default_check_config")]
     pub config: serde_yaml::Value,
+    /// What the results say about the records that break the rule. It is read by the engine,
+    /// not by the check.
+    #[serde(default)]
+    pub violations: ViolationSettings,
 }
 
 /// A check without `config` has no settings.

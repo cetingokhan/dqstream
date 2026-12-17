@@ -10,7 +10,8 @@ use dqstream_server::{Engine, config::PipelinesFile};
 use tokio_util::sync::CancellationToken;
 
 /// Runs the pipeline until `count` results are in the output file, and returns them.
-async fn run(directory: &Path, count: usize) -> Vec<serde_json::Value> {
+/// `violations` is the setting of that name of the check, as YAML.
+async fn run(directory: &Path, count: usize, violations: &str) -> Vec<serde_json::Value> {
     let path = |name: &str| directory.join(name).display().to_string();
     let file: PipelinesFile = serde_yaml::from_str(&format!(
         r"
@@ -23,7 +24,7 @@ pipelines:
     targets:
       - field: amount
         extract: {{ mode: json_root, rule: $.amount }}
-        checks: [{{ kind: null_ratio, config: {{ max_null_ratio: 0.1 }} }}]
+        checks: [{{ kind: null_ratio, violations: {violations}, config: {{ max_null_ratio: 0.1 }} }}]
 ",
         input = path("in.ndjson"),
         position = path("position"),
@@ -90,14 +91,42 @@ async fn checks_a_file_and_continues_after_a_restart() {
     };
 
     append(&directory, 0..25);
-    let first = run(&directory, 2).await;
+    let first = run(&directory, 2, "{}").await;
     assert_eq!(windows(&first), [("0".into(), 0.2), ("10".into(), 0.2)]);
 
     append(&directory, 25..30);
-    let all = run(&directory, 3).await;
+    let all = run(&directory, 3, "{}").await;
     assert_eq!(
         windows(&all),
         [("0".into(), 0.2), ("10".into(), 0.2), ("20".into(), 0.2)]
+    );
+    // Unless the file asks for more, the records that broke the rule are only counted.
+    assert_eq!(
+        all[2]["violations"],
+        serde_json::json!({ "count": 2, "records": [] })
+    );
+
+    fs::remove_dir_all(&directory).expect("cleanup");
+}
+
+#[tokio::test]
+async fn lists_as_many_records_and_values_as_the_file_asks_for() {
+    let directory =
+        std::env::temp_dir().join(format!("dqstream-violations-{}", std::process::id()));
+    fs::create_dir_all(&directory).expect("a temporary directory");
+
+    append(&directory, 0..10);
+    let positions = run(&directory, 1, "{ max_records: 5 }").await;
+    assert_eq!(
+        positions[0]["violations"],
+        serde_json::json!({ "count": 2, "records": [{ "position": "0" }, { "position": "5" }] })
+    );
+
+    append(&directory, 10..20);
+    let all = run(&directory, 2, "{ max_records: 1, include_values: true }").await;
+    assert_eq!(
+        all[1]["violations"],
+        serde_json::json!({ "count": 2, "records": [{ "position": "10", "value": null }] })
     );
 
     fs::remove_dir_all(&directory).expect("cleanup");

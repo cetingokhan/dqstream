@@ -6,7 +6,7 @@
 use std::{hint::black_box, sync::Arc, time::Instant};
 
 use anyhow::{Result, ensure};
-use dqstream_processor::{CheckSpec, Processor, TargetSpec, WindowLimits};
+use dqstream_processor::{CheckSpec, Processor, TargetSpec, ViolationSettings, WindowLimits};
 use dqstream_provider_standard::StandardProvider;
 use dqstream_sdk::{Provider, Record, RecordHandler, Registry, Settings};
 use serde_json::{Value, json};
@@ -77,6 +77,7 @@ fn processor() -> Result<Processor> {
                 checks: vec![CheckSpec {
                     name: "null_ratio".into(),
                     kind: "null_ratio".into(),
+                    violations: ViolationSettings::default(),
                     build: Box::new(move || {
                         let settings = serde_json::json!({ "max_null_ratio": 0.1 });
                         registry.create_check("null_ratio", &Settings::new(settings))

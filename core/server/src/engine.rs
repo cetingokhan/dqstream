@@ -261,6 +261,7 @@ impl Engine {
                 checks.push(CheckSpec {
                     name,
                     kind: entry.kind.clone(),
+                    violations: entry.violations,
                     build: Box::new(move || {
                         registry
                             .create_check(&kind, &own)

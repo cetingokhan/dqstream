@@ -6,7 +6,10 @@
 //! The check here is the share of records whose field is an empty string. It uses only what a
 //! provider outside this repository can use, and `cargo test` runs it, so it stays correct.
 
-use dqstream_sdk::{Check, Error, Outcome, Provider, Registry, Settings, Severity, Status, Value};
+use dqstream_sdk::{
+    Check, Error, Observation, Outcome, Provider, RecordVerdict, Registry, Settings, Severity,
+    Status, Value,
+};
 use serde::Deserialize;
 
 /// Settings of the check, as written under `config` in the pipeline file.
@@ -42,10 +45,17 @@ impl EmptyRatio {
 }
 
 impl Check for EmptyRatio {
-    /// Called once for every record of the window; keep it cheap.
-    fn observe(&mut self, value: Value<'_>) {
+    /// Called once for every record of the window; keep it cheap. Answer `Violation` for a
+    /// record that breaks the rule: the result counts it, and names it only if the pipeline file
+    /// sets a limit.
+    fn observe(&mut self, observation: Observation<'_>) -> RecordVerdict {
         self.seen += 1;
-        self.empty += u32::from(value == Value::Text(""));
+        if observation.value == Value::Text("") {
+            self.empty += 1;
+            RecordVerdict::Violation
+        } else {
+            RecordVerdict::Pass
+        }
     }
 
     /// Gives the verdict and clears the counters for the next window.
@@ -98,8 +108,8 @@ fn build(settings: serde_json::Value) -> Result<Box<dyn Check>, Error> {
 }
 
 fn verdict(check: &mut dyn Check, values: &[Value<'_>]) -> (Status, Option<f64>) {
-    for value in values {
-        check.observe(*value);
+    for (position, value) in (0..).zip(values) {
+        check.observe(Observation::new(position, *value));
     }
     let outcome = check.finish();
     (outcome.status, outcome.observed)
@@ -118,6 +128,19 @@ fn passes_at_the_limit_and_fails_above_it() {
     assert_eq!(
         verdict(check.as_mut(), &[empty]),
         (Status::Failed, Some(1.0))
+    );
+}
+
+#[test]
+fn says_which_record_breaks_the_rule() {
+    let mut check = build(serde_json::json!({ "max_empty_ratio": 0.5 })).expect("a check");
+    assert_eq!(
+        check.observe(Observation::new(7, Value::Text(""))),
+        RecordVerdict::Violation
+    );
+    assert_eq!(
+        check.observe(Observation::new(8, Value::Text("x"))),
+        RecordVerdict::Pass
     );
 }
 

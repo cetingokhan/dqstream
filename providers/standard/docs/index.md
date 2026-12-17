@@ -52,6 +52,10 @@ checks:
 |---|---|---|
 | `max_null_ratio` | yes | The largest share that still passes, from 0 to 1 |
 
+A record in which the field is missing or null breaks the rule of this check. The result counts
+those records, also when the window passes, and names them only if `violations.max_records` is
+set; see [records that break a rule](../../../docs/running.md#records-that-break-a-rule).
+
 | Status | Severity | When |
 |---|---|---|
 | `passed` | `info` | The share is at most `max_null_ratio` |
@@ -98,6 +102,24 @@ checks:
 
 `details` also has the counts `duplicates`, `over_limit` and `inexact_numbers`.
 
+### Records that are reported
+
+A record whose value is found to repeat an earlier one of its window breaks the rule of this
+check. The first appearance of a value does not, so `a, a, a, b` reports the second and third
+record. `violations.count` equals `details.duplicates`, also when the window passes. Records
+without a value, with a value that could not be compared, or with a missing, null or composite
+one are not reported. To have the records named, set
+[`violations.max_records`](../../../docs/running.md#records-that-break-a-rule):
+
+```yaml
+checks:
+  - kind: duplicate_ratio
+    violations:
+      max_records: 20
+    config:
+      max_duplicate_ratio: 0.001
+```
+
 ### What is not found
 
 - **Repeats across windows.** Each window starts empty. A value that comes again after its window
@@ -139,5 +161,8 @@ negligible: below one in a billion for a window of 100,000 different values.
   removed before the next one is written. A file that does not end with a newline and is not a
   results file is refused at start.
 - A line may be at most 16 MiB.
-- No check keeps records or values. `null_ratio` keeps two counters per window, and
+- A check keeps no records and no values. `null_ratio` keeps two counters per window, and
   `duplicate_ratio` a [bounded](#memory-limit) set of hashes.
+- The engine counts the records that broke the rule of a check. It keeps their positions only for
+  `violations.max_records` of them, none by default, and their values only with
+  `violations.include_values`.
