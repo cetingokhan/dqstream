@@ -89,7 +89,7 @@ pub fn parse_duration(text: &str) -> Result<Duration, Error> {
 /// A window that is complete and whose results are waiting to be published.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClosedWindow {
-    /// Partition the window belongs to.
+    /// Lane the window belongs to.
     pub lane: u32,
     /// The position that may be committed once the results are stored.
     pub last_position: u128,

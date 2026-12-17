@@ -14,7 +14,7 @@ One JSON object per check, per field, per window, described by
 | `id` | Deterministic, see [Result ID](#result-id) |
 | `pipeline` | Pipeline name from the configuration |
 | `window.stream` | Topic or stream that was read |
-| `window.lane` | Ordered part of the stream; a Kafka partition |
+| `window.lane` | [Lane](glossary.md): an ordered part of the stream; a Kafka partition |
 | `window.first_position`, `last_position` | Offsets covered, inclusive, as decimal strings |
 | `window.record_count` | Records in the window |
 | `window.start_time`, `end_time` | Record timestamps in UTC (RFC 3339), or null if the source has none |

@@ -127,7 +127,7 @@ A provider outside this repository does the same in its own binary.
 The smallest examples are the file [source](../providers/standard/src/file_source.rs) and
 [output](../providers/standard/src/file_output.rs).
 
-- A **source** lends each payload to the engine. A record has a `lane` (an ordered part, such as a
+- A **source** lends each payload to the engine. A record has a [`lane`](glossary.md) (an ordered part, such as a
   partition) and a `position` that only grows and can be read again. `commit` stores how far the
   results are published. `poll` waits a while when there is nothing to read, and must not lose
   records if it is cancelled.

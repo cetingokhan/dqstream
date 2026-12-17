@@ -69,6 +69,7 @@ Changing this rule needs an issue and the agreement of the maintainers first.
 | Every parameter of a function or method is described under `# Arguments`, and nothing else is | CI (`doc`) |
 | Doc comments have no broken references, and their examples compile | CI (`doc`, `test`) |
 | What the documentation says is what the code does | review |
+| A word DQStream uses in its own sense is in [Terms](glossary.md), added by the change that introduces it | review |
 
 ### Doc comments
 
