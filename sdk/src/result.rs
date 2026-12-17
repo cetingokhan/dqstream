@@ -126,6 +126,17 @@ fn present<'de, D: serde::Deserializer<'de>>(
     serde_json::Value::deserialize(deserializer).map(Some)
 }
 
+/// Where a check stands that alerts only after several failing windows in a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlertState {
+    /// Failing windows in a row of this check in the lane, up to and including this one. A
+    /// window the check could not decide does not change it.
+    pub consecutive_failures: u32,
+    /// This result is an alert: its window failed, and at least as many in a row as the pipeline
+    /// file asks for.
+    pub firing: bool,
+}
+
 /// The outcome of one check on one field over one window.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CheckResult {
@@ -155,6 +166,10 @@ pub struct CheckResult {
     /// did or because it judges no single record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub violations: Option<Violations>,
+    /// Present on every result of a check that alerts only after several failing windows in a
+    /// row, and on no other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert: Option<AlertState>,
     /// One sentence for people; not to be parsed.
     pub message: String,
     /// Extra information; its content is not part of the contract.

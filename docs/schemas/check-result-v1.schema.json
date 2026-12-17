@@ -64,6 +64,15 @@
         }
       }
     },
+    "alert": {
+      "description": "Where a check stands that alerts only after several failing windows in a row; absent for other checks.",
+      "type": "object",
+      "required": ["consecutive_failures", "firing"],
+      "properties": {
+        "consecutive_failures": { "type": "integer", "minimum": 0 },
+        "firing": { "type": "boolean" }
+      }
+    },
     "message": { "type": "string" },
     "details": { "type": "object" }
   },

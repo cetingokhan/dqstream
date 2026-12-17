@@ -26,6 +26,7 @@ One JSON object per check, per field, per window, described by
 | `observed`, `threshold` | The measured value and the limit, when the check has them |
 | `records.evaluated`, `malformed` | Records the check looked at, and records that could not be read |
 | `violations` | Optional: the [records that broke the rule](#violations) of the check |
+| `alert` | Optional: where a check stands that [alerts after several failing windows](#alerts) |
 | `message` | One sentence for people; do not parse it |
 | `details` | Extra information of the check; its content is not part of the contract |
 
@@ -60,6 +61,26 @@ not judge single records. Records counted in `records.malformed` are not judged.
 if the record had no such field or held an object or an array. A string is cut to at most 128
 bytes of UTF-8. A number is the double precision value the check saw, so a whole number beyond
 2^53 is rounded.
+
+### Alerts
+
+The pipeline file can ask a check to alert only after
+[several failing windows in a row](running.md#alerts-after-several-failing-windows). Every result
+of such a check, a passed one too, has `alert`; results of other checks never do.
+
+| Field | Meaning |
+|---|---|
+| `alert.consecutive_failures` | Failing windows in a row of this check in this lane, this one included; `0` after a window that passed |
+| `alert.firing` | `true` if this result is an alert: its window failed and `consecutive_failures` reached the number the file asks for |
+
+`status`, `severity` and `message` say what the window did, whether or not it alerts, and every
+window is still published. A consumer that tells people about such a check looks at
+`alert.firing` instead of `status`. It stays `true` for every further failing window of the row,
+so tell once by noting when it changes. A window with status `error` neither ends the row nor
+makes it longer, and is not firing.
+
+A result delivered again has the same `alert`, as long as the state file is kept and the lane is
+not rewound behind its committed position by hand.
 
 ### Examples
 
@@ -116,6 +137,7 @@ bytes of UTF-8. A number is the double precision value the check saw, so a whole
     "count": 117,
     "records": [{ "position": "2003", "value": null }, { "position": "2011" }]
   },
+  "alert": { "consecutive_failures": 3, "firing": true },
   "message": "null ratio 0.12 is above 0.05"
 }
 ```
@@ -148,7 +170,8 @@ bytes of UTF-8. A number is the double precision value the check saw, so a whole
 
 The first example only counts its records, which is the default. The second lists two of its 117
 records with their values, as with `max_records: 2` and `include_values: true`: the field of the
-record at 2003 held `null`, and the record at 2011 did not have it.
+record at 2003 held `null`, and the record at 2011 did not have it. It is also an alert: the third
+failing window in a row of a check with `alert_after: 3`.
 
 ### Result ID
 

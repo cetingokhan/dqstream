@@ -77,6 +77,55 @@ check, so a high `max_records` costs memory on each of them. It also makes resul
 values, a listed record can take about 0.85 KB of a result, so a sink topic whose
 `max.message.bytes` was lowered can refuse a long list, which stops the pipeline.
 
+## Alerts after several failing windows
+
+One bad window is often noise. With `alert_after`, a check's results say that it alerts only from
+the given number of failing windows in a row:
+
+```yaml
+state_file: orders.state.json
+targets:
+  - field: amount
+    extract: { mode: json_root, rule: "$.payload.amount" }
+    checks:
+      - kind: null_ratio
+        alert_after: 3
+        config:
+          max_null_ratio: 0.05
+```
+
+| Key | Where | Meaning |
+|---|---|---|
+| `alert_after` | a check | Failing windows in a row, at least 1, from which its results are alerts |
+| `state_file` | a pipeline | Where the count is kept across restarts. Needed if a check has `alert_after`, and not used otherwise |
+
+Every window still gives a result. DQStream sends nothing anywhere else: whoever reads the results
+acts on [`alert.firing`](contracts.md#alerts).
+
+- Every [partition](glossary.md) counts on its own, as it has its own windows.
+- A passed window starts over. A window the check could not decide (`error`) changes nothing.
+- A window that is read again, after a restart, a failed commit or a rebalance, counts once. An
+  `idle` window can cover other records when it is read again, and counts as it then comes out.
+- Only the latest committed windows are remembered. A lane rewound further back than that, for
+  example by resetting the offsets of the consumer group, starts from zero there.
+
+### The state file
+
+It is a small JSON file, written after results are published and before positions are committed,
+so every batch of completed windows costs a write to disk. It is replaced in one step, through
+`<state_file>.tmp`, so a crash leaves the previous one. While it cannot be written, the pipeline
+waits and commits nothing, as when results cannot be published.
+
+- Each pipeline needs its own file, in a folder that exists and that DQStream can write to. A
+  relative path is relative to the working directory, which under the systemd unit is
+  `/var/lib/dqstream`. In a container, put it on a volume, or it is lost with the container.
+- A pipeline whose file is damaged, or was saved by a pipeline of another name or topic, stops
+  and says so. It does not quietly start from zero.
+- Delete the file, while DQStream is stopped, to count from zero; also before turning
+  `alert_after` on again after some time without it, or the old count is taken up.
+- It assumes a single instance. A second one reading the same consumer group counts only the
+  partitions it reads.
+
 ## Secrets and variables
 
 In the settings of a `source` or a `sink`, `${NAME}` stands for the environment variable `NAME`:
@@ -97,8 +146,8 @@ With `health_address` set, for example `0.0.0.0:9000`, DQStream answers over HTT
 | `/livez` | while the process responds | no answer |
 | `/readyz` | while every pipeline is running | 503 |
 
-The body of `/readyz` names each pipeline and its state: `running`, `retrying` (a publish or a
-read failed and is tried again) or `stopped`.
+The body of `/readyz` names each pipeline and its state: `running`, `retrying` (a read, a publish
+or writing the state file failed and is tried again) or `stopped`.
 
 ```json
 {"pipelines":{"orders-quality":"running","payments-quality":"retrying"}}

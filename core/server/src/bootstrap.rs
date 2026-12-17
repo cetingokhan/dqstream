@@ -110,11 +110,21 @@ fn parse_pipelines(content: &str) -> Result<PipelinesFile, Error> {
     }
 
     let mut seen = HashSet::new();
+    let mut state_files = HashSet::new();
     for pipeline in &file.pipelines {
         let name = &pipeline.name;
 
         if !seen.insert(name) {
             return Err(Error::Config(format!("Duplicate pipeline name: '{name}'")));
+        }
+        // One would overwrite what the other saved.
+        if let Some(path) = &pipeline.state_file
+            && !state_files.insert(path)
+        {
+            return Err(Error::Config(format!(
+                "Pipeline '{name}': another pipeline has the state_file '{}' already",
+                path.display()
+            )));
         }
     }
 
@@ -211,6 +221,17 @@ mod tests {
     fn rejects_duplicate_names() {
         let entries = [pipeline("a", "kafka", 1), pipeline("a", "kafka", 1)];
         assert!(error_of(&entries).contains("Duplicate pipeline name"));
+    }
+
+    #[test]
+    fn rejects_a_state_file_used_twice() {
+        let entries = ["a", "b"]
+            .map(|name| format!("{}\n    state_file: state.json", pipeline(name, "kafka", 1)));
+        let error = error_of(&entries);
+        assert!(
+            error.contains("'b'") && error.contains("state.json"),
+            "{error}"
+        );
     }
 
     #[test]

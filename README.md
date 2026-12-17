@@ -25,9 +25,10 @@ bounded, [measured and published](docs/benchmarks.md).
 | `null_ratio` check over count, time and idle windows per partition | Works |
 | [`duplicate_ratio` check](providers/standard/docs/index.md#check-duplicate_ratio): repeated values within one window, in bounded memory | Works |
 | Offsets committed only after results are published (at-least-once), tested by killing the process | Works |
+| [Alerts only after N failing windows in a row](docs/running.md#alerts-after-several-failing-windows), counted across restarts | Works |
 | Your own sources, checks and outputs, compiled in | Works, interfaces may change |
 | YAML configuration, refused with a message when it cannot work | Works |
-| Other checks, baselines, alerts, TLS/SASL | Not implemented |
+| Other checks, baselines, sending alerts to people, TLS/SASL | Not implemented |
 
 ## Getting started
 

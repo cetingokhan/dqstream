@@ -21,6 +21,7 @@ pub mod config;
 mod engine;
 pub mod health;
 pub mod pipeline;
+pub mod state;
 mod variables;
 
 pub use engine::{Engine, EngineBuilder, Running};
