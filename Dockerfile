@@ -16,8 +16,10 @@ COPY --from=toolchain /usr/local/cargo /usr/local/cargo
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     PATH=/usr/local/cargo/bin:$PATH
-# Lists the licenses of the dependencies, which a binary has to be distributed with.
-RUN cargo install --locked cargo-about@0.9.3 --features cli
+# Lists the licenses of the dependencies, which a binary has to be distributed with. Its own
+# dependencies stay out of the registry that the licenses of C libraries are taken from.
+RUN CARGO_HOME=/tmp/tools cargo install --locked --root /usr/local cargo-about@0.9.3 --features cli \
+    && rm -rf /tmp/tools
 
 WORKDIR /src
 COPY . .
