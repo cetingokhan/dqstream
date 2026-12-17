@@ -113,9 +113,9 @@ A larger window finds repeats that are further apart, but never those in another
 
 The check keeps a 64-bit hash of each different value, never the value itself, so long strings
 take no more memory than short ones. It keeps at most `max_distinct_values` of them, in every
-partition and for every configured check, however large the window is: at most about 32 bytes
-times `max_distinct_values`. That is about 3 MB at the default, and 320 MB at the largest
-setting. The memory is kept for the following windows.
+partition and for every configured check, however large the window is. Memory therefore grows with
+this setting, not with the window, and is kept for the following windows. Multiply by the number
+of partitions and checks when choosing a large value.
 
 Once the limit is reached, repeats of remembered values are still found, but another value cannot
 be told apart from a repeat. Such values count in `over_limit`, and **the window cannot pass**:
