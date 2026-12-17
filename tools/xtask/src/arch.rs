@@ -15,6 +15,10 @@ const RULE: &str = "see docs/standards.md, \"Extension model\"";
 const LOADABLE: [&str; 3] = ["cdylib", "dylib", "staticlib"];
 
 /// Verifies the workspace under `root` and returns every violation at once.
+///
+/// # Arguments
+///
+/// * `root` - the folder of the workspace.
 pub(crate) fn check(root: &Path) -> Result<(), String> {
     let workspace = read(&root.join("Cargo.toml"))?;
     let mut violations = check_root(&workspace);
@@ -45,11 +49,21 @@ pub(crate) fn check(root: &Path) -> Result<(), String> {
     }
 }
 
+/// Reads a `Cargo.toml`.
+///
+/// # Arguments
+///
+/// * `path` - the manifest file.
 fn read(path: &Path) -> Result<Table, String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     text.parse().map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Refuses a workspace that no longer forbids unsafe code.
+///
+/// # Arguments
+///
+/// * `manifest` - the workspace's `Cargo.toml`.
 fn check_root(manifest: &Table) -> Vec<String> {
     let unsafe_code = manifest
         .get("workspace")
@@ -64,6 +78,12 @@ fn check_root(manifest: &Table) -> Vec<String> {
     }
 }
 
+/// Refuses a crate that opts out of the lints or could be loaded at run time.
+///
+/// # Arguments
+///
+/// * `member` - folder of the crate, as the workspace lists it.
+/// * `manifest` - its `Cargo.toml`.
 fn check_member(member: &str, manifest: &Table) -> Vec<String> {
     let mut violations = Vec::new();
 
@@ -93,6 +113,12 @@ fn check_member(member: &str, manifest: &Table) -> Vec<String> {
 }
 
 /// The SDK and the core must work with any provider, so they may not know one.
+///
+/// # Arguments
+///
+/// * `member` - folder of the crate; only the SDK and the core are restricted.
+/// * `manifest` - its `Cargo.toml`.
+/// * `providers` - package names of the provider crates.
 fn check_dependencies(member: &str, manifest: &Table, providers: &[&str]) -> Vec<String> {
     if member != "sdk" && !member.starts_with("core/") {
         return Vec::new();

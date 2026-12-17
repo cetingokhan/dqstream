@@ -67,6 +67,10 @@ pub struct WindowLimits {
 
 /// Parses a duration such as `30s`, `5m` or `1h 30m`.
 ///
+/// # Arguments
+///
+/// * `text` - a number with a unit, or several of them.
+///
 /// # Errors
 ///
 /// Returns [`Error::Config`] if the text is not a duration greater than zero.
@@ -98,13 +102,20 @@ pub struct ClosedWindow {
 /// What could not be read as a plain value of one field, in one window.
 #[derive(Debug, Clone, Copy, Default)]
 struct FieldCounts {
+    /// Records that had no such field.
     missing: u64,
+    /// Records that held `null`.
     null: u64,
     /// An object or an array where a value was expected.
     composite: u64,
 }
 
 impl FieldCounts {
+    /// Counts the value, if it is not a plain one.
+    ///
+    /// # Arguments
+    ///
+    /// * `value` - what one record holds in the field.
     fn add(&mut self, value: Value<'_>) {
         match value {
             Value::Missing => self.missing += 1,
@@ -121,9 +132,13 @@ struct Lane {
     checks: Vec<Box<dyn Check>>,
     /// One for each field.
     fields: Vec<FieldCounts>,
+    /// Records so far, the malformed ones included.
     count: u64,
+    /// Records that could not be read.
     malformed: u64,
+    /// Position of the first record.
     first_position: u128,
+    /// Position of the latest record.
     last_position: u128,
     /// Earliest and latest record time.
     times_ms: Option<(i64, i64)>,
@@ -131,18 +146,27 @@ struct Lane {
     opened_ms: Option<i64>,
     /// A record arrived since the last look for idle windows.
     touched: bool,
+    /// When a look for idle windows first found nothing new, if nothing has arrived since.
     quiet_since: Option<Instant>,
 }
 
 /// Turns the records of one pipeline into check results.
 pub struct Processor {
+    /// Name of the pipeline, as results report it.
     pipeline: String,
+    /// Name of the stream, as results report it.
     stream: String,
+    /// When a window closes.
     limits: WindowLimits,
+    /// The fields and their checks, in configuration order.
     targets: Vec<TargetSpec>,
+    /// Reads those fields from a record.
     extractor: Extractor,
+    /// The open window of each lane seen so far.
     lanes: BTreeMap<u32, Lane>,
+    /// Completed windows that were not taken yet.
     closed: Vec<ClosedWindow>,
+    /// The first error while handling a record; nothing is counted after it.
     failure: Option<Error>,
 }
 
@@ -158,6 +182,13 @@ impl fmt::Debug for Processor {
 
 impl Processor {
     /// Checks the configuration, including that every check can be built.
+    ///
+    /// # Arguments
+    ///
+    /// * `pipeline` - name of the pipeline, as results report it; part of every result ID.
+    /// * `stream` - name of the topic or file being read, as results report it; part of every result ID.
+    /// * `limits` - when a window closes.
+    /// * `targets` - the fields to check, at least one, each with at least one check.
     ///
     /// # Errors
     ///
@@ -243,6 +274,10 @@ impl Processor {
     /// Closes the windows of lanes that have had no record for the idle timeout.
     ///
     /// Call it regularly; a lane counts as quiet from the first call that finds nothing new.
+    ///
+    /// # Arguments
+    ///
+    /// * `now` - the current time, which quiet lanes are measured against.
     pub fn close_idle(&mut self, now: Instant) {
         let Some(timeout) = self.limits.idle else {
             return;
@@ -280,6 +315,11 @@ impl Processor {
         self.lanes.values().map(|lane| lane.count).sum()
     }
 
+    /// Counts one record into the window of its lane, closing the windows it completes.
+    ///
+    /// # Arguments
+    ///
+    /// * `record` - the record to count; its lane decides which window.
     fn add(&mut self, record: &Record<'_>) -> Result<(), Error> {
         let lane = match self.lanes.entry(record.lane) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -378,6 +418,12 @@ impl RecordHandler for Processor {
     }
 }
 
+/// Refuses a name that is empty or would make result IDs ambiguous; `what` says whose name it is.
+///
+/// # Arguments
+///
+/// * `what` - whose name it is, for the message, such as `field`.
+/// * `name` - the name to look at.
 fn usable_name(what: &str, name: &str) -> Result<(), Error> {
     if name.is_empty() || name.chars().any(char::is_control) {
         return Err(Error::Config(format!(
@@ -387,6 +433,11 @@ fn usable_name(what: &str, name: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// A fresh instance of every check, in the order of the fields.
+///
+/// # Arguments
+///
+/// * `targets` - the fields whose checks are built.
 fn build_checks(targets: &[TargetSpec]) -> Result<Vec<Box<dyn Check>>, Error> {
     targets
         .iter()
@@ -395,6 +446,16 @@ fn build_checks(targets: &[TargetSpec]) -> Result<Vec<Box<dyn Check>>, Error> {
         .collect()
 }
 
+/// Turns the verdicts on a lane's window into results, and empties the window.
+///
+/// # Arguments
+///
+/// * `pipeline` - name of the pipeline.
+/// * `stream` - name of the stream.
+/// * `targets` - the fields, in the order the lane's checks were built in.
+/// * `lane_number` - which lane the window is of.
+/// * `lane` - the open window; it is empty afterwards.
+/// * `close_reason` - why it ends now.
 fn close(
     pipeline: &str,
     stream: &str,
@@ -470,6 +531,13 @@ fn close(
 }
 
 /// The deterministic ID of a result, as defined in `docs/contracts.md`.
+///
+/// # Arguments
+///
+/// * `pipeline` - name of the pipeline.
+/// * `window` - the records covered; its stream, lane and positions are used.
+/// * `target` - the configured field.
+/// * `check` - name of the check, not its kind.
 #[must_use]
 pub fn result_id(pipeline: &str, window: &Window, target: &str, check: &str) -> String {
     let parts = [

@@ -23,11 +23,19 @@ pub struct FileOutputConfig {
 /// Appends results to a file.
 #[derive(Debug)]
 pub struct FileOutput {
+    /// The results file, for messages.
     path: PathBuf,
+    /// Open for appending.
     file: fs::File,
 }
 
 impl FileOutput {
+    /// Opens the results file.
+    ///
+    /// # Arguments
+    ///
+    /// * `config` - the file to append to.
+    ///
     /// # Errors
     ///
     /// Returns [`Error::Config`] if the file cannot be opened for appending.
@@ -40,6 +48,11 @@ impl FileOutput {
         })
     }
 
+    /// Appends the lines and waits until they are on disk; on failure the file is cut back.
+    ///
+    /// # Arguments
+    ///
+    /// * `lines` - complete lines, each ending with a newline.
     async fn append(&mut self, lines: &[u8]) -> std::io::Result<()> {
         let before = self.file.metadata().await?.len();
         let written = async {
@@ -59,6 +72,10 @@ impl FileOutput {
 
 /// Opens the file for appending, after removing a line that a crash left unfinished. Its window
 /// was never committed, so it is written again.
+///
+/// # Arguments
+///
+/// * `path` - the results file; created if it does not exist.
 fn open(path: &Path) -> std::io::Result<std::fs::File> {
     let mut file = std::fs::OpenOptions::new()
         .create(true)

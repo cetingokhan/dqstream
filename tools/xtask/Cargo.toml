@@ -8,6 +8,8 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+# Reads the sources, to check that parameters are described.
+syn = { version = "3", features = ["full", "visit"] }
 toml = "0.8"
 
 [lints]

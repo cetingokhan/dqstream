@@ -1,6 +1,8 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
+//! Checks: what they see of a record, and what they decide.
+
 use crate::{Severity, Status};
 
 /// The configured field of one record.
@@ -41,6 +43,10 @@ pub struct Outcome {
 /// A data quality check. It keeps a bounded summary of a window, never the records.
 pub trait Check: Send {
     /// Adds one value to the current window.
+    ///
+    /// # Arguments
+    ///
+    /// * `value` - the configured field of one record.
     fn observe(&mut self, value: Value<'_>);
 
     /// Returns the verdict for the window and starts the next one.

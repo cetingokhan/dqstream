@@ -15,8 +15,11 @@ use rdkafka::util::Timeout;
 use serde_json::json;
 use uuid::Uuid;
 
+/// Segments an order's customer can be in.
 const CUSTOMER_SEGMENTS: [&str; 5] = ["premium", "standard", "basic", "trial", "enterprise"];
+/// Currencies of the orders.
 const CURRENCIES: [&str; 4] = ["USD", "EUR", "GBP", "TRY"];
+/// Types of the events.
 const EVENT_TYPES: [&str; 6] = [
     "page_view",
     "click",
@@ -26,16 +29,23 @@ const EVENT_TYPES: [&str; 6] = [
     "error",
 ];
 
+/// What to publish, from the environment.
 #[derive(Debug, Clone)]
 struct Config {
+    /// The Kafka to publish to.
     brokers: String,
+    /// `orders` or `events`; decides the shape of the messages.
     topic: String,
+    /// Messages per second.
     rate: f64,
+    /// Messages to send; 0 for no end.
     count: u64,
+    /// Share of the checked fields that are sent empty.
     null_ratio: f64,
 }
 
 impl Config {
+    /// Reads `KAFKA_BROKERS` and the `PUBLISH_*` variables, with their defaults.
     fn from_env() -> Result<Self> {
         let brokers = env::var("KAFKA_BROKERS").unwrap_or_else(|_| "kafka:29092".to_string());
         let topic = env::var("PUBLISH_TOPIC").unwrap_or_else(|_| "orders".to_string());
@@ -63,6 +73,12 @@ impl Config {
     }
 }
 
+/// The variable as a number, or `default` if it is not set.
+///
+/// # Arguments
+///
+/// * `key` - name of the environment variable.
+/// * `default` - used when it is not set.
 fn parse_env_f64(key: &str, default: f64) -> Result<f64> {
     match env::var(key) {
         Ok(value) => value
@@ -72,6 +88,12 @@ fn parse_env_f64(key: &str, default: f64) -> Result<f64> {
     }
 }
 
+/// The variable as a whole number, or `default` if it is not set.
+///
+/// # Arguments
+///
+/// * `key` - name of the environment variable.
+/// * `default` - used when it is not set.
 fn parse_env_u64(key: &str, default: u64) -> Result<u64> {
     match env::var(key) {
         Ok(value) => value
@@ -81,6 +103,12 @@ fn parse_env_u64(key: &str, default: u64) -> Result<u64> {
     }
 }
 
+/// An order and its key; `amount` and `price` are each null in about `null_ratio` of them.
+///
+/// # Arguments
+///
+/// * `rng` - source of the random values.
+/// * `null_ratio` - between 0 and 1.
 fn make_order_message<R: Rng + ?Sized>(rng: &mut R, null_ratio: f64) -> (String, String) {
     let amount = if rng.gen_bool(null_ratio) {
         None
@@ -112,6 +140,12 @@ fn make_order_message<R: Rng + ?Sized>(rng: &mut R, null_ratio: f64) -> (String,
     (id, payload.to_string())
 }
 
+/// An event and its key. The type follows the JSON, and is left out in about `null_ratio` of them.
+///
+/// # Arguments
+///
+/// * `rng` - source of the random values.
+/// * `null_ratio` - between 0 and 1.
 fn make_event_message<R: Rng + ?Sized>(rng: &mut R, null_ratio: f64) -> (String, String) {
     let now = Timestamp::now().as_second();
 

@@ -20,6 +20,7 @@ use crate::{
 /// Collects the providers of a DQStream binary.
 #[derive(Debug, Default)]
 pub struct EngineBuilder {
+    /// What the providers added so far offer.
     registry: Registry,
     /// The first registration that failed; reported when the engine is built.
     error: Option<Error>,
@@ -27,6 +28,10 @@ pub struct EngineBuilder {
 
 impl EngineBuilder {
     /// Adds everything `provider` offers.
+    ///
+    /// # Arguments
+    ///
+    /// * `provider` - registers its kinds; a failure is reported by [`EngineBuilder::build`].
     #[must_use]
     pub fn provider(mut self, provider: &dyn Provider) -> Self {
         if let Err(e) = provider.register(&mut self.registry) {
@@ -80,14 +85,19 @@ impl EngineBuilder {
 /// A running or startable set of providers.
 #[derive(Debug)]
 pub struct Engine {
+    /// What the compiled-in providers offer.
     registry: Arc<Registry>,
 }
 
 /// The parts of one pipeline.
 struct Parts {
+    /// Name of the pipeline.
     name: String,
+    /// Where the records come from.
     source: Box<dyn Source>,
+    /// Where the results go.
     output: Box<dyn Output>,
+    /// Windows and checks of the pipeline.
     processor: Processor,
 }
 
@@ -104,6 +114,11 @@ impl Engine {
     /// Builds every pipeline, then starts one task for each on the current Tokio runtime.
     ///
     /// A pipeline whose broker client cannot be created is skipped and logged.
+    ///
+    /// # Arguments
+    ///
+    /// * `file` - the pipelines to build.
+    /// * `cancel` - cancel it to stop every pipeline that was started.
     ///
     /// # Errors
     ///
@@ -145,6 +160,11 @@ impl Engine {
             .collect())
     }
 
+    /// Builds the source, output and checks of one configured pipeline, without starting it.
+    ///
+    /// # Arguments
+    ///
+    /// * `config` - one pipeline of the pipeline file.
     fn assemble(&self, config: &PipelineConfig) -> Result<Parts, Error> {
         let source = self
             .registry
@@ -208,6 +228,7 @@ impl Engine {
         })
     }
 
+    /// Reads the configuration and runs the pipelines until Ctrl+C or `SIGTERM`.
     async fn run_until_signal(&self) -> Result<(), Error> {
         info!("dqstream engine starting...");
 
@@ -232,6 +253,12 @@ impl Engine {
 ///
 /// A pipeline that stops by itself does not stop the others, but once none is left there is
 /// nothing to wait for, and the process has to fail so that its supervisor notices.
+///
+/// # Arguments
+///
+/// * `running` - the started pipelines.
+/// * `cancel` - cancelled when `shutdown` resolves, to stop the pipelines.
+/// * `shutdown` - resolves when the process is told to stop.
 async fn supervise(
     running: Vec<Running>,
     cancel: &CancellationToken,
@@ -264,6 +291,10 @@ async fn supervise(
 type Ended = (String, Result<Result<(), Error>, JoinError>);
 
 /// Logs how a pipeline ended.
+///
+/// # Arguments
+///
+/// * `ended` - the pipeline and how it ended, or why it could not be awaited.
 fn report(ended: Result<Ended, JoinError>) {
     match ended {
         Ok((name, Ok(Ok(())))) => info!(pipeline = %name, "Pipeline exited cleanly"),
@@ -276,6 +307,11 @@ fn report(ended: Result<Ended, JoinError>) {
 }
 
 /// Says where in a pipeline a refused setting is.
+///
+/// # Arguments
+///
+/// * `place` - what was being built, such as `source`.
+/// * `error` - only a configuration error gets the place added.
 fn within(place: &str, error: Error) -> Error {
     match error {
         Error::Config(message) => Error::Config(format!("{place}: {message}")),
@@ -284,6 +320,10 @@ fn within(place: &str, error: Error) -> Error {
 }
 
 /// Hands settings to a provider in a form that does not depend on the file format.
+///
+/// # Arguments
+///
+/// * `value` - the settings as read from the pipeline file.
 fn settings(value: &impl serde::Serialize) -> Result<Settings, Error> {
     serde_json::to_value(value)
         .map(Settings::new)

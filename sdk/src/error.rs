@@ -1,6 +1,8 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
+//! The errors providers report.
+
 use thiserror::Error;
 
 /// Why a provider call failed. The kind decides what the engine may do next.

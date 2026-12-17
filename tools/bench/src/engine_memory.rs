@@ -25,6 +25,7 @@ use rdkafka::{
 
 use crate::records::{self, FIELDS};
 
+/// Partitions of the topics that are read.
 const PARTITIONS: i32 = 3;
 /// Messages per second of the reference load.
 const RATE: u32 = 100_000;
@@ -32,8 +33,10 @@ const RATE: u32 = 100_000;
 const STEADY: u32 = 3_000_000;
 /// Records waiting in the topic for the runs that catch up; a multiple of every window size.
 const BACKLOG: u32 = 1_500_000;
+/// How long a run may take before it counts as failed.
 const PATIENCE: Duration = Duration::from_secs(600);
 
+/// Measures the engine under a steady load and while it catches up on a backlog.
 pub(crate) fn run() -> Result<()> {
     let brokers =
         std::env::var("KAFKA_BOOTSTRAP_SERVERS").unwrap_or_else(|_| "localhost:9092".into());
@@ -67,10 +70,15 @@ pub(crate) fn run() -> Result<()> {
     Ok(())
 }
 
+/// What every measurement needs.
 struct Bench {
+    /// The Kafka to measure against.
     brokers: String,
+    /// The `dqstream` binary.
     engine: PathBuf,
+    /// Where the engine is run, with its configuration and log.
     directory: PathBuf,
+    /// Prefix of this run's topics and groups.
     name: String,
 }
 
@@ -86,6 +94,7 @@ impl Drop for Engine {
 }
 
 impl Bench {
+    /// A client for managing topics, and a runtime to wait for it.
     fn admin(&self) -> Result<(AdminClient<DefaultClientContext>, tokio::runtime::Runtime)> {
         let admin = ClientConfig::new()
             .set("bootstrap.servers", &self.brokers)
@@ -93,6 +102,12 @@ impl Bench {
         Ok((admin, tokio::runtime::Runtime::new()?))
     }
 
+    /// Creates a topic of this run and returns its name.
+    ///
+    /// # Arguments
+    ///
+    /// * `suffix` - added to the prefix of this run.
+    /// * `partitions` - how many to create.
     fn topic(&self, suffix: &str, partitions: i32) -> Result<String> {
         let topic = format!("{}-{suffix}", self.name);
         let (admin, runtime) = self.admin()?;
@@ -107,6 +122,11 @@ impl Bench {
         Ok(topic)
     }
 
+    /// Deletes a topic.
+    ///
+    /// # Arguments
+    ///
+    /// * `topic` - full name of the topic.
     fn delete(&self, topic: &str) -> Result<()> {
         let (admin, runtime) = self.admin()?;
         runtime.block_on(admin.delete_topics(&[topic], &AdminOptions::new()))?;
@@ -115,6 +135,12 @@ impl Bench {
 
     /// Writes `count` records, spread evenly over the partitions, at most `rate` per second.
     /// Returns the rate that was reached.
+    ///
+    /// # Arguments
+    ///
+    /// * `topic` - where to write.
+    /// * `count` - how many records.
+    /// * `rate` - the most records per second; `None` writes as fast as possible.
     fn produce(&self, topic: &str, count: u32, rate: Option<u32>) -> Result<f64> {
         let producer: BaseProducer = ClientConfig::new()
             .set("bootstrap.servers", &self.brokers)
@@ -147,6 +173,10 @@ impl Bench {
     }
 
     /// The engine keeps up with the reference load.
+    ///
+    /// # Arguments
+    ///
+    /// * `topic` - an empty topic that the load is written to.
     fn steady(&self, topic: &str) -> Result<()> {
         let results = self.topic("steady-results", 1)?;
         let engine = self.start(topic, &results, "steady", 1_000)?;
@@ -179,6 +209,11 @@ impl Bench {
     }
 
     /// The engine works through a backlog as fast as it can, which is when it buffers most.
+    ///
+    /// # Arguments
+    ///
+    /// * `topic` - a topic already holding the backlog.
+    /// * `window` - records per window of the engine.
     fn catch_up(&self, topic: &str, window: u32) -> Result<()> {
         let group = format!("catch-up-{window}");
         let results = self.topic(&format!("{group}-results"), 1)?;
@@ -197,6 +232,14 @@ impl Bench {
         self.delete(&results)
     }
 
+    /// Starts the engine with one pipeline from `topic` to `results`.
+    ///
+    /// # Arguments
+    ///
+    /// * `topic` - topic the engine reads.
+    /// * `results` - topic it publishes to.
+    /// * `group` - added to the run's prefix to form the consumer group.
+    /// * `window` - records per window.
     fn start(&self, topic: &str, results: &str, group: &str, window: u32) -> Result<Engine> {
         let Self { brokers, name, .. } = self;
         let mut pipelines = format!(
@@ -231,11 +274,19 @@ impl Bench {
 
 /// Counts the records covered by the published results.
 struct Watch {
+    /// Reads the result topic.
     consumer: BaseConsumer,
+    /// Records covered so far.
     records: u64,
 }
 
 impl Watch {
+    /// Starts reading the results in `topic` from their beginning.
+    ///
+    /// # Arguments
+    ///
+    /// * `brokers` - the Kafka to read from.
+    /// * `topic` - the result topic.
     fn new(brokers: &str, topic: &str) -> Result<Self> {
         let consumer: BaseConsumer = ClientConfig::new()
             .set("bootstrap.servers", brokers)
@@ -249,6 +300,11 @@ impl Watch {
         })
     }
 
+    /// Takes in the results that have arrived, waiting at most `wait` for the first.
+    ///
+    /// # Arguments
+    ///
+    /// * `wait` - how long to wait for the first result.
     fn poll(&mut self, wait: Duration) -> Result<()> {
         let mut wait = wait;
         while let Some(message) = self.consumer.poll(wait) {
@@ -265,6 +321,11 @@ impl Watch {
     }
 
     /// Waits until `count` records are covered; returns the largest memory use seen.
+    ///
+    /// # Arguments
+    ///
+    /// * `count` - records that have to be covered.
+    /// * `process` - process ID of the engine, whose memory is watched.
     fn until(&mut self, count: u64, process: u32) -> Result<u64> {
         let deadline = Instant::now() + PATIENCE;
         let mut peak = resident_kib(process)?;
@@ -282,6 +343,10 @@ impl Watch {
 }
 
 /// Resident memory of a process: the peak where the system records it, else the current value.
+///
+/// # Arguments
+///
+/// * `process` - process ID.
 fn resident_kib(process: u32) -> Result<u64> {
     let status = Path::new("/proc").join(process.to_string()).join("status");
     let text = if status.is_file() {
@@ -299,6 +364,11 @@ fn resident_kib(process: u32) -> Result<u64> {
     text.trim().parse().context("the engine has stopped")
 }
 
+/// Kibibytes as mebibytes.
+///
+/// # Arguments
+///
+/// * `kib` - an amount of memory in kibibytes.
 fn mib(kib: u64) -> f64 {
     f64::from(u32::try_from(kib).unwrap_or(u32::MAX)) / 1024.0
 }

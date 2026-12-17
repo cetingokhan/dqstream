@@ -7,10 +7,12 @@
 //! (`./dqdev`) and CI all run the steps listed here.
 
 mod arch;
+mod params;
 mod site;
 
 use std::{env, path::Path, process::Command, process::ExitCode};
 
+/// Printed for a command line that is not understood.
 const USAGE: &str = "usage: cargo xtask <step>... [-- <test arguments>]
 
 steps:
@@ -19,7 +21,7 @@ steps:
   format   rewrite files with rustfmt
   clippy   lint, with warnings as errors
   test     unit tests
-  doc      API documentation, with warnings as errors
+  doc      parameters described, and API documentation with warnings as errors
   it       integration tests, which need Kafka (KAFKA_BOOTSTRAP_SERVERS)
   deny     licenses and security advisories (needs cargo-deny)
   site     the website in target/site, with its links checked (needs mdbook)
@@ -27,21 +29,33 @@ steps:
   check    arch, fmt, clippy, test, doc, deny and site
   all      check and it";
 
+/// One thing `cargo xtask` can do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
+    /// The architecture rules.
     Arch,
+    /// The formatting check.
     Fmt,
+    /// Rewriting files with rustfmt.
     Format,
+    /// Lints.
     Clippy,
+    /// Unit tests.
     Test,
+    /// API documentation.
     Doc,
+    /// Tests that need Kafka.
     Integration,
+    /// Licenses and advisories.
     Deny,
+    /// The website and its links.
     Site,
+    /// Speed and memory measurements.
     Bench,
 }
 
 impl Step {
+    /// The steps of `check`, in order.
     const CHECK: [Self; 7] = [
         Self::Arch,
         Self::Fmt,
@@ -84,6 +98,10 @@ impl Step {
     }
 
     /// Arguments after `--` on the command line, adapted to what this step accepts.
+    ///
+    /// # Arguments
+    ///
+    /// * `test_args` - what follows `--` on the command line.
     fn extra_args(self, test_args: &[String]) -> Vec<&str> {
         let mut extra: Vec<&str> = test_args.iter().map(String::as_str).collect();
         match self {
@@ -104,6 +122,10 @@ impl Step {
 }
 
 /// Splits the command line into the steps to run and the arguments for the tests.
+///
+/// # Arguments
+///
+/// * `args` - the command line without the program name.
 fn parse(args: &[String]) -> Result<(Vec<Step>, &[String]), String> {
     let split = args.iter().position(|arg| arg == "--");
     let (names, test_args) = match split {
@@ -139,6 +161,12 @@ fn parse(args: &[String]) -> Result<(Vec<Step>, &[String]), String> {
     Ok((steps, test_args))
 }
 
+/// Runs one step on this repository.
+///
+/// # Arguments
+///
+/// * `step` - what to do.
+/// * `test_args` - what follows `--` on the command line.
 fn run(step: Step, test_args: &[String]) -> Result<(), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     if step == Step::Arch {
@@ -148,6 +176,10 @@ fn run(step: Step, test_args: &[String]) -> Result<(), String> {
     if step == Step::Site {
         eprintln!("\n==> website");
         return site::build(&root);
+    }
+    if step == Step::Doc {
+        eprintln!("\n==> parameter documentation");
+        params::check(&root)?;
     }
     if step == Step::Bench {
         // The benchmarks start the engine, so it has to be there.
@@ -161,6 +193,13 @@ fn run(step: Step, test_args: &[String]) -> Result<(), String> {
     )
 }
 
+/// Runs cargo with `args`, set up as the step needs it.
+///
+/// # Arguments
+///
+/// * `root` - the folder of the workspace, where cargo runs.
+/// * `step` - decides the environment, and is named if cargo fails.
+/// * `args` - the arguments of cargo.
 fn cargo(root: &Path, step: Step, args: &[&str]) -> Result<(), String> {
     let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
 

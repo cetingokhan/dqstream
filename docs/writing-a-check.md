@@ -78,7 +78,8 @@ first, and refused settings.
 ./dqdev test -- empty_ratio
 ```
 
-**9. Use it** in a pipeline file, and document the `kind` and its settings in the README:
+**9. Use it** in a pipeline file, and document the `kind` and its settings in the provider's
+`docs/index.md`:
 
 ```yaml ignore
 targets:
@@ -141,5 +142,7 @@ otherwise.
 
 - [ ] `./dqdev all` passes
 - [ ] The behavior has tests
+- [ ] The code has [doc comments](standards.md#doc-comments), with each parameter under
+  `# Arguments`
 - [ ] The `kind` has a section in the provider's `docs/index.md`, like those of the
   [standard provider](../providers/standard/docs/index.md), with an example and every setting
