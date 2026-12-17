@@ -51,6 +51,20 @@ impl Node {
         });
         &mut self.children[at].1
     }
+
+    /// Marks every path that goes through this node as missing.
+    ///
+    /// # Arguments
+    ///
+    /// * `slots` - what was found at each path.
+    fn forget(&self, slots: &mut [Slot]) {
+        for &slot in &self.slots {
+            slots[slot] = Slot::Missing;
+        }
+        for (_, child) in &self.children {
+            child.forget(slots);
+        }
+    }
 }
 
 /// Extracts a fixed set of `$.a.b` paths from records.
@@ -236,12 +250,16 @@ impl<'de> Visitor<'de> for Capture<'_, '_> {
         self.set(&Slot::Composite);
         while let Some(child) = object.next_key_seed(Key(self.node))? {
             match child {
-                Some(node) => object.next_value_seed(Capture {
-                    node,
-                    payload: self.payload,
-                    slots: &mut *self.slots,
-                    unescaped: &mut *self.unescaped,
-                })?,
+                Some(node) => {
+                    // The last of two equal keys counts, so an earlier one leaves nothing behind.
+                    node.forget(self.slots);
+                    object.next_value_seed(Capture {
+                        node,
+                        payload: self.payload,
+                        slots: &mut *self.slots,
+                        unescaped: &mut *self.unescaped,
+                    })?;
+                }
                 None => {
                     object.next_value::<IgnoredAny>()?;
                 }
@@ -334,6 +352,28 @@ mod tests {
             [Value::Number(1.0)]
         );
         assert_eq!(values(&mut extractor, b"{}", 1), [Value::Missing]);
+    }
+
+    #[test]
+    fn the_last_of_two_equal_keys_counts_also_for_longer_paths() {
+        let mut extractor = Extractor::new(["$.p.a", "$.p.b.c"]).expect("valid rules");
+        for (payload, expected) in [
+            (
+                &br#"{"p":{"a":1,"b":{"c":2}},"p":{}}"#[..],
+                [Value::Missing, Value::Missing],
+            ),
+            (br#"{"p":{"a":1},"p":5}"#, [Value::Missing, Value::Missing]),
+            (
+                br#"{"p":{"a":1,"b":{"c":2}},"p":{"a":3}}"#,
+                [Value::Number(3.0), Value::Missing],
+            ),
+            (
+                br#"{"p":{"b":{"c":2},"b":null}}"#,
+                [Value::Missing, Value::Missing],
+            ),
+        ] {
+            assert_eq!(values(&mut extractor, payload, 2), expected);
+        }
     }
 
     #[test]
