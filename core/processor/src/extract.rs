@@ -248,11 +248,18 @@ impl<'de> Visitor<'de> for Capture<'_, '_> {
 
     fn visit_map<A: MapAccess<'de>>(mut self, mut object: A) -> Result<(), A::Error> {
         self.set(&Slot::Composite);
+        // One bit for each child this object has named. Children 64 apart share a bit, which
+        // only means forgetting where there is nothing to forget.
+        let mut named = 0_u64;
         while let Some(child) = object.next_key_seed(Key(self.node))? {
             match child {
-                Some(node) => {
+                Some((at, node)) => {
                     // The last of two equal keys counts, so an earlier one leaves nothing behind.
-                    node.forget(self.slots);
+                    let bit = 1_u64 << (at % 64);
+                    if named & bit != 0 {
+                        node.forget(self.slots);
+                    }
+                    named |= bit;
                     object.next_value_seed(Capture {
                         node,
                         payload: self.payload,
@@ -273,7 +280,8 @@ impl<'de> Visitor<'de> for Capture<'_, '_> {
 struct Key<'n>(&'n Node);
 
 impl<'n, 'de> DeserializeSeed<'de> for Key<'n> {
-    type Value = Option<&'n Node>;
+    /// The child of that name and its position among the children.
+    type Value = Option<(usize, &'n Node)>;
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
         deserializer.deserialize_str(self)
@@ -281,7 +289,7 @@ impl<'n, 'de> DeserializeSeed<'de> for Key<'n> {
 }
 
 impl<'n> Visitor<'_> for Key<'n> {
-    type Value = Option<&'n Node>;
+    type Value = Option<(usize, &'n Node)>;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("an object key")
@@ -292,8 +300,9 @@ impl<'n> Visitor<'_> for Key<'n> {
             .0
             .children
             .iter()
-            .find(|(name, _)| name == key)
-            .map(|(_, node)| node))
+            .enumerate()
+            .find(|(_, (name, _))| name == key)
+            .map(|(at, (_, node))| (at, node)))
     }
 }
 
