@@ -216,5 +216,7 @@ pipelines:
 - Unknown keys are refused.
 - In the settings of a `source` or `sink`, `${NAME}` is taken from the environment; see
   [secrets and variables](running.md#secrets-and-variables).
+- `connections` is optional. A `source` or `sink` also takes the settings of the one its
+  `connection_ref` names; see [named connections](running.md#named-connections).
 - Adding an optional key keeps the version. A change that makes a valid file invalid, or gives it
   another meaning, needs a new version.

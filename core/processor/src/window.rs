@@ -59,13 +59,14 @@ pub struct TargetSpec {
     pub checks: Vec<CheckSpec>,
 }
 
-/// When a window closes. At least one of `records` and `duration` must be set.
+/// When a window closes. `records` must be set; the others close a window earlier.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WindowLimits {
-    /// Close after this many records.
+    /// Close after this many records. [`Processor::new`] refuses limits without it.
     pub records: Option<u64>,
     /// Close when a record is at least this much later than the first one of the window,
-    /// going by record timestamps. That record starts the next window.
+    /// going by record timestamps. That record starts the next window. A window that begins
+    /// with a record dated ahead may never end this way, which is why `records` is required.
     pub duration: Option<Duration>,
     /// Close when no record has arrived for this long.
     pub idle: Option<Duration>,
@@ -214,10 +215,14 @@ impl Processor {
         if limits.records == Some(0) {
             return Err(Error::Config("window_size must be greater than 0".into()));
         }
-        if limits.records.is_none() && limits.duration.is_none() {
-            return Err(Error::Config(
-                "processing needs window_size, window_duration or both".into(),
-            ));
+        if limits.records.is_none() {
+            return Err(Error::Config(if limits.duration.is_some() {
+                "window_duration needs window_size as well: without it, a record dated ahead \
+                 can keep a window open for good"
+                    .into()
+            } else {
+                "processing needs window_size".into()
+            }));
         }
         usable_name("pipeline", &pipeline)?;
         if targets.is_empty() {
@@ -1242,12 +1247,17 @@ mod tests {
         );
     }
 
+    /// Windows of `records` records that may also end after 10 seconds of record time.
+    fn timed(records: u64) -> WindowLimits {
+        WindowLimits {
+            duration: Some(Duration::from_secs(10)),
+            ..counted(records)
+        }
+    }
+
     #[test]
     fn a_time_window_ends_before_the_first_record_beyond_it() {
-        let mut processor = with_limits(WindowLimits {
-            duration: Some(Duration::from_secs(10)),
-            ..WindowLimits::default()
-        });
+        let mut processor = with_limits(timed(100));
         // The time of a record is its position in seconds; 3 is late and stays in the window.
         for position in [5, 6, 14] {
             feed(&mut processor, 0, position, r#"{"amount":1}"#);
@@ -1266,12 +1276,8 @@ mod tests {
 
     #[test]
     fn reading_again_after_a_commit_gives_the_same_time_windows() {
-        let limits = WindowLimits {
-            duration: Some(Duration::from_secs(10)),
-            ..WindowLimits::default()
-        };
         let results = |from: u128| {
-            let mut processor = with_limits(limits);
+            let mut processor = with_limits(timed(100));
             for position in (from..60).step_by(3) {
                 feed(&mut processor, 0, position, r#"{"amount":1}"#);
             }
@@ -1284,6 +1290,46 @@ mod tests {
         for (index, window) in all.iter().enumerate() {
             assert_eq!(results(window.last_position + 3), all[index + 1..]);
         }
+    }
+
+    #[test]
+    fn a_record_dated_ahead_holds_a_window_open_for_no_more_than_its_size() {
+        let mut processor = with_limits(timed(5));
+        for position in 0..13_u32 {
+            // The fourth record is dated far ahead, the others a second after each other.
+            let seconds = if position == 3 {
+                1_000_000
+            } else {
+                i64::from(position)
+            };
+            processor.record(Record {
+                lane: 0,
+                position: position.into(),
+                timestamp_ms: Some(1_000 * seconds),
+                payload: b"{}",
+            });
+        }
+        let windows: Vec<_> = processor
+            .take_closed()
+            .iter()
+            .map(|closed| {
+                let window = &closed.results[0].window;
+                (
+                    window.first_position,
+                    window.last_position,
+                    window.close_reason,
+                )
+            })
+            .collect();
+        // It ends the window before it, and its own ends with the size instead of the duration.
+        assert_eq!(
+            windows,
+            [
+                (0, 2, CloseReason::Duration),
+                (3, 7, CloseReason::Count),
+                (8, 12, CloseReason::Count),
+            ]
+        );
     }
 
     #[test]
@@ -1360,6 +1406,10 @@ mod tests {
     #[test]
     fn refuses_configurations_that_would_check_nothing() {
         let never_closes = WindowLimits::default();
+        let duration_alone = WindowLimits {
+            duration: Some(Duration::from_secs(10)),
+            ..WindowLimits::default()
+        };
         let no_checks = vec![target("amount", &[])];
         let mut bad_rule = vec![target("amount", &["x"])];
         bad_rule[0].path = "amount".into();
@@ -1368,7 +1418,12 @@ mod tests {
             (counted(1), no_checks, "field 'amount' has no checks"),
             (counted(1), bad_rule, "field 'amount'"),
             (counted(0), vec![target("a", &["x"])], "window_size"),
-            (never_closes, vec![target("a", &["x"])], "window_duration"),
+            (never_closes, vec![target("a", &["x"])], "needs window_size"),
+            (
+                duration_alone,
+                vec![target("a", &["x"])],
+                "window_duration needs window_size",
+            ),
         ] {
             let error = Processor::new("p", "s", limits, targets)
                 .map(|_| ())

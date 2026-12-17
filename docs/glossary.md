@@ -8,6 +8,7 @@ Words that DQStream uses in a particular sense, in its configuration, its result
 |---|---|
 | Pipeline | One configured route: a source, the fields to check, the window and a sink. Pipelines run independently of each other |
 | Source | Reads records from a stream, such as a Kafka topic or a file |
+| Connection | Settings declared once under `connections` and shared by the sources and sinks that name it with `connection_ref`. The Kafka setting `connection` is something else: the list of brokers |
 | Sink, output | Where results go. The pipeline file says `sink`; the code and the provider documentation call the component an output |
 | Record | One message of the stream: its bytes, its lane, its position and, if the source has one, its time |
 | Stream | What a source reads, as results report it: the topic, or the file |

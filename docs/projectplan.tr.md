@@ -50,7 +50,7 @@ Mesajları tek tek geçerli olduğu halde zamanla bozulan (null oranı artan, da
 
 ## 5. Davranış Sözleşmesi
 
-- **Pencereler partition bazındadır.** Pencere, kayıt sayısı ya da kayıt zaman damgalarıyla ölçülen süre dolunca kapanır. Veri gelmezse boşta kalma süresi pencereyi kapatır; yalnızca bu durum yeniden okumada farklılık gösterebilir.
+- **Pencereler partition bazındadır.** Pencere, kayıt sayısı dolunca, ayarlandıysa kayıt zaman damgalarıyla ölçülen süre dolunca da daha erken kapanır. Yanlış bir zaman damgası pencereyi açık tutamasın diye kayıt sayısı zorunludur. Veri gelmezse boşta kalma süresi pencereyi kapatır; yalnızca bu durum yeniden okumada farklılık gösterebilir.
 - **Ham veri biriktirilmez.** Her kontrol, mesaj başına sabit boyutlu bir toplayıcıyı günceller. Tek istisna pipeline dosyasında açıkça istenmelidir: kuralı bozan en çok `violations.max_records` kaydın konumu, `include_values` ile değeri de, sonuçları yayınlanana kadar tutulur.
 - **Yayınladıktan sonra commit.** Offset, onu kapsayan sonuçlar yayınlanmadan commit edilmez. Teslimat "en az bir kez"dir; tüketiciler tekrarları ayıklayabilsin diye her sonucun deterministik bir kimliği vardır (pipeline, topic, partition, offset aralığı, alan, kontrol).
 - **Yarım pencere saklanmaz.** Yeniden başlatmada ya da bir partition başka bir örneğe geçtiğinde commit edilmemiş offset'lerden yeniden oluşturulur. Bir örnek partition'ın elinden alındığını öğrendikten sonra o partition için hiçbir şey yayınlamaz ve commit etmez.
@@ -80,8 +80,8 @@ Mesajları tek tek geçerli olduğu halde zamanla bozulan (null oranı artan, da
 |---|---|---|
 | Provider'lar | Her dış sistem, derlemeye dahil edilen bir provider crate'idir; çıkış ve bildirimler ayrı container da olabilir | Çekirdek değişmeden genişler, `unsafe` yok, çalışma zamanı maliyeti yok |
 | Çekirdek kütüphane | Pencere, toplayıcı ve kontrollerin broker ya da async bağımlılığı yok; broker'lar adaptördür | Kafka olmadan test edilir, Apache Iggy'den yeniden kullanılabilir |
-| Kontrol API'si | Her kaydı yargılayan `observe`, pencere için sonra `finish()` | Mevcut API tüm pencereyi bellekte tutmayı gerektiriyor |
-| Kaynak API'si | Mesaj içeriği kopyalanmadan ödünç verilir | `RawMessage` şu an her mesajı kopyalıyor |
+| Kontrol API'si | Her kaydı yargılayan `observe`, pencere için sonra `finish()` | Hiçbir kontrol tüm pencereyi bellekte tutmayı gerektirmez |
+| Kaynak API'si | Mesaj içeriği kopyalanmadan ödünç verilir | Mesaj başına kopya yok |
 | Apache Arrow | Ana işleme yolunda yok | Artımlı toplayıcılar Arrow gerektirmiyor |
 | Kurallar | Önce Rust ile yazılmış hazır kontroller; ifade olarak yazılan kurallar sonra, kendi provider'ında | İfade kullanmayan bunun bedelini ödemez |
 | Referans pencereleri | Toplamları motor tutar; yeniden başlatmada veri tekrar okunarak kurulur | Bunlar için durum dosyası ya da veritabanı gerekmez |
@@ -148,8 +148,10 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 ### M3 - Kontroller ve drift
 - [ ] Tip/şema, aralık ve küme, hacim ve tazelik kontrolleri
 - [ ] Bir kaydın alanları arasındaki kurallar; koşul ve karşılaştırma için yerleşik kontrol
-- [ ] Tekrar eden kayıt, okunamayan kayıt ve metin deseni kontrolleri
-- [ ] Kurallar için temel: kurala uymayan kayıtlar raporlanır, motor referans penceresi üzerinden toplamları tutar
+- [x] Tekrar eden kayıt kontrolü (`duplicate_ratio`)
+- [ ] Okunamayan kayıt ve metin deseni kontrolleri
+- [x] Kurallar için temel: kurala uymayan kayıtlar raporlanır
+- [ ] Kurallar için temel: motor referans penceresi üzerinden toplamları tutar
 - [ ] Referans penceresinin ortalamasından sapma kontrolü
 - [ ] `profile` komutu
 - [ ] Baseline formatı ve PSI

@@ -25,10 +25,14 @@ bounded, [measured and published](docs/benchmarks.md).
 | `null_ratio` check over count, time and idle windows per partition | Works |
 | [`duplicate_ratio` check](providers/standard/docs/index.md#check-duplicate_ratio): repeated values within one window, in bounded memory | Works |
 | Offsets committed only after results are published (at-least-once), tested by killing the process | Works |
+| [Rebalances](providers/kafka/docs/index.md#when-partitions-move): partitions that are taken away are dropped, and their next reader starts from the committed offset | Works, with the `range` and `roundrobin` assignments |
+| [TLS and SASL](providers/kafka/docs/index.md#tls-and-sasl) (PLAIN, SCRAM) for Kafka | Works; no Kerberos or OAuth |
+| [Records that break a rule](docs/running.md#records-that-break-a-rule): counted in the results, and listed by position, with values if asked for | Works |
+| [Health probes](docs/running.md#health), and `dqstream check` for a configuration | Works |
 | [Alerts only after N failing windows in a row](docs/running.md#alerts-after-several-failing-windows), counted across restarts | Works |
 | Your own sources, checks and outputs, compiled in | Works, interfaces may change |
 | YAML configuration, refused with a message when it cannot work | Works |
-| Other checks, baselines, sending alerts to people, TLS/SASL | Not implemented |
+| Other checks, baselines, sending alerts to people, metrics | Not implemented |
 
 ## Getting started
 
@@ -101,8 +105,8 @@ only when the file asks for it.
 ### Windows
 
 Every partition has its own window; results and code call it a [lane](docs/glossary.md).
-`processing` says when it closes; `window_size`,
-`window_duration` or both must be set.
+`processing` says when it closes; `window_size` must be
+set, and the other keys close a window earlier.
 
 | Key | The window closes |
 |---|---|
@@ -115,6 +119,10 @@ Every partition has its own window; results and code call it a [lane](docs/gloss
   arrives; add `idle_timeout` if the last window must not wait. A record that is older than the
   window stays in it.
 - Records without a timestamp never end a time window. The file source has none.
+- Timestamps come from producers and can be wrong. A record dated `window_duration` or more
+  ahead ends the window before it and is the first one of the next, which may then never end by
+  duration. `window_size` ends it after that many records at most, which is why
+  `window_duration` cannot be set without it.
 - `idle_timeout` goes by the clock and is looked at every few seconds. Choose it well above the
   usual gaps: reading the same records again can then give other idle windows.
 - A partition that moves to another instance loses its unfinished window there, and gets a new
