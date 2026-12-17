@@ -1,5 +1,21 @@
 # Running DQStream
 
+## Installing
+
+Nothing is released yet. From the first release on:
+
+- **Container:** `ghcr.io/cetingokhan/dqstream:<version>`. Mount your pipeline file at
+  `/etc/dqstream/pipelines.yaml` and pass the passwords it needs as environment variables.
+  [Health probes](#health) answer on port 9000.
+- **Linux server:** the archive of the GitHub release holds the binary, a systemd unit and
+  `INSTALL.md`. It needs glibc 2.34 or newer.
+
+Until then, build either from the sources:
+
+```bash
+docker build -t dqstream .
+```
+
 ## Command line
 
 ```text

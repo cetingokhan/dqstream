@@ -8,9 +8,15 @@
 
 mod arch;
 mod params;
+mod release;
 mod site;
 
-use std::{env, path::Path, process::Command, process::ExitCode};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    process::Command,
+    process::ExitCode,
+};
 
 /// Printed for a command line that is not understood.
 const USAGE: &str = "usage: cargo xtask <step>... [-- <test arguments>]
@@ -27,7 +33,9 @@ steps:
   site     the website in target/site, with its links checked (needs mdbook)
   bench    speed and memory measurements, see docs/benchmarks.md
   check    arch, fmt, clippy, test, doc, deny and site
-  all      check and it";
+  all      check and it
+
+release <step>: the version and changelog of a release, see docs/releasing.md";
 
 /// One thing `cargo xtask` can do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,6 +169,11 @@ fn parse(args: &[String]) -> Result<(Vec<Step>, &[String]), String> {
     Ok((steps, test_args))
 }
 
+/// The folder of the repository.
+fn repository() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
 /// Runs one step on this repository.
 ///
 /// # Arguments
@@ -168,7 +181,7 @@ fn parse(args: &[String]) -> Result<(Vec<Step>, &[String]), String> {
 /// * `step` - what to do.
 /// * `test_args` - what follows `--` on the command line.
 fn run(step: Step, test_args: &[String]) -> Result<(), String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = repository();
     if step == Step::Arch {
         eprintln!("\n==> architecture check");
         return arch::check(&root);
@@ -224,6 +237,17 @@ fn cargo(root: &Path, step: Step, args: &[&str]) -> Result<(), String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
+    if let Some((command, rest)) = args.split_first()
+        && command == "release"
+    {
+        return match release::run(&repository(), rest) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("error: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let (steps, test_args) = match parse(&args) {
         Ok(parsed) => parsed,
         Err(error) => {

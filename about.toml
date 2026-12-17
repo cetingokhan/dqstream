@@ -1,0 +1,15 @@
+# Licenses that may be distributed with a binary, for `cargo about` (deploy/licenses.sh).
+# Keep in step with the list in deny.toml.
+accepted = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+# Only what is built into the program.
+ignore-build-dependencies = false
+ignore-dev-dependencies = true
+private = { ignore = true }

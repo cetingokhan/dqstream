@@ -15,6 +15,7 @@ usage: ./dqdev <command> [-- <test arguments>]
   arch | fmt | clippy | doc | deny
   site           build the website into target/site and check its links
   format         rewrite files with rustfmt
+  release        prepare <patch|minor|major|X.Y.Z>, see docs/releasing.md
   hooks          run the checks before every commit in this clone
   shell          open a shell in the dev container, with Kafka running
   down           stop the dev environment
@@ -67,7 +68,7 @@ case "$command" in
         start_kafka
         in_dev cargo xtask "$command" "$@"
         ;;
-    check | arch | test | fmt | format | clippy | doc | deny | site)
+    check | arch | test | fmt | format | clippy | doc | deny | site | release)
         require_docker
         in_dev cargo xtask "$command" "$@"
         ;;
