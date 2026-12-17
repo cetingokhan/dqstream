@@ -31,13 +31,14 @@ Data and platform engineers whose messages are individually valid but drift over
 - TLS and SASL (PLAIN, SCRAM) for Kafka
 - A single DQStream instance per deployment
 - `json_root` field extraction
-- Checks: `null_ratio`, type/schema, range and set, volume and freshness, PSI drift
+- Checks: `null_ratio`, type/schema, range and set, volume and freshness, duplicates, unreadable records, text pattern and length, conditions across fields, deviation from a reference average, PSI drift
 - `profile` command: samples a topic, proposes YAML and writes a baseline
 - Results topic
 - YAML configuration, multiple isolated pipelines
 
 ### Not in v0.1
 - `regex` extraction (first candidate after v0.1)
+- Rules written as expressions
 - Avro, Protobuf, Schema Registry
 - Apache Iggy (see section 10), Redis Streams, Arrow Flight, Pub/Sub
 - Running several replicas or a multi-node cluster
@@ -82,6 +83,8 @@ Data and platform engineers whose messages are individually valid but drift over
 | Check API | `observe(value)` then `finish()` | The current API needs the whole window in memory |
 | Source API | Lend the payload without copying | `RawMessage` currently copies every payload |
 | Apache Arrow | Not in the core path | Incremental accumulators do not need it |
+| Rules | Built-in checks in Rust first; rules written as expressions come later, in a provider of their own | Who does not use expressions pays nothing for them |
+| Reference windows | The engine keeps the aggregates; after a restart they are built again by reading the data again | No state file or database for them |
 | State | `StateStore` trait, atomic file snapshot by default | Faster builds, easier contribution; RocksDB can be an optional feature later |
 | librdkafka | Set prefetch limits explicitly | Its defaults would dominate the memory footprint |
 
@@ -144,6 +147,10 @@ Measured on 2026-12-17, see [benchmarks](benchmarks.md).
 
 ### M3 - Checks and drift
 - [ ] Type/schema, range and set, volume and freshness checks
+- [ ] Rules across the fields of a record, with a built-in check for conditions and comparisons
+- [ ] Duplicate, unreadable record and text pattern checks
+- [ ] Groundwork for rules: records that break a rule are reported, and the engine keeps aggregates over a reference window
+- [ ] Check for deviation from the average of the reference window
 - [ ] `profile` command
 - [ ] Baseline format and PSI
 
@@ -156,7 +163,7 @@ Measured on 2026-12-17, see [benchmarks](benchmarks.md).
 - [x] Documented release process
 
 ### After v0.1
-`regex` extraction, Avro and Protobuf, providers for Apache Iggy, webhook alerts and Prometheus, more sources, several replicas.
+`regex` extraction, Avro and Protobuf, providers for Apache Iggy, webhook alerts and Prometheus, more sources, several replicas, checks for window statistics, distinct values, sequence order and percentiles, and a provider for rules written as expressions.
 
 Also kept for later quality rules: **sliding windows**, **joins between streams** and running as a
 **multi-node cluster**. Each needs its own design first: a join has to hold keys or records, which
