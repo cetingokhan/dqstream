@@ -55,15 +55,14 @@ pub struct TargetSpec {
     pub checks: Vec<CheckSpec>,
 }
 
-/// When a window closes. At least one of `records` and `duration` must be set.
+/// When a window closes. `records` must be set; the others close a window earlier.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WindowLimits {
-    /// Close after this many records.
+    /// Close after this many records. [`Processor::new`] refuses limits without it.
     pub records: Option<u64>,
     /// Close when a record is at least this much later than the first one of the window,
-    /// going by record timestamps. That record starts the next window. A first record that
-    /// turns out to be dated ahead does not hold the window open: if at least half of the
-    /// records are older than it, the window also closes once those span this much.
+    /// going by record timestamps. That record starts the next window. A window that begins
+    /// with a record dated ahead may never end this way, which is why `records` is required.
     pub duration: Option<Duration>,
     /// Close when no record has arrived for this long.
     pub idle: Option<Duration>,
@@ -130,74 +129,6 @@ impl FieldCounts {
     }
 }
 
-/// The record times that say when a time window ends.
-///
-/// It is made of the records of the open window alone, so reading them again gives the same end.
-#[derive(Clone, Copy)]
-struct Clock {
-    /// Time of the first record that had one; the window is measured from it.
-    opened_ms: i64,
-    /// Earliest time among the records older than that one.
-    earliest_older_ms: Option<i64>,
-    /// How many records were older than it.
-    older: u64,
-    /// How many records with a time were not, the first one included.
-    not_older: u64,
-}
-
-impl Clock {
-    /// The clock of a window whose first record with a time is this one.
-    ///
-    /// # Arguments
-    ///
-    /// * `time_ms` - time of that record, in milliseconds since the Unix epoch.
-    fn opened(time_ms: i64) -> Self {
-        Self {
-            opened_ms: time_ms,
-            earliest_older_ms: None,
-            older: 0,
-            not_older: 1,
-        }
-    }
-
-    /// Takes in the time of one more record of the window.
-    ///
-    /// # Arguments
-    ///
-    /// * `time_ms` - time of that record, in milliseconds since the Unix epoch.
-    fn add(&mut self, time_ms: i64) {
-        if time_ms < self.opened_ms {
-            self.older += 1;
-            self.earliest_older_ms = Some(
-                self.earliest_older_ms
-                    .map_or(time_ms, |earliest| earliest.min(time_ms)),
-            );
-        } else {
-            self.not_older += 1;
-        }
-    }
-
-    /// Whether the window ends before a record of this time.
-    ///
-    /// It does if the record is a whole duration later than the first one. If the first one is
-    /// dated ahead of the lane, no record may ever be; then most records are older than it, and
-    /// the window ends once those span the duration. A few late records are not enough for that.
-    ///
-    /// # Arguments
-    ///
-    /// * `time_ms` - time of the record, in milliseconds since the Unix epoch.
-    /// * `duration` - how long a window lasts.
-    fn ends_before(&self, time_ms: i64, duration: Duration) -> bool {
-        let spans = |from: i64| {
-            u128::try_from(time_ms.saturating_sub(from)).is_ok_and(|ms| ms >= duration.as_millis())
-        };
-        spans(self.opened_ms)
-            || (time_ms < self.opened_ms
-                && self.older >= self.not_older
-                && self.earliest_older_ms.is_some_and(spans))
-    }
-}
-
 /// The open window of one lane.
 struct Lane {
     /// The checks of all fields, in configuration order.
@@ -214,8 +145,8 @@ struct Lane {
     last_position: u128,
     /// Earliest and latest record time.
     times_ms: Option<(i64, i64)>,
-    /// Says when a time window ends; `None` until a record had a time.
-    clock: Option<Clock>,
+    /// Time of the first record that had one; time windows are measured from it.
+    opened_ms: Option<i64>,
     /// A record arrived since the last look for idle windows.
     touched: bool,
     /// When a look for idle windows first found nothing new, if nothing has arrived since.
@@ -278,10 +209,14 @@ impl Processor {
         if limits.records == Some(0) {
             return Err(Error::Config("window_size must be greater than 0".into()));
         }
-        if limits.records.is_none() && limits.duration.is_none() {
-            return Err(Error::Config(
-                "processing needs window_size, window_duration or both".into(),
-            ));
+        if limits.records.is_none() {
+            return Err(Error::Config(if limits.duration.is_some() {
+                "window_duration needs window_size as well: without it, a record dated ahead \
+                 can keep a window open for good"
+                    .into()
+            } else {
+                "processing needs window_size".into()
+            }));
         }
         usable_name("pipeline", &pipeline)?;
         if targets.is_empty() {
@@ -410,7 +345,7 @@ impl Processor {
                 first_position: 0,
                 last_position: 0,
                 times_ms: None,
-                clock: None,
+                opened_ms: None,
                 touched: false,
                 quiet_since: None,
             }),
@@ -427,9 +362,9 @@ impl Processor {
         }
         // A record beyond the duration closes the window before it, and starts the next one.
         if lane.count > 0
-            && let (Some(duration), Some(clock), Some(now)) =
-                (self.limits.duration, lane.clock, record.timestamp_ms)
-            && clock.ends_before(now, duration)
+            && let (Some(duration), Some(opened), Some(now)) =
+                (self.limits.duration, lane.opened_ms, record.timestamp_ms)
+            && u128::try_from(now.saturating_sub(opened)).is_ok_and(|ms| ms >= duration.as_millis())
         {
             let closed = close(
                 &self.pipeline,
@@ -444,15 +379,12 @@ impl Processor {
         if lane.count == 0 {
             lane.first_position = record.position;
             lane.times_ms = None;
-            lane.clock = None;
+            lane.opened_ms = None;
         }
+        lane.opened_ms = lane.opened_ms.or(record.timestamp_ms);
         lane.touched = true;
         lane.last_position = record.position;
         if let Some(t) = record.timestamp_ms {
-            match &mut lane.clock {
-                Some(clock) => clock.add(t),
-                None => lane.clock = Some(Clock::opened(t)),
-            }
             lane.times_ms = Some(
                 lane.times_ms
                     .map_or((t, t), |(first, last)| (first.min(t), last.max(t))),
@@ -661,8 +593,7 @@ mod tests {
     };
 
     use super::{
-        CheckSpec, ClosedWindow, Processor, TargetSpec, ViolationSettings, WindowLimits,
-        parse_duration,
+        CheckSpec, Processor, TargetSpec, ViolationSettings, WindowLimits, parse_duration,
     };
 
     fn counted(records: u64) -> WindowLimits {
@@ -1002,12 +933,17 @@ mod tests {
         );
     }
 
+    /// Windows of `records` records that may also end after 10 seconds of record time.
+    fn timed(records: u64) -> WindowLimits {
+        WindowLimits {
+            duration: Some(Duration::from_secs(10)),
+            ..counted(records)
+        }
+    }
+
     #[test]
     fn a_time_window_ends_before_the_first_record_beyond_it() {
-        let mut processor = with_limits(WindowLimits {
-            duration: Some(Duration::from_secs(10)),
-            ..WindowLimits::default()
-        });
+        let mut processor = with_limits(timed(100));
         // The time of a record is its position in seconds; 3 is late and stays in the window.
         for position in [5, 6, 14] {
             feed(&mut processor, 0, position, r#"{"amount":1}"#);
@@ -1026,12 +962,8 @@ mod tests {
 
     #[test]
     fn reading_again_after_a_commit_gives_the_same_time_windows() {
-        let limits = WindowLimits {
-            duration: Some(Duration::from_secs(10)),
-            ..WindowLimits::default()
-        };
         let results = |from: u128| {
-            let mut processor = with_limits(limits);
+            let mut processor = with_limits(timed(100));
             for position in (from..60).step_by(3) {
                 feed(&mut processor, 0, position, r#"{"amount":1}"#);
             }
@@ -1046,100 +978,44 @@ mod tests {
         }
     }
 
-    fn timed(seconds: u64) -> WindowLimits {
-        WindowLimits {
-            duration: Some(Duration::from_secs(seconds)),
-            ..WindowLimits::default()
-        }
-    }
-
-    /// The windows of records at consecutive positions with these times, in seconds, read from
-    /// `from` on by a processor that starts there, in windows of 10 seconds.
-    fn time_windows(times: &[i64], from: usize) -> Vec<ClosedWindow> {
-        let mut processor = with_limits(timed(10));
-        for (position, seconds) in (0..).zip(times).skip(from) {
+    #[test]
+    fn a_record_dated_ahead_holds_a_window_open_for_no_more_than_its_size() {
+        let mut processor = with_limits(timed(5));
+        for position in 0..13_u32 {
+            // The fourth record is dated far ahead, the others a second after each other.
+            let seconds = if position == 3 {
+                1_000_000
+            } else {
+                i64::from(position)
+            };
             processor.record(Record {
                 lane: 0,
-                position,
+                position: position.into(),
                 timestamp_ms: Some(1_000 * seconds),
                 payload: b"{}",
             });
         }
-        processor.take_closed()
-    }
-
-    /// First and last position of each window.
-    fn positions(windows: &[ClosedWindow]) -> Vec<(u128, u128)> {
-        windows
+        let windows: Vec<_> = processor
+            .take_closed()
             .iter()
             .map(|closed| {
                 let window = &closed.results[0].window;
-                (window.first_position, window.last_position)
+                (
+                    window.first_position,
+                    window.last_position,
+                    window.close_reason,
+                )
             })
-            .collect()
-    }
-
-    #[test]
-    fn a_record_dated_ahead_does_not_hold_the_window_open() {
-        let mut times: Vec<i64> = (0..50).collect();
-        times[5] = 31_536_000;
-        let windows = time_windows(&times, 0);
-        // It ends the window before it. Its own ends when the records after it span 10 seconds.
-        assert_eq!(
-            positions(&windows),
-            [(0, 4), (5, 15), (16, 25), (26, 35), (36, 45)]
-        );
-        let window = &windows[1].results[0].window;
-        assert_eq!(window.close_reason, CloseReason::Duration);
-        assert_eq!(
-            (window.start_time.as_deref(), window.end_time.as_deref()),
-            (Some("1970-01-01T00:00:06Z"), Some("1971-01-01T00:00:00Z"))
-        );
-    }
-
-    #[test]
-    fn a_time_that_keeps_coming_back_from_the_future_does_not_stop_windows() {
-        // Every fourth record holds one fixed date far ahead.
-        let times: Vec<i64> = (0..200)
-            .map(|i| if i % 4 == 3 { 1_000_000 } else { i })
             .collect();
-        let windows = time_windows(&times, 0);
-        let (_, last) = *positions(&windows).last().expect("windows");
-        assert!(last > 180, "{:?}", positions(&windows));
-    }
-
-    #[test]
-    fn late_records_do_not_end_a_time_window_early() {
-        // One record from long ago, then many records that are later than the duration allows.
-        let mut times: Vec<i64> = (1_000..1_040).collect();
-        times[3] = 1;
-        for i in (5..40).step_by(3) {
-            times[i] -= 100 * i64::try_from(i).expect("small") % 900;
-        }
-        let windows = time_windows(&times, 0);
-        // Only a record on time ends a window; the late one at position 20 cannot.
-        assert_eq!(positions(&windows), [(0, 9), (10, 20), (21, 30)]);
-    }
-
-    #[test]
-    fn skewed_and_late_records_give_the_same_windows_when_read_again() {
-        // In order, with some records dated ahead, some long ago and some a little late.
-        let times: Vec<i64> = (0..300)
-            .map(|i| match i {
-                _ if i % 67 == 20 => 1_000_000 + i,
-                _ if i % 41 == 7 => i - 500,
-                _ if i % 5 == 2 => i - 3,
-                _ => i,
-            })
-            .map(|seconds| 1_000 + seconds)
-            .collect();
-        let all = time_windows(&times, 0);
-        assert!(all.len() > 20, "{:?}", positions(&all));
-        // Restart after each window in turn.
-        for (index, window) in all.iter().enumerate() {
-            let next = usize::try_from(window.last_position).expect("small") + 1;
-            assert_eq!(time_windows(&times, next), all[index + 1..]);
-        }
+        // It ends the window before it, and its own ends with the size instead of the duration.
+        assert_eq!(
+            windows,
+            [
+                (0, 2, CloseReason::Duration),
+                (3, 7, CloseReason::Count),
+                (8, 12, CloseReason::Count),
+            ]
+        );
     }
 
     #[test]
@@ -1216,6 +1092,10 @@ mod tests {
     #[test]
     fn refuses_configurations_that_would_check_nothing() {
         let never_closes = WindowLimits::default();
+        let duration_alone = WindowLimits {
+            duration: Some(Duration::from_secs(10)),
+            ..WindowLimits::default()
+        };
         let no_checks = vec![target("amount", &[])];
         let mut bad_rule = vec![target("amount", &["x"])];
         bad_rule[0].path = "amount".into();
@@ -1224,7 +1104,12 @@ mod tests {
             (counted(1), no_checks, "field 'amount' has no checks"),
             (counted(1), bad_rule, "field 'amount'"),
             (counted(0), vec![target("a", &["x"])], "window_size"),
-            (never_closes, vec![target("a", &["x"])], "window_duration"),
+            (never_closes, vec![target("a", &["x"])], "needs window_size"),
+            (
+                duration_alone,
+                vec![target("a", &["x"])],
+                "window_duration needs window_size",
+            ),
         ] {
             let error = Processor::new("p", "s", limits, targets)
                 .map(|_| ())
