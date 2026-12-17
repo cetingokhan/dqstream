@@ -90,12 +90,21 @@ The brokers' certificate has to name the host that is connected to. Use `PLAIN` 
 
 ## When the pipeline stops
 
-Most errors are tried again. This one stops the pipeline, with a message that names the topic:
+Most errors are tried again. These stop the pipeline, with a message that names the topic:
 
 - **The source or the sink is refused:** authentication or authorization fails. A sink publishes
   nothing before its first window completes, so a pipeline whose sink has a wrong password runs
   until then. A TLS connection that cannot be set up, for example because the brokers'
   certificate is not trusted, is tried again.
+- **The topic of the source or the sink is gone:** the brokers say that they do not know it, and
+  still do when asked again 30 seconds later. A topic that was just created, or whose leader is
+  changing, is therefore not given up. The Kafka client itself reports a deletion only after
+  about 30 seconds, so a deleted topic stops the pipeline about a minute after it is deleted.
+
+A topic has to exist, then, within half a minute of the pipeline first needing it: a source needs
+its topic at the start, a sink when it has its first results. A broker that creates topics
+automatically (`auto.create.topics.enable`) creates a missing or deleted result topic again, with
+its default settings, and the pipeline goes on. It does not create a source topic for DQStream.
 
 ## Guarantees and limits
 
@@ -111,7 +120,8 @@ Most errors are tried again. This one stops the pipeline, with a message that na
   the same `id`, or, for an `idle` window, two results whose offsets overlap. The same happens
   when an instance learns only afterwards that it had dropped out of the group.
 - The cooperative assignment and static membership are not supported.
-- A failed authentication or authorization [stops the pipeline](#when-the-pipeline-stops).
+- A failed authentication or authorization, and a topic that is gone, [stop the
+  pipeline](#when-the-pipeline-stops).
 - Connections are plaintext unless `security` says otherwise. Kerberos and OAuth are not
   supported.
 - The source reads ahead at most 16 MiB.

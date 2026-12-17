@@ -60,7 +60,12 @@ impl Engine {
 
     /// Waits for a line that contains `needle`, and returns it.
     fn wait_for(&self, needle: &str) -> String {
-        let deadline = Instant::now() + PATIENCE;
+        self.wait_up_to(PATIENCE, needle)
+    }
+
+    /// The same, for what takes its own time.
+    fn wait_up_to(&self, patience: Duration, needle: &str) -> String {
+        let deadline = Instant::now() + patience;
         let mut seen = Vec::new();
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -552,5 +557,30 @@ fn stops_when_only_the_sink_cannot_authenticate() {
     assert!(stopping.contains(&expected), "{stopping}");
     assert!(stopping.contains("Authentication"), "{stopping}");
     assert!(!log.contains(password), "{log}");
+    let _ = fs::remove_dir_all(directory);
+}
+
+/// The result topic is made to be missing for good: Kafka refuses to create a topic whose name
+/// differs from another's only in `.` and `_`, so the producer keeps hearing that it does not
+/// know it.
+#[test]
+#[ignore = "needs Kafka: run with ./dqdev it"]
+fn stops_when_the_result_topic_is_not_there() {
+    let topic = unique("it-no-results");
+    produce(&topic, 0..10);
+    let results_topic = format!("{topic}_results");
+    two_partitions(&format!("{topic}.results"));
+    let brokers = brokers();
+    let directory = pipeline_into(
+        &topic,
+        &format!("{{ kind: kafka, connection: \"{brokers}\", topic: \"{results_topic}\" }}"),
+    );
+
+    let engine = Engine::start(&directory);
+    // The client gives a new topic half a minute, and so does the engine after that.
+    let line = engine.wait_up_to(Duration::from_secs(180), "Pipeline stopping");
+    let expected = format!("topic '{results_topic}' is gone");
+    assert!(line.contains(&expected), "{line}");
+    let _ = engine.failure(PATIENCE);
     let _ = fs::remove_dir_all(directory);
 }

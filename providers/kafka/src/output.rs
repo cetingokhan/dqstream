@@ -10,12 +10,16 @@ use rdkafka::{
     ClientConfig, ClientContext,
     client::DefaultClientContext,
     error::KafkaError,
-    producer::{FutureProducer, FutureRecord},
+    producer::{FutureProducer, FutureRecord, Producer},
 };
 use serde::Deserialize;
 use tokio::sync::watch;
 
-use crate::{Security, errors::classify};
+use crate::{
+    Security,
+    absence::{Absence, ask},
+    errors::classify,
+};
 
 /// How long a result may wait to be delivered before the publish fails.
 const DELIVERY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -124,6 +128,8 @@ pub struct KafkaOutput {
     producer: FutureProducer<Refusals>,
     /// What the producer's context was told.
     refusals: Refusals,
+    /// Whether the brokers have said that they do not know the topic.
+    absence: Absence,
     /// Topic the results go to.
     topic: String,
 }
@@ -164,6 +170,7 @@ impl KafkaOutput {
         Ok(Self {
             producer,
             refusals,
+            absence: Absence::default(),
             topic: config.topic,
         })
     }
@@ -175,6 +182,19 @@ impl KafkaOutput {
     /// * `error` - what the Kafka client reported.
     fn error(&self, error: &KafkaError) -> Error {
         classify(&format!("cannot publish to topic '{}'", self.topic), error)
+    }
+
+    /// Asks the brokers whether the topic is still there, if there is a doubt and it is time.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Permanent`] if the topic is gone.
+    async fn check_topic(&self) -> Result<(), Error> {
+        let producer = self.producer.clone();
+        let topic = self.topic.clone();
+        self.absence
+            .settle(&self.topic, move || ask(producer.client(), &topic))
+            .await
     }
 
     /// Queues the messages together, so that they travel together, then waits for every receipt.
@@ -213,9 +233,13 @@ impl KafkaOutput {
             };
             receipt
                 .map_err(|_| Error::Transient("the Kafka producer stopped".into()))?
-                .map_err(|(e, _)| self.error(&e))?;
+                .map_err(|(e, _)| {
+                    self.absence.note(&e);
+                    self.error(&e)
+                })?;
         }
         self.refusals.clear();
+        self.absence.clear();
         Ok(())
     }
 }
@@ -235,7 +259,12 @@ impl Output for KafkaOutput {
                 .collect::<Result<Vec<Message>, Error>>()?;
             // One group after the other, so the order also holds between them.
             for group in groups(&messages, GROUP_BYTES) {
-                self.send(group).await?;
+                if let Err(error) = self.send(group).await {
+                    if matches!(error, Error::Transient(_)) {
+                        self.check_topic().await?;
+                    }
+                    return Err(error);
+                }
             }
             Ok(())
         })

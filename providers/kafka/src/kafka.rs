@@ -10,7 +10,12 @@ use std::{sync::Arc, time::Duration};
 
 use dqstream_sdk::{BoxFuture, Error, Provider, Record, RecordHandler, Registry, Source};
 
-use crate::{KafkaOutput, Security, errors::classify, rebalance::Rebalances};
+use crate::{
+    KafkaOutput, Security,
+    absence::{Absence, ask},
+    errors::classify,
+    rebalance::Rebalances,
+};
 use rdkafka::{
     ClientConfig, Message, Offset, TopicPartitionList,
     consumer::{CommitMode, Consumer, StreamConsumer},
@@ -77,6 +82,8 @@ pub struct KafkaSource {
     subscribed: bool,
     /// Partitions were paused by [`Source::stand_by`] and have to be resumed.
     paused: bool,
+    /// Whether the brokers have said that they do not know the topic.
+    absence: Absence,
 }
 
 impl std::fmt::Debug for KafkaSource {
@@ -134,16 +141,34 @@ impl KafkaSource {
             topic: config.topic,
             subscribed: false,
             paused: false,
+            absence: Absence::default(),
         })
     }
 
-    /// An error of the consumer, saying whether it may pass.
+    /// An error of the consumer, saying whether it may pass. One about an unknown topic is
+    /// also noted, for [`KafkaSource::check_topic`].
     ///
     /// # Arguments
     ///
     /// * `error` - what the Kafka client reported.
     fn consume_error(&self, error: &rdkafka::error::KafkaError) -> Error {
+        self.absence.note(error);
         classify(&format!("Kafka error on topic '{}'", self.topic), error)
+    }
+
+    /// Asks the brokers whether the topic is still there, if there is a doubt and it is time.
+    /// The consumer reports a topic that was never there only once, so waiting for further
+    /// errors would not do.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Permanent`] if the topic is gone.
+    async fn check_topic(&self) -> Result<(), Error> {
+        let consumer = Arc::clone(&self.consumer);
+        let topic = self.topic.clone();
+        self.absence
+            .settle(&self.topic, move || ask(consumer.client(), &topic))
+            .await
     }
 
     /// Stops or restarts fetching on every partition this consumer has now.
@@ -283,6 +308,7 @@ impl Source for KafkaSource {
             if self.paused {
                 self.set_paused(false)?;
             }
+            self.check_topic().await?;
             let mut count = 0;
             if let Ok(received) = tokio::time::timeout(POLL_TIMEOUT, self.consumer.recv()).await {
                 self.hand_over(received, handler)?;
@@ -339,6 +365,9 @@ impl Source for KafkaSource {
                 if let Err(e) = self.set_paused(true) {
                     warn!(topic = %self.topic, error = %e, "Cannot pause");
                     self.paused = true;
+                }
+                if let Err(e) = self.check_topic().await {
+                    return e;
                 }
                 // Polling keeps the consumer in its group; paused partitions hand out nothing.
                 let received = tokio::time::timeout(STAND_BY_POLL, self.consumer.recv()).await;

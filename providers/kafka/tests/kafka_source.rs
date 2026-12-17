@@ -9,7 +9,7 @@ use std::{
 };
 
 use dqstream_provider_kafka::{KafkaSource, KafkaSourceConfig, Security};
-use dqstream_sdk::{Record, RecordHandler, Source};
+use dqstream_sdk::{Error, Record, RecordHandler, Source};
 use rdkafka::{
     ClientConfig,
     admin::{AdminClient, AdminOptions, NewTopic, TopicReplication},
@@ -79,28 +79,135 @@ fn join_group(topic: &str, group: &str) -> BaseConsumer {
     member
 }
 
+fn admin() -> AdminClient<DefaultClientContext> {
+    ClientConfig::new()
+        .set("bootstrap.servers", brokers())
+        .create()
+        .expect("an admin client")
+}
+
+fn admin_options() -> AdminOptions {
+    AdminOptions::new().operation_timeout(Some(Duration::from_secs(30)))
+}
+
+/// Creates a topic.
+async fn create(topic: &str, partitions: i32) {
+    let new = NewTopic::new(topic, partitions, TopicReplication::Fixed(1));
+    let created = admin().create_topics([&new], &admin_options()).await;
+    assert!(created.expect("an answer").iter().all(Result::is_ok));
+}
+
+fn source(topic: &str, group: &str) -> KafkaSource {
+    KafkaSource::new(KafkaSourceConfig {
+        connection: brokers(),
+        topic: topic.to_string(),
+        group_id: group.to_string(),
+        security: Security::default(),
+    })
+    .expect("a source")
+}
+
+/// Longer than a source takes to give up on a topic after first hearing that it is unknown.
+const LONG_ENOUGH_TO_GIVE_UP: Duration = Duration::from_secs(45);
+
+/// Polls until the source gives up, and returns what it says then.
+async fn give_up(source: &mut KafkaSource, seen: &mut Seen) -> String {
+    let deadline = Instant::now() + Duration::from_secs(150);
+    loop {
+        assert!(Instant::now() < deadline, "the source never gave up");
+        match source.poll(10, seen).await {
+            Ok(_) => {}
+            Err(Error::Transient(_)) => tokio::time::sleep(Duration::from_millis(500)).await,
+            Err(error) => return error.to_string(),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Kafka: run with ./dqdev it"]
+async fn gives_up_on_a_topic_that_is_deleted() {
+    let topic = unique("it-deleted");
+    create(&topic, 2).await;
+    produce_both(&topic, "before");
+    let mut source = source(&topic, &unique("it-group"));
+    let mut seen = Seen::default();
+    read_both(&mut source, &mut seen, "before").await;
+
+    let deleted = admin().delete_topics(&[&topic], &admin_options()).await;
+    assert!(deleted.expect("an answer").iter().all(Result::is_ok));
+
+    let why = give_up(&mut source, &mut seen).await;
+    assert!(why.contains(&format!("topic '{topic}' is gone")), "{why}");
+}
+
+/// The consumer reports a topic that was never there only once, also while standing by.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Kafka: run with ./dqdev it"]
+async fn gives_up_while_standing_by_on_a_topic_that_is_not_there() {
+    let topic = unique("it-absent");
+    let mut source = source(&topic, &unique("it-group"));
+    let mut seen = Seen::default();
+    // Joins the group; the answer about the topic may come now or while standing by.
+    let _ = source.poll(10, &mut seen).await;
+
+    let error = tokio::time::timeout(
+        Duration::from_secs(90),
+        source.stand_by(&mut |_: &[u32]| {}),
+    )
+    .await
+    .expect("the source never gave up");
+
+    let why = error.to_string();
+    assert!(matches!(error, Error::Permanent(_)), "{why}");
+    assert!(why.contains(&format!("topic '{topic}' is gone")), "{why}");
+}
+
+/// A topic that is created a little late is waited for, not given up.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Kafka: run with ./dqdev it"]
+async fn keeps_reading_a_topic_that_is_created_after_the_start() {
+    let topic = unique("it-late");
+    let mut source = source(&topic, &unique("it-group"));
+    let mut seen = Seen::default();
+    let start = Instant::now();
+    let mut reported = false;
+    while !reported {
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "nothing reported"
+        );
+        reported = match source.poll(10, &mut seen).await {
+            Ok(_) => false,
+            Err(Error::Transient(_)) => true,
+            Err(error) => panic!("{error}"),
+        };
+    }
+
+    create(&topic, 1).await;
+    produce(&topic, &["late"]);
+
+    // Past the time the brokers are asked again, and until the record has arrived.
+    let deadline = Instant::now() + Duration::from_secs(400);
+    let waited = Instant::now() + LONG_ENOUGH_TO_GIVE_UP;
+    while seen.0.is_empty() || Instant::now() < waited {
+        assert!(Instant::now() < deadline, "the record never arrived");
+        match source.poll(10, &mut seen).await {
+            Ok(_) | Err(Error::Transient(_)) => {}
+            Err(error) => panic!("{error}"),
+        }
+    }
+    assert_eq!(seen.0, [(0, 0, "late".to_string())]);
+}
+
 /// A partition that was paused to stand by, and moved away meanwhile, must not stay paused.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs Kafka: run with ./dqdev it"]
 async fn a_partition_taken_away_while_standing_by_is_read_again_when_it_comes_back() {
     let topic = unique("it-moved-stand-by");
     let group = unique("it-group");
-    let admin: AdminClient<DefaultClientContext> = ClientConfig::new()
-        .set("bootstrap.servers", brokers())
-        .create()
-        .expect("an admin client");
-    let new = NewTopic::new(&topic, 2, TopicReplication::Fixed(1));
-    let options = AdminOptions::new().operation_timeout(Some(Duration::from_secs(30)));
-    let created = admin.create_topics([&new], &options).await;
-    assert!(created.expect("an answer").iter().all(Result::is_ok));
+    create(&topic, 2).await;
 
-    let mut source = KafkaSource::new(KafkaSourceConfig {
-        connection: brokers(),
-        topic: topic.clone(),
-        group_id: group.clone(),
-        security: Security::default(),
-    })
-    .expect("a source");
+    let mut source = source(&topic, &group);
     // Both partitions are read, so the source has both.
     let mut seen = Seen::default();
     produce_both(&topic, "before");
