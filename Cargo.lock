@@ -144,7 +144,9 @@ dependencies = [
  "dqstream_processor",
  "dqstream_provider_standard",
  "dqstream_sdk",
+ "jiff",
  "rdkafka",
+ "serde",
  "serde_json",
  "tokio",
 ]

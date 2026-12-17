@@ -1,7 +1,9 @@
 # Design: benchmarking
 
-Status: 2026-12-17. **Proposed; nothing here is implemented yet.** What can be run today is in
-[benchmarks](../benchmarks.md).
+Status: 2026-12-17. The driver and the scenarios up to `scaling` are implemented. **Not yet:**
+direct mode, `replay`, injected errors, adapters for other tools and, with their features, the
+join, sliding window and cluster experiments. How to run the benchmarks, and what they measured,
+is in [benchmarks](../benchmarks.md).
 
 ## Goal
 
@@ -41,8 +43,8 @@ experiments from two papers:
  └─────────────────────────┘
 ```
 
-**Generator.** Record `n` of a lane is a pure function of the seed, the lane and `n`: its bytes,
-which fields are null or broken, and when it is due. The due time is written as the record's
+**Generator.** Record `n` of a lane is a pure function of the lane and `n`: its bytes, which
+fields are null, and when it is due. The due time is written as the record's
 timestamp, whether or not the generator is on time. If the generator falls more than a set limit
 behind its schedule, the run is void: the driver was measured, not DQStream.
 
@@ -53,10 +55,11 @@ This is our main departure from the paper, and it has a price:
 - Before a sustained rate is reported, the driver measures what generator and broker carry with a
   consumer that does nothing. A result above 80% of that ceiling is reported as *bounded by the
   broker*.
-- For published numbers, driver and broker run on another machine than `dqstream`. At 1 KiB per
-  record a 1 Gb/s link carries about 120,000 records per second, so higher rates need a faster one.
+- Driver and broker belong on another machine than `dqstream`. Results measured on one machine
+  say so. At 1 KiB per record a 1 Gb/s link carries about 120,000 records per second, so higher
+  rates need a faster one.
 
-**Direct mode.** To see the engine without a broker, the benchmark builds its own binary with a
+**Direct mode** (not yet built). To see the engine without a broker, the benchmark builds its own binary with a
 generator source and a measuring output, as any [provider](providers.md) would be added. Driver
 and engine then share a process, so its numbers are diagnostics and are not published.
 
@@ -88,13 +91,17 @@ event-time latency. Throughput is what is taken in, not what is put out.
 
 The paper starts very high and lowers the rate until the system keeps up, and gives no numeric
 tolerance. We search by bisection, starting from the rate at which `dqstream` works through a
-backlog, until the bounds are 5% apart. A rate is sustained when, after warm-up:
+backlog, or from the ceiling of generator and broker if that is lower, until the bounds are 5%
+apart. Each step lasts 60 s and stops early once 10 s of records are waiting. A rate is sustained
+when, after warm-up:
 
 - latency grows by less than 10 ms per second (slope of a fitted line),
 - no more than 2 seconds of records are waiting at the end,
 - the generator kept its schedule, no pipeline stopped, and every result was correct.
 
-The three numbers are our choice and are revisited after the first measurements.
+The three numbers are our choice. They were kept after the
+[first measurements](../benchmarks.md#sustainable-throughput): at the rate they accept, the median
+latency stays low while the 99th percentile can reach 1.8 s, which is said beside the figure.
 
 ### Cost and correctness
 
@@ -107,8 +114,14 @@ The three numbers are our choice and are revisited after the first measurements.
 
 ### Runs
 
-The first 25% of a run is warm-up and is left out (Karimov). A published number is the median of
-five runs, with the lowest and highest beside it.
+A run lasts 160 s, of which the first 25% is warm-up and is left out (Karimov). `--runs` repeats
+it; a figure is then the median, with the lowest and highest beside it, and a published headline
+figure has five runs. Latency is read from the monotonic clock that paces the generator, not from the wall
+clock. A run is given up once 10 s of records are waiting, and then counts as not sustained. A
+run in which the generator falls more than 1 s behind its schedule is
+thrown away and repeated. In the search this also holds for a step: if a rate cannot be tried
+because the generator falls behind again and again, the rate found is reported as *bounded by the
+driver*.
 
 ## Scenarios
 
@@ -120,20 +133,22 @@ Unless said otherwise: 1 pipeline, 3 partitions, 5 fields, 1 KiB records, window
 
 | Scenario | Load | Answers | From |
 |---|---|---|---|
-| `smoke` | 10,000/s, 1 min | Correct, and no memory regression? Runs in CI | ours |
-| `reference` | 100,000/s, 10 min | The [plan's targets](../projectplan.en.md#7-memory-and-performance-targets) | ours |
-| `sustainable` | Search, then 10 min at 100% and at 90% of the rate found | Highest rate, and latency at and below it | Karimov, experiment 1 |
-| `windows` | Windows of 1,000, 100,000 and 10 million records; of 8 s and 60 s | Does memory stay flat and latency hold? | Karimov, experiment 3 |
+| `smoke` | 10,000/s, 1 min | Correct, and no memory regression? For CI | ours |
+| `reference` | 100,000/s | The [plan's targets](../projectplan.en.md#7-memory-and-performance-targets) | ours |
+| `soak` | 100,000/s, 10 min | Do they hold over a longer time? | ours |
+| `catch-up` | 1.5 million waiting records; windows of 1,000 and 100,000 | How fast is a backlog worked off? | ours |
+| `sustainable` | Search, then runs at 100% and at 90% of the rate found | Highest rate, and latency at and below it | Karimov, experiment 1 |
+| `windows` | Windows of 1,000, 100,000 and 1 million records; of 8 s and 60 s | Does memory stay flat and latency hold? | Karimov, experiment 3 |
 | `skew` | 12 partitions, every record in one | What does one busy lane cost? | Karimov, experiment 4 |
 | `fluctuating` | 70%, then 23%, then 70% of the sustained rate | How does latency follow a changing load? | Karimov, experiment 5 |
-| `overload` | 150%, then 50% | How long until latency is back to normal? | ours |
+| `overload` | 150%, then 50% | How long until the backlog is gone? | ours |
 | `dense` | 8 pipelines, 12 partitions, 20 fields; search | The high density case | ours |
-| `scaling` | `sustainable` on 2, 4 and 8 cores | What do more cores give? | Stream DaQ, section 5.1 |
-| `replay` | 100,000 to 500,000 records as fast as possible; time windows of 1, 5, 30 and 60 min | Total time and throughput on finite streams | Stream DaQ, section 5.1 |
+| `scaling` | The search on 2, 4 and 8 cores, with 4 pipelines of 8 partitions | What do more cores give? | Stream DaQ, section 5.1 |
+| `replay` (not yet) | 100,000 to 500,000 records as fast as possible; time windows of 1, 5, 30 and 60 min | Total time and throughput on finite streams | Stream DaQ, section 5.1 |
 
 In `overload` and `fluctuating` the report includes the time series of latency, intake and
 backlog (Karimov, experiments 7 and 8). Event-time against processing-time latency under
-overload (experiment 6) is run in direct mode.
+overload (experiment 6) needs direct mode.
 
 `replay` reads a generated stream by default. Stream DaQ uses the
 [Reddit comments of May 2015](https://www.kaggle.com/datasets/kaggle/reddit-comments-may-2015);
@@ -214,13 +229,12 @@ differ.
 
 | Target | State |
 |---|---|
-| Every run checks its results against the generator | Not done |
-| Sustainable throughput, by Karimov's definition | Not done |
-| Event-time latency at 100% and 90% of it | Not done |
+| Every run checks its results against the generator | Done |
+| Sustainable throughput, by Karimov's definition | Done |
+| Event-time latency at 100% and 90% of it | Done |
 | Processing-time latency in direct mode | Not done |
-| Sustains the reference load of 100,000 records/s | Seen for 30 s; not for 10 min |
-| Peak memory under 100 MB at the reference load | Met ([benchmarks](../benchmarks.md)) |
-| Memory flat when the window grows 100 times | Met |
+| Sustains the reference load of 100,000 records/s | See [benchmarks](../benchmarks.md) |
+| Peak memory under 100 MB at the reference load | See [benchmarks](../benchmarks.md) |
 | `smoke` in CI fails on a wrong result or more memory | Not done (M2) |
 | Join, sliding window and cluster experiments | After v0.1 |
 
@@ -229,7 +243,7 @@ only; shared runners are too noisy for rates and latency.
 
 ## Order of work
 
-Each step is one pull request, after an issue.
+Each step is one pull request, after an issue. Steps 1 to 3 are done except direct mode.
 
 1. Driver: schedule, expected results, event-time latency, CPU, JSON report; `smoke` and
    `reference`.

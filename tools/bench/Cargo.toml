@@ -12,7 +12,9 @@ dqstream_sdk = { workspace = true }
 dqstream_processor = { workspace = true }
 dqstream_provider_standard = { workspace = true }
 rdkafka = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
+jiff = { workspace = true }
 tokio = { workspace = true }
 anyhow = { workspace = true }
 
