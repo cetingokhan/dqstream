@@ -6,6 +6,7 @@
 use std::{
     collections::BTreeMap,
     fmt::Write as _,
+    fs,
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
     thread,
@@ -31,6 +32,10 @@ const DISK_BUDGET: u64 = 12 << 30;
 const PATIENCE: Duration = Duration::from_secs(600);
 /// Time the engine gets to join its consumer group before the first record is due.
 const JOIN: Duration = Duration::from_secs(4);
+/// Lines of the engine's log that go with the error of a failed run; they often say why.
+const LOG_LINES: usize = 20;
+/// Unfinished lanes named in the error of a failed run.
+const LANES_NAMED: usize = 8;
 
 /// The load of one run.
 #[derive(Debug, Clone)]
@@ -401,6 +406,18 @@ impl Setup {
         Ok(rate)
     }
 
+    /// Adds the end of the engine's log to the error of a run.
+    ///
+    /// # Arguments
+    ///
+    /// * `error` - why the run failed.
+    fn with_log(&self, error: &anyhow::Error) -> anyhow::Error {
+        let log = fs::read_to_string(self.directory.join("engine.log")).unwrap_or_default();
+        let lines: Vec<&str> = log.lines().collect();
+        let last = lines[lines.len().saturating_sub(LOG_LINES)..].join("\n");
+        anyhow!("{error:#}\nlast lines of the engine's log:\n{last}")
+    }
+
     /// The engine works through records that are already there, as fast as it can.
     ///
     /// # Arguments
@@ -423,18 +440,8 @@ impl Setup {
         let mut observer = self.observer(load, &topics, Instant::now(), epoch_ms)?;
         let start = Instant::now();
         let mut engine = self.start(load, &topics)?;
-        let mut peak = 0;
-        while !observer.expectation.complete() {
-            ensure!(
-                start.elapsed() < PATIENCE,
-                "only {} of {} records were checked",
-                observer.covered,
-                observer.expectation.covered()
-            );
-            observer.poll(Duration::from_millis(100))?;
-            engine.running()?;
-            peak = peak.max(engine.usage()?.memory_kib);
-        }
+        let peak =
+            drain(&mut observer, &mut engine, start).map_err(|error| self.with_log(&error))?;
         let rate = float(observer.covered) / start.elapsed().as_secs_f64();
         drop(engine);
         self.remove(topics)?;
@@ -496,7 +503,7 @@ impl Setup {
         });
         drop(engine);
         self.remove(topics)?;
-        let (watched, generator_late_ms) = watched?;
+        let (watched, generator_late_ms) = watched.map_err(|error| self.with_log(&error))?;
 
         let warm_seconds = float(warm_up_ms) / 1000.0;
         let after: Vec<(f64, f64)> = observer
@@ -527,6 +534,45 @@ impl Setup {
             series: series(&observer.samples, watched.seconds),
         })
     }
+}
+
+/// Reads results until every expected one has arrived, and returns the peak memory in kibibytes.
+///
+/// # Arguments
+///
+/// * `observer` - reads the results.
+/// * `engine` - the system under test.
+/// * `start` - when the engine was started.
+fn drain(observer: &mut Observer, engine: &mut Engine, start: Instant) -> Result<u64> {
+    let mut peak = 0;
+    while !observer.expectation.complete() {
+        ensure!(start.elapsed() < PATIENCE, "{}", unfinished(observer));
+        observer.poll(Duration::from_millis(100))?;
+        engine.running()?;
+        peak = peak.max(engine.usage()?.memory_kib);
+    }
+    Ok(peak)
+}
+
+/// What is still missing from a run that took too long.
+///
+/// # Arguments
+///
+/// * `observer` - with what has arrived.
+fn unfinished(observer: &Observer) -> String {
+    let behind = observer.expectation.behind();
+    let mut text = format!(
+        "only {} of {} records were checked; {} lanes are unfinished:",
+        observer.covered,
+        observer.expectation.covered(),
+        behind.len()
+    );
+    for (lane, reached, expected) in behind.into_iter().take(LANES_NAMED) {
+        let (pipeline, partition) = (lane / observer.partitions, lane % observer.partitions);
+        // Writing to a `String` cannot fail.
+        let _ = write!(text, " p{pipeline}/{partition} at {reached} of {expected},");
+    }
+    text
 }
 
 /// What watching a paced run found.
@@ -609,11 +655,7 @@ fn watch(
             });
         }
         if start.elapsed() > Duration::from_millis(schedule.millis()) + PATIENCE {
-            bail!(
-                "only {} of {} records were checked",
-                observer.covered,
-                observer.expectation.covered()
-            );
+            bail!("{}", unfinished(observer));
         }
     }
 }

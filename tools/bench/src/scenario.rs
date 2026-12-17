@@ -72,8 +72,8 @@ struct Repeated {
     kept_up: bool,
     /// Median latency of each run, in milliseconds.
     latency_p50_ms: Spread,
-    /// 99th percentile of each run.
-    latency_p99_ms: Spread,
+    /// 99th percentile of each run; absent if no run had enough windows for one.
+    latency_p99_ms: Option<Spread>,
     /// Largest latency of each run.
     latency_max_ms: Spread,
     /// Peak resident memory.
@@ -249,7 +249,9 @@ fn repeat(setup: &Setup, load: &Load, runs: u32) -> Result<Repeated> {
         void_runs: void,
         kept_up,
         latency_p50_ms: spread(|run| run.latency.p50),
-        latency_p99_ms: Spread::of(sustained().filter_map(|run| run.latency.p99)),
+        latency_p99_ms: sustained()
+            .any(|run| run.latency.p99.is_some())
+            .then(|| Spread::of(sustained().filter_map(|run| run.latency.p99))),
         latency_max_ms: spread(|run| run.latency.max),
         peak_mib: spread(|run| run.peak_mib),
         cpu_seconds_per_million: spread(|run| run.cpu_seconds_per_million),

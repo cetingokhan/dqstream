@@ -154,6 +154,18 @@ impl Expectation {
         self.covered.iter().sum()
     }
 
+    /// The lanes whose windows have not all arrived: lane, the position reached by the field that
+    /// is furthest behind, and the position expected.
+    pub(crate) fn behind(&self) -> Vec<(u64, u64, u64)> {
+        (0..)
+            .zip(self.next.chunks(self.fields).zip(&self.covered))
+            .filter_map(|(lane, (fields, &covered))| {
+                let reached = fields.iter().copied().min().unwrap_or(0);
+                (reached < covered).then_some((lane, reached, covered))
+            })
+            .collect()
+    }
+
     /// Every expected window of every field has arrived.
     pub(crate) fn complete(&self) -> bool {
         self.next
@@ -234,5 +246,13 @@ mod tests {
         assert_eq!(expectation.take(right(1, 0, 49)), Ok(true));
         // The last second of a lane stays open.
         assert_eq!(expectation.covered(), 900);
+    }
+
+    #[test]
+    fn names_the_lanes_that_are_not_finished() {
+        let mut expectation = expectation(Window::Count(100));
+        assert_eq!(expectation.behind(), [(0, 0, 500), (1, 0, 500)]);
+        expectation.take(right(0, 0, 99)).expect("the right window");
+        assert_eq!(expectation.behind(), [(0, 100, 500), (1, 0, 500)]);
     }
 }
