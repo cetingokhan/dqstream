@@ -9,14 +9,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail, ensure};
 use rdkafka::{
     ClientConfig, Message,
     admin::{AdminClient, AdminOptions, NewTopic, TopicReplication},
     client::DefaultClientContext,
     consumer::{BaseConsumer, Consumer},
     error::KafkaError,
-    producer::{BaseProducer, BaseRecord, Producer},
+    producer::{BaseRecord, DefaultProducerContext, Producer, ThreadedProducer},
     types::RDKafkaErrorCode,
 };
 
@@ -24,6 +24,8 @@ use crate::{records::Records, schedule::Schedule};
 
 /// Most threads that write records.
 const THREADS: u64 = 4;
+/// How long the queued records may take to be written.
+const FLUSH_PATIENCE: Duration = Duration::from_secs(120);
 
 /// The broker that is measured against.
 #[derive(Debug, Clone)]
@@ -158,7 +160,9 @@ impl Feed<'_> {
         start: Option<Instant>,
         stop: &AtomicBool,
     ) -> Result<u64> {
-        let producer: BaseProducer = ClientConfig::new()
+        // Its own thread takes the delivery reports as they come; left to pile up, they hold back
+        // the writing and with it the schedule.
+        let producer: ThreadedProducer<DefaultProducerContext> = ClientConfig::new()
             .set("bootstrap.servers", &self.broker.address)
             .set("linger.ms", "5")
             .set("enable.idempotence", "true")
@@ -176,7 +180,6 @@ impl Feed<'_> {
                 let due = Duration::from_millis(due);
                 let mut now = start.elapsed();
                 while now < due {
-                    producer.poll(Duration::ZERO);
                     thread::sleep(due.saturating_sub(now).min(Duration::from_millis(5)));
                     now = start.elapsed();
                 }
@@ -192,20 +195,25 @@ impl Feed<'_> {
                 if error != KafkaError::MessageProduction(RDKafkaErrorCode::QueueFull) {
                     return Err(error.into());
                 }
-                producer.poll(Duration::from_millis(1));
+                thread::sleep(Duration::from_millis(1));
                 message = back;
             }
             written += 1;
-            if written.is_multiple_of(1000) {
-                producer.poll(Duration::ZERO);
-                if stop.load(Ordering::Relaxed) {
-                    break;
-                }
+            if written.is_multiple_of(1000) && stop.load(Ordering::Relaxed) {
+                break;
             }
         }
-        producer
-            .flush(Duration::from_secs(120))
-            .context("records could not be written")?;
+        // Not `Producer::flush`: in rdkafka 0.36 it counts its timeout down by 100 ms for every
+        // delivery report, and so gives up early when there are many.
+        let flushed = Instant::now();
+        while producer.in_flight_count() > 0 {
+            ensure!(
+                flushed.elapsed() < FLUSH_PATIENCE,
+                "{} records could not be written",
+                producer.in_flight_count()
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
         Ok(slowest)
     }
 }
