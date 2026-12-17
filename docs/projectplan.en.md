@@ -153,7 +153,7 @@ Measured on 2026-12-17, see [benchmarks](benchmarks.md).
 - [ ] Published container image and binaries
 - [ ] 10-minute quickstart
 - [ ] Published benchmarks
-- [ ] Documented release process
+- [x] Documented release process
 
 ### After v0.1
 `regex` extraction, Avro and Protobuf, providers for Apache Iggy, webhook alerts and Prometheus, more sources, several replicas.
