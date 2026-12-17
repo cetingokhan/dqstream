@@ -15,6 +15,7 @@
 //! ```
 
 pub mod bootstrap;
+/// The configuration files.
 pub mod config;
 mod engine;
 pub mod pipeline;

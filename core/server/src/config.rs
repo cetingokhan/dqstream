@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 // Global application config — loaded from config.toml + DQSTREAM_* env vars
 // ---------------------------------------------------------------------------
 
+/// Settings of the process, from `config.toml` and the environment.
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct AppConfig {
     /// Path to the pipelines YAML definition file.
@@ -31,6 +32,7 @@ impl Default for AppConfig {
 pub struct PipelinesFile {
     /// Version of the file format, see `docs/contracts.md`.
     pub version: u32,
+    /// The pipelines to run.
     pub pipelines: Vec<PipelineConfig>,
 }
 
@@ -40,8 +42,11 @@ pub struct PipelinesFile {
 pub struct PipelineConfig {
     /// Unique human-readable name for this pipeline.
     pub name: String,
+    /// Where records come from.
     pub source: SourceConfig,
+    /// Where results go.
     pub sink: SinkConfig,
+    /// When windows close.
     pub processing: ProcessingConfig,
     /// One or more target fields, each with its own set of quality checks.
     pub targets: Vec<TargetConfig>,
@@ -54,6 +59,7 @@ pub struct PipelineConfig {
 pub struct SourceConfig {
     /// Source type offered by a provider, for example `"kafka"`.
     pub kind: String,
+    /// The other keys of `source`.
     #[serde(flatten)]
     pub settings: serde_yaml::Mapping,
 }
@@ -65,10 +71,12 @@ pub struct SourceConfig {
 pub struct SinkConfig {
     /// Sink type offered by a provider, for example `"kafka"`.
     pub kind: String,
+    /// The other keys of `sink`.
     #[serde(flatten)]
     pub settings: serde_yaml::Mapping,
 }
 
+/// When a window closes. At least one of the first two keys must be set.
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ProcessingConfig {
@@ -87,7 +95,9 @@ pub struct ProcessingConfig {
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(rename_all = "snake_case")]
 pub enum ExtractMode {
+    /// A path from the root of a JSON record.
     JsonRoot,
+    /// A regular expression; not implemented.
     Regex,
 }
 
@@ -95,7 +105,9 @@ pub enum ExtractMode {
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ExtractConfig {
+    /// How the field is located.
     pub mode: ExtractMode,
+    /// The rule of that mode, such as `$.payload.amount`.
     pub rule: String,
 }
 
@@ -118,10 +130,12 @@ pub struct TargetConfig {
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct CheckEntry {
+    /// The check, as registered by its provider.
     pub kind: String,
     /// Unique per field; defaults to `kind`.
     #[serde(default)]
     pub name: Option<String>,
+    /// The settings of the check.
     #[serde(default = "default_check_config")]
     pub config: serde_yaml::Value,
 }

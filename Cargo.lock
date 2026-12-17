@@ -125,6 +125,7 @@ version = "0.1.0"
 dependencies = [
  "dqstream_provider_kafka",
  "dqstream_provider_standard",
+ "dqstream_sdk",
  "dqstream_server",
  "rdkafka",
  "serde_json",

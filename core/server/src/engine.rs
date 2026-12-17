@@ -95,6 +95,7 @@ struct Parts {
 pub type Running = (String, JoinHandle<Result<(), Error>>);
 
 impl Engine {
+    /// Starts an engine without any provider.
     #[must_use]
     pub fn builder() -> EngineBuilder {
         EngineBuilder::default()

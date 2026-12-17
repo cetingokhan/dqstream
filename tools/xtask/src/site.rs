@@ -2,10 +2,12 @@
 // See LICENSE file for details.
 
 //! Builds the website into `target/site`: the landing page from `site/`, and under `docs/` the
-//! pages that `docs/SUMMARY.md` lists, built with mdBook. A link that leads nowhere fails it.
+//! pages that `docs/SUMMARY.md` lists and the documentation of every provider in
+//! `providers/<name>/docs/`, built with mdBook. A link that leads nowhere fails it.
 
 use std::{
     collections::BTreeSet,
+    fmt::Write as _,
     fs,
     path::{Component, Path, PathBuf},
     process::Command,
@@ -16,6 +18,8 @@ const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 const MDBOOK_VERSION: &str = "0.5.4";
 /// Files in `docs/` that configure the book rather than belong to it.
 const BOOK_FILES: [&str; 2] = ["book.toml", "theme.css"];
+/// The line of `docs/SUMMARY.md` that the pages of the providers replace.
+const PROVIDERS_MARKER: &str = "<!-- providers -->\n";
 
 pub(crate) fn build(root: &Path) -> Result<(), String> {
     let root = root.canonicalize().map_err(|e| failed(root, &e))?;
@@ -32,7 +36,92 @@ pub(crate) fn build(root: &Path) -> Result<(), String> {
     }
     stage(&root, &book)?;
     mdbook(&book, &site.join("docs"))?;
+    point_edit_links_at_providers(&site.join("docs/providers"))?;
     check_links(&root, &site)
+}
+
+/// Where a file of the repository is in the book, if it is part of it.
+fn staged(path: &Path) -> Option<PathBuf> {
+    if let Ok(page) = path.strip_prefix("docs") {
+        // The navigation is in `docs/`, but it is not a page of the site.
+        return (page != Path::new("SUMMARY.md")).then(|| page.to_path_buf());
+    }
+    let mut parts = path.strip_prefix("providers").ok()?.components();
+    let provider = parts.next()?;
+    let rest = parts.as_path().strip_prefix("docs").ok()?;
+    Some(Path::new("providers").join(provider).join(rest))
+}
+
+/// Copies the documentation of every provider into the book, and returns its navigation.
+fn stage_providers(root: &Path, book: &Path) -> Result<String, String> {
+    let providers = root.join("providers");
+    let mut names: Vec<PathBuf> = fs::read_dir(&providers)
+        .map_err(|e| failed(&providers, &e))?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    names.sort();
+
+    let mut navigation = String::new();
+    for provider in names {
+        let docs = provider.join("docs");
+        let index = docs.join("index.md");
+        if !index.is_file() {
+            return Err(format!(
+                "{}: every provider needs documentation",
+                index.display()
+            ));
+        }
+        let mut pages = files(&docs)?;
+        // The index first; the other pages are listed below it.
+        pages.sort_by_key(|page| *page != index);
+        for file in pages {
+            let source = relative(&file, root);
+            let Some(place) = staged(&source) else {
+                continue;
+            };
+            let destination = book.join("docs").join(&place);
+            if file.extension().is_none_or(|extension| extension != "md") {
+                copy(&file, &destination)?;
+                continue;
+            }
+            let text = read(&file)?;
+            let title =
+                title(&text).ok_or_else(|| format!("{}: needs a '# ' title", source.display()))?;
+            let indent = if file == index { "" } else { "  " };
+            // Writing to a `String` cannot fail.
+            let _ = writeln!(navigation, "{indent}- [{title}]({})", place.display());
+            write(&destination, &rewrite_links(root, &source, &text)?)?;
+        }
+    }
+    Ok(navigation)
+}
+
+fn title(page: &str) -> Option<&str> {
+    page.lines().find_map(|line| line.strip_prefix("# "))
+}
+
+/// mdBook takes a page's source to be where the page is in the book, which for providers is not
+/// so.
+fn point_edit_links_at_providers(built: &Path) -> Result<(), String> {
+    let edit = format!("{REPOSITORY}/edit/main/");
+    for page in files(built)? {
+        if page.extension().is_none_or(|extension| extension != "html") {
+            continue;
+        }
+        let mut html = read(&page)?;
+        let name = relative(&page, built);
+        if let Some(provider) = name.components().next() {
+            let provider = provider.as_os_str().to_string_lossy();
+            html = html.replace(
+                &format!("{edit}docs/providers/{provider}/"),
+                &format!("{edit}providers/{provider}/docs/"),
+            );
+            write(&page, &html)?;
+        }
+    }
+    Ok(())
 }
 
 /// Copies what mdBook builds from, with links that leave `docs/` pointing at GitHub.
@@ -62,7 +151,16 @@ fn stage(root: &Path, book: &Path) -> Result<(), String> {
             copy(&file, &destination)?;
         } else if listed.contains(&name) {
             let page = Path::new("docs").join(&name);
-            write(&destination, &rewrite_links(root, &page, &read(&file)?)?)?;
+            let mut text = read(&file)?;
+            if name == Path::new("SUMMARY.md") {
+                if !text.contains(PROVIDERS_MARKER) {
+                    return Err(format!("docs/SUMMARY.md needs the line {PROVIDERS_MARKER}"));
+                }
+                text = text.replace(PROVIDERS_MARKER, &stage_providers(root, book)?);
+            } else {
+                text = rewrite_links(root, &page, &text)?;
+            }
+            write(&destination, &text)?;
         } else {
             eprintln!(
                 "not in docs/SUMMARY.md, so not published: {}",
@@ -103,7 +201,8 @@ fn markdown_targets(text: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Replaces links from a page to files outside `docs/`, which the site does not have.
+/// Adjusts the links of a page to where things are in the book; what the book does not have
+/// is linked on GitHub.
 fn rewrite_links(root: &Path, page: &Path, text: &str) -> Result<String, String> {
     let mut out = String::with_capacity(text.len());
     let mut fenced = false;
@@ -126,7 +225,7 @@ fn rewrite_links(root: &Path, page: &Path, text: &str) -> Result<String, String>
             let target = &after[..end];
             // An odd number of backticks means the link is shown as code, not followed.
             if backticks % 2 == 0
-                && let Some(url) = repository_url(root, page, target)?
+                && let Some(url) = book_link(root, page, target)?
             {
                 out.push_str(&url);
                 rest = &after[end..];
@@ -137,8 +236,8 @@ fn rewrite_links(root: &Path, page: &Path, text: &str) -> Result<String, String>
     Ok(out)
 }
 
-/// The GitHub address for a link to something the site does not have; `None` for a link to keep.
-fn repository_url(root: &Path, page: &Path, target: &str) -> Result<Option<String>, String> {
+/// What a link has to say in the book; `None` if it can stay as it is.
+fn book_link(root: &Path, page: &Path, target: &str) -> Result<Option<String>, String> {
     if is_external(target) || target.starts_with('#') {
         return Ok(None);
     }
@@ -151,9 +250,15 @@ fn repository_url(root: &Path, page: &Path, target: &str) -> Result<Option<Strin
         )
     };
     let resolved = normalize(&folder.join(path)).ok_or_else(missing)?;
-    // The navigation is in `docs/`, but it is not a page of the site.
-    if resolved.starts_with("docs") && resolved != Path::new("docs/SUMMARY.md") {
-        return Ok(None);
+    let anchor = fragment.map_or_else(String::new, |fragment| format!("#{fragment}"));
+
+    if let Some(place) = staged(&resolved) {
+        let from = staged(page).unwrap_or_default();
+        let from = from.parent().unwrap_or(Path::new(""));
+        if normalize(&from.join(path)).as_ref() == Some(&place) {
+            return Ok(None);
+        }
+        return Ok(Some(format!("{}{anchor}", path_between(from, &place))));
     }
 
     let file = root.join(&resolved);
@@ -161,11 +266,25 @@ fn repository_url(root: &Path, page: &Path, target: &str) -> Result<Option<Strin
         return Err(missing());
     }
     let kind = if file.is_dir() { "tree" } else { "blob" };
-    let anchor = fragment.map_or_else(String::new, |fragment| format!("#{fragment}"));
     Ok(Some(format!(
         "{REPOSITORY}/{kind}/main/{}{anchor}",
         resolved.display()
     )))
+}
+
+/// The relative link from a folder to a file, both below the same root.
+fn path_between(folder: &Path, file: &Path) -> String {
+    let shared = folder
+        .components()
+        .zip(file.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let up = folder.components().skip(shared).map(|_| "..".to_string());
+    let down = file
+        .components()
+        .skip(shared)
+        .map(|part| part.as_os_str().to_string_lossy().into_owned());
+    up.chain(down).collect::<Vec<_>>().join("/")
 }
 
 fn check_links(root: &Path, site: &Path) -> Result<(), String> {
@@ -200,9 +319,11 @@ fn check_links(root: &Path, site: &Path) -> Result<(), String> {
 
 /// What is wrong with a link on a built page, if anything. Other sites are not visited.
 fn problem(root: &Path, page: &Path, link: &str) -> Result<Option<&'static str>, String> {
-    if let Some(file) = link.strip_prefix(&format!("{REPOSITORY}/blob/main/")) {
-        let exists = root.join(split_fragment(file).0).exists();
-        return Ok((!exists).then_some("no such file in the repository"));
+    for view in ["blob", "edit"] {
+        if let Some(file) = link.strip_prefix(&format!("{REPOSITORY}/{view}/main/")) {
+            let exists = root.join(split_fragment(file).0).exists();
+            return Ok((!exists).then_some("no such file in the repository"));
+        }
     }
     if is_external(link) {
         return Ok(None);
@@ -399,6 +520,18 @@ mod tests {
              ```\n[f](../../gone)\n```\n"
         );
         assert_eq!(rewritten, expected);
+    }
+
+    #[test]
+    fn links_follow_the_documentation_of_providers_into_the_book() {
+        let root = Dir::new("providers");
+        let guide = Path::new("docs/guide.md");
+        let provider = Path::new("providers/kafka/docs/index.md");
+
+        let from_guide = rewrite_links(&root.0, guide, "[a](../providers/kafka/docs/index.md#x)");
+        assert_eq!(from_guide.as_deref(), Ok("[a](providers/kafka/index.md#x)"));
+        let from_provider = rewrite_links(&root.0, provider, "[a](../../../docs/contracts.md)");
+        assert_eq!(from_provider.as_deref(), Ok("[a](../../contracts.md)"));
     }
 
     #[test]

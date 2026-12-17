@@ -17,7 +17,7 @@ if command -v cargo >/dev/null 2>&1 && command -v cmake >/dev/null 2>&1; then
     # A separate target directory: two copies of a workspace must not share one.
     export CARGO_TARGET_DIR="$root/target/pre-commit/build"
     # The steps that need an extra tool run where it is installed; CI runs them all.
-    steps="arch fmt clippy test"
+    steps="arch fmt clippy test doc"
     if command -v cargo-deny >/dev/null 2>&1; then
         steps="$steps deny"
     fi

@@ -1,6 +1,8 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
+//! Publishes test messages for the demo stack in `docker-compose.yml`.
+
 use std::env;
 use std::thread;
 use std::time::Duration;

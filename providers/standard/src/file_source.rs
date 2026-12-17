@@ -34,6 +34,7 @@ pub struct FileSourceConfig {
     pub position_file: Option<PathBuf>,
 }
 
+/// Reads newline delimited JSON from a file.
 #[derive(Debug)]
 pub struct FileSource {
     stream: String,

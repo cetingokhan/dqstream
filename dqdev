@@ -8,11 +8,11 @@ usage() {
 usage: ./dqdev <command> [-- <test arguments>]
 
   all            every check, including integration tests (run before a pull request)
-  check          architecture, format, clippy, unit tests, licenses, advisories and website
+  check          architecture, format, clippy, unit tests, API docs, licenses, advisories and website
   test           unit tests
   it             integration tests against a throwaway Kafka
   bench          speed and memory measurements against a throwaway Kafka
-  arch | fmt | clippy | deny
+  arch | fmt | clippy | doc | deny
   site           build the website into target/site and check its links
   format         rewrite files with rustfmt
   hooks          run the checks before every commit in this clone
@@ -64,7 +64,7 @@ case "$command" in
         start_kafka
         in_dev cargo xtask "$command" "$@"
         ;;
-    check | arch | test | fmt | format | clippy | deny | site)
+    check | arch | test | fmt | format | clippy | doc | deny | site)
         require_docker
         in_dev cargo xtask "$command" "$@"
         ;;
