@@ -85,11 +85,23 @@ impl Judge {
     /// * `observation` - the position of the record and its field.
     pub(crate) fn observe(&mut self, observation: Observation<'_>) {
         if self.check.observe(observation) == RecordVerdict::Violation {
-            self.count += 1;
-            if self.listed.len() < self.settings.max_records {
-                self.listed
-                    .push(violation(observation, self.settings.include_values));
-            }
+            self.note(observation);
+        }
+    }
+
+    /// Counts a record that broke the rule, and lists it while there is room. Kept out of line,
+    /// so that a record that passes pays only for the branch.
+    ///
+    /// # Arguments
+    ///
+    /// * `observation` - the position of the record and its field.
+    #[cold]
+    #[inline(never)]
+    fn note(&mut self, observation: Observation<'_>) {
+        self.count += 1;
+        if self.listed.len() < self.settings.max_records {
+            self.listed
+                .push(violation(observation, self.settings.include_values));
         }
     }
 
