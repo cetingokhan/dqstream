@@ -110,6 +110,9 @@ struct Search {
     rate: u64,
     /// The rate is too close to the ceiling to say much about the engine.
     bounded_by_broker: bool,
+    /// The next higher rate could not be tried because the generator fell behind, so the
+    /// engine may sustain more.
+    bounded_by_driver: bool,
 }
 
 /// Runs one scenario and returns what it measured.
@@ -289,6 +292,7 @@ fn search(setup: &Setup, load: &Load) -> Result<Search> {
     };
     let (mut low, mut high) = (0, thousands(ceiling.min(catch_up)));
     let mut probes = Vec::new();
+    let mut bounded_by_driver = false;
     while float(high - low) > 0.05 * float(high) {
         let rate = (low + high) / 2000 * 1000;
         if rate == low {
@@ -298,11 +302,22 @@ fn search(setup: &Setup, load: &Load) -> Result<Search> {
             give_up_after: Some(10),
             ..load.at(rate, PROBE_SECONDS)
         };
-        let run = setup.paced(&step, WARM_UP)?;
-        let sustained = !run.gave_up
+        let mut run = setup.paced(&step, WARM_UP)?;
+        let mut void = 0;
+        // A late generator says nothing about the engine: try again.
+        while run.generator_late_ms > MOST_LATE_MS && void < MOST_VOID {
+            void += 1;
+            println!(
+                "  {rate} records/s: void, the generator fell {} ms behind",
+                run.generator_late_ms
+            );
+            run = setup.paced(&step, WARM_UP)?;
+        }
+        let late = run.generator_late_ms > MOST_LATE_MS;
+        let sustained = !late
+            && !run.gave_up
             && run.latency_slope <= MOST_SLOPE
-            && run.waiting_seconds <= MOST_WAITING
-            && run.generator_late_ms <= MOST_LATE_MS;
+            && run.waiting_seconds <= MOST_WAITING;
         println!(
             "  {rate} records/s: {} (latency +{:.1} ms/s, {:.2} s waiting, generator {} ms late)",
             if sustained {
@@ -326,6 +341,7 @@ fn search(setup: &Setup, load: &Load) -> Result<Search> {
             low = rate;
         } else {
             high = rate;
+            bounded_by_driver = late;
         }
     }
     ensure!(low > 0, "no rate was sustained");
@@ -335,6 +351,7 @@ fn search(setup: &Setup, load: &Load) -> Result<Search> {
         probes,
         rate: low,
         bounded_by_broker: float(low) > BROKER_BOUND * ceiling,
+        bounded_by_driver,
     })
 }
 

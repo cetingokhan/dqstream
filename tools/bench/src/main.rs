@@ -162,18 +162,25 @@ fn measure(request: Request) -> Result<()> {
         "scenarios": {},
     });
     let mut started = None;
+    let mut failed = Vec::new();
     for name in scenarios {
         println!("{name}");
         let value = if name == "core" {
-            core_speed::run()?
+            core_speed::run()
         } else {
             if started.is_none() {
                 started = Some(setup()?);
             }
             let setup = started.as_ref().context("no setup")?;
-            scenario::run(setup, &name, &mut options).with_context(|| format!("scenario {name}"))?
+            scenario::run(setup, &name, &mut options)
         };
-        document["scenarios"][&name] = value;
+        // One scenario that fails does not take the later ones with it.
+        document["scenarios"][&name] = value.unwrap_or_else(|error| {
+            let error = format!("{error:#}");
+            eprintln!("error: scenario {name}: {error}");
+            failed.push(name.clone());
+            json!({ "error": error })
+        });
         if let Some(report) = &report {
             write(report, &document)?;
         }
@@ -181,6 +188,7 @@ fn measure(request: Request) -> Result<()> {
     if let Some(setup) = started {
         fs::remove_dir_all(setup.directory)?;
     }
+    ensure!(failed.is_empty(), "failed: {}", failed.join(", "));
     Ok(())
 }
 
