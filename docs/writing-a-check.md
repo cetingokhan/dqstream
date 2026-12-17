@@ -44,8 +44,8 @@ Records that are not valid JSON never reach a check; the engine counts them.
 | `Pass` | It does not, or the check only judges the window as a whole |
 
 The engine does the rest, the same for every check: it counts the violations, lists their
-positions up to the limit the user configured, adds the values only if the user asked for them,
-and puts this into the result's [`violations`](contracts.md#violations). A check keeps none of it.
+positions only up to a limit the user configured (none by default), adds the values only if the
+user asked for them, and puts this into the result's [`violations`](contracts.md#violations). A check keeps none of it.
 What one record says is separate from the verdict on the window: a window can pass and still have
 violations.
 

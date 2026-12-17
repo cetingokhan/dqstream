@@ -100,10 +100,10 @@ async fn checks_a_file_and_continues_after_a_restart() {
         windows(&all),
         [("0".into(), 0.2), ("10".into(), 0.2), ("20".into(), 0.2)]
     );
-    // Unless the file asks for more, the records are named by their position only.
+    // Unless the file asks for more, the records that broke the rule are only counted.
     assert_eq!(
         all[2]["violations"],
-        serde_json::json!({ "count": 2, "records": [{ "position": "20" }, { "position": "25" }] })
+        serde_json::json!({ "count": 2, "records": [] })
     );
 
     fs::remove_dir_all(&directory).expect("cleanup");
@@ -116,10 +116,17 @@ async fn lists_as_many_records_and_values_as_the_file_asks_for() {
     fs::create_dir_all(&directory).expect("a temporary directory");
 
     append(&directory, 0..10);
-    let results = run(&directory, 1, "{ max_records: 1, include_values: true }").await;
+    let positions = run(&directory, 1, "{ max_records: 5 }").await;
     assert_eq!(
-        results[0]["violations"],
-        serde_json::json!({ "count": 2, "records": [{ "position": "0", "value": null }] })
+        positions[0]["violations"],
+        serde_json::json!({ "count": 2, "records": [{ "position": "0" }, { "position": "5" }] })
+    );
+
+    append(&directory, 10..20);
+    let all = run(&directory, 2, "{ max_records: 1, include_values: true }").await;
+    assert_eq!(
+        all[1]["violations"],
+        serde_json::json!({ "count": 2, "records": [{ "position": "10", "value": null }] })
     );
 
     fs::remove_dir_all(&directory).expect("cleanup");

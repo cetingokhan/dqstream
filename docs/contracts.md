@@ -40,13 +40,14 @@ A result never contains record payloads, and contains field values only if the p
 ### Violations
 
 Some checks judge single records as well as the window: for `null_ratio`, a record whose field is
-missing or `null` breaks the rule. Their results say which records did, whatever the `status` of
-the window.
+missing or `null` breaks the rule. Their results say how many records did, whatever the `status`
+of the window, and name them if the pipeline file
+[sets a limit](running.md#records-that-break-a-rule).
 
 | Field | Meaning |
 |---|---|
 | `violations.count` | How many records of the window broke the rule, at least 1 |
-| `violations.records` | The first of them in reading order, up to the configured limit; shorter than `count` when the limit was reached |
+| `violations.records` | The first of them in reading order, up to the configured limit; empty unless a limit is set |
 | `violations.records[].position` | Position of the record, in the lane of the window |
 | `violations.records[].value` | Only if values are asked for: what the field held |
 | `violations.records[].truncated` | `true` when `value` is the beginning of a longer string; absent otherwise |
@@ -83,10 +84,7 @@ bytes of UTF-8. A number is the double precision value the check saw, so a whole
   "observed": 0.01,
   "threshold": 0.05,
   "records": { "evaluated": 1000, "malformed": 0 },
-  "violations": {
-    "count": 10,
-    "records": [{ "position": "1017" }, { "position": "1102" }, { "position": "1256" }]
-  },
+  "violations": { "count": 10, "records": [] },
   "message": "null ratio 0.01 is within 0.05"
 }
 ```
@@ -147,9 +145,9 @@ bytes of UTF-8. A number is the double precision value the check saw, so a whole
 }
 ```
 
-The first example lists three of its ten records, as with `max_records: 3`. The second asks for
-values with `max_records: 2`: the field of the record at 2003 held `null`, and the record at 2011
-did not have it.
+The first example only counts its records, which is the default. The second lists two of its 120
+records with their values, as with `max_records: 2` and `include_values: true`: the field of the
+record at 2003 held `null`, and the record at 2011 did not have it.
 
 ### Result ID
 

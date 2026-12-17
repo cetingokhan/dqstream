@@ -45,7 +45,7 @@
       }
     },
     "violations": {
-      "description": "The records that broke the rule of the check; absent if it reported none.",
+      "description": "The records that broke the rule of the check; absent if it reported none. They are listed in records only if the pipeline file sets a limit.",
       "type": "object",
       "required": ["count", "records"],
       "properties": {

@@ -92,9 +92,9 @@ pipelines:
 ```
 
 Each completed window produces one result per check on the sink topic, in the format of the
-[result contract](docs/contracts.md). A result also
-[names the records that broke the rule](docs/running.md#records-that-break-a-rule) of its check;
-their values are left out unless the file asks for them.
+[result contract](docs/contracts.md). A result also counts the records that broke the rule of its
+check, and [names them](docs/running.md#records-that-break-a-rule), with their values if wanted,
+only when the file asks for it.
 
 ### Windows
 

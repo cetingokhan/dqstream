@@ -48,9 +48,9 @@ directory is loaded at start.
 ## Records that break a rule
 
 Some checks judge single records: for [`null_ratio`](../providers/standard/docs/index.md#check-null_ratio),
-a record whose field is missing or `null`. Their results count those records and name them by
-[position](glossary.md), as the [result contract](contracts.md#violations) describes. Each check
-of a pipeline can say how much:
+a record whose field is missing or `null`. Their results count those records, as the
+[result contract](contracts.md#violations) describes. They name none of them unless the check is
+given a limit, which lists them by [position](glossary.md):
 
 ```yaml
 checks:
@@ -64,8 +64,8 @@ checks:
 
 | Key of `violations` | Default | Meaning |
 |---|---|---|
-| `max_records` | `100` | Most records a result lists, from 0 to 1000; further ones are only counted |
-| `include_values` | `false` | Whether the result carries what the field held in each listed record |
+| `max_records` | `0` | Most records a result lists, from 0 to 1000; further ones are only counted. `0` lists none |
+| `include_values` | `false` | Whether the result carries what the field held in each listed record; without effect while `max_records` is `0` |
 
 With `include_values`, data of the records leaves the stream they are in: everyone who can read
 the results can read those values. Turn it on only if they may.

@@ -1,7 +1,8 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
-//! The records that break the rule of a check: all are counted, the first ones are listed.
+//! The records that break the rule of a check: all are counted, and as many of the first ones
+//! as the configuration asks for are listed.
 //!
 //! A record that passes costs nothing here: nothing is allocated until a check reports one.
 
@@ -18,24 +19,18 @@ pub const MAX_VIOLATION_RECORDS: usize = 1000;
 pub const MAX_VALUE_BYTES: usize = 128;
 
 /// What the results of one check say about the records that break its rule.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// By default they are only counted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ViolationSettings {
     /// Most records a result lists, at most [`MAX_VIOLATION_RECORDS`]; further ones are only
-    /// counted, and 0 counts them all.
+    /// counted. 0, the default, lists none.
     pub max_records: usize,
-    /// Whether the value of the field goes into the result. Off unless asked for, since results
-    /// may be read by people who may not see the data.
+    /// Whether each listed record carries the value of the field; without effect while
+    /// `max_records` is 0. Off unless asked for, since results may be read by people who may
+    /// not see the data.
     pub include_values: bool,
-}
-
-impl Default for ViolationSettings {
-    fn default() -> Self {
-        Self {
-            max_records: 100,
-            include_values: false,
-        }
-    }
 }
 
 impl ViolationSettings {

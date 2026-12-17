@@ -91,7 +91,7 @@ pub struct Violations {
     /// How many records broke the rule, at least 1.
     pub count: u64,
     /// The first of them, in the order they were read, up to the configured limit. Shorter than
-    /// `count` when the limit was reached, and empty when the limit is 0.
+    /// `count` when the limit was reached, and empty unless the pipeline file sets a limit.
     pub records: Vec<Violation>,
 }
 

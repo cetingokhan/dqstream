@@ -615,6 +615,14 @@ mod tests {
         }
     }
 
+    /// Lists enough records for every window of these tests.
+    fn lists_records() -> ViolationSettings {
+        ViolationSettings {
+            max_records: 10,
+            ..ViolationSettings::default()
+        }
+    }
+
     fn target(field: &str, names: &[&str]) -> TargetSpec {
         TargetSpec {
             field: field.into(),
@@ -624,7 +632,7 @@ mod tests {
                 .map(|name| CheckSpec {
                     name: (*name).into(),
                     kind: "numbers".into(),
-                    violations: ViolationSettings::default(),
+                    violations: lists_records(),
                     build: Box::new(|| Ok(Box::new(Numbers::default()))),
                 })
                 .collect(),
@@ -768,6 +776,17 @@ mod tests {
                 None,
             ]
         );
+    }
+
+    #[test]
+    fn only_counts_the_records_unless_a_limit_is_set() {
+        let mut targets = vec![target("a", &["x"])];
+        targets[0].checks[0].violations = ViolationSettings::default();
+        let mut processor =
+            Processor::new("p", "s", counted(2), targets).expect("a valid configuration");
+        feed(&mut processor, 0, 0, "{}");
+        feed(&mut processor, 0, 1, "{}");
+        assert_eq!(only_result(&mut processor).violations, Some(listed(2, &[])));
     }
 
     #[test]

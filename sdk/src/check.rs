@@ -55,7 +55,7 @@ pub enum RecordVerdict {
     /// Nothing to report. Also the answer of a check that judges no single record.
     Pass,
     /// The record breaks the rule. The result of the window counts it, and names it by its
-    /// position while the configured limit is not reached.
+    /// position if the user asks for that and the configured limit is not reached.
     Violation,
 }
 
@@ -80,8 +80,8 @@ pub struct Outcome {
 pub trait Check: Send {
     /// Adds one record to the current window and says whether it breaks the rule.
     ///
-    /// The engine keeps what is reported: how many records, their positions and, if the user
-    /// asks for it, their values. A check does not keep them itself.
+    /// The engine keeps what is reported: how many records and, if the user asks for them,
+    /// their positions and values. A check does not keep them itself.
     ///
     /// # Arguments
     ///
