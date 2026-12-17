@@ -78,6 +78,9 @@ The brokers' certificate has to name the host that is connected to. Use `PLAIN` 
   Remove duplicates by the result's `id`.
 - The producer is idempotent and waits for all in-sync replicas. A result that is not delivered
   within 30 seconds counts as not published, and is tried again.
+- A large batch of results is sent in groups of at most 4 MiB, each delivered before the next
+  one is sent. After a failure the whole batch is sent again, so results that had arrived are
+  written twice.
 - While results cannot be published, the consumer pauses its partitions and stays in its group.
 - An authorization or authentication failure stops the pipeline. Other errors are tried again.
 - Connections are plaintext unless `security` says otherwise. Kerberos and OAuth are not
