@@ -13,11 +13,17 @@ use dqstream_sdk::{CheckResult, Error, Output, Source};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
+use crate::health::{Health, Reporter};
+
 /// Most records taken from the source before results are published.
 const MAX_BATCH: usize = 10_000;
 
 /// Waits between attempts to read or publish: doubling from the first to the second.
 const RETRY: (Duration, Duration) = (Duration::from_millis(500), Duration::from_secs(30));
+
+/// How long a source has to be quiet after an error before it counts as recovered. A broker
+/// that cannot be reached reports errors more often than this.
+const RECOVERED_AFTER: Duration = Duration::from_secs(60);
 
 /// How long publishing may take before the source is told to stand by.
 const STAND_BY_AFTER: Duration = Duration::from_secs(1);
@@ -34,6 +40,8 @@ pub struct PipelineRunner {
     processor: Processor,
     /// Cancelled to stop the pipeline.
     cancel_token: CancellationToken,
+    /// Says what the pipeline is doing.
+    reporter: Reporter,
 }
 
 impl std::fmt::Debug for PipelineRunner {
@@ -62,13 +70,26 @@ impl PipelineRunner {
         processor: Processor,
         cancel_token: CancellationToken,
     ) -> Self {
+        let reporter = Health::default().reporter(&name);
         Self {
             name,
             source,
             output,
             processor,
             cancel_token,
+            reporter,
         }
+    }
+
+    /// Reports what the pipeline is doing to `reporter`; without this, nobody is told.
+    ///
+    /// # Arguments
+    ///
+    /// * `reporter` - records that the pipeline stopped when the runner is dropped.
+    #[must_use]
+    pub fn reporting(mut self, reporter: Reporter) -> Self {
+        self.reporter = reporter;
+        self
     }
 
     /// Runs until cancelled.
@@ -94,6 +115,7 @@ impl PipelineRunner {
     /// Reads and delivers until cancelled or failed, waiting longer after each source error in a row.
     async fn consume(&mut self) -> Result<(), Error> {
         let mut wait = RETRY.0;
+        let mut failed_at = None::<Instant>;
         loop {
             let polled = tokio::select! {
                 biased;
@@ -111,11 +133,17 @@ impl PipelineRunner {
                         debug!(pipeline = %self.name, "Source idle, polling again");
                     }
                     wait = RETRY.0;
+                    if count > 0 || failed_at.is_none_or(|at| at.elapsed() >= RECOVERED_AFTER) {
+                        failed_at = None;
+                        self.reporter.reading(false);
+                    }
                     self.processor.close_idle(Instant::now());
                     false
                 }
                 Err(Error::Transient(e)) => {
                     warn!(pipeline = %self.name, error = %e, "Source error, polling again");
+                    failed_at = Some(Instant::now());
+                    self.reporter.reading(true);
                     // A source that cannot be read is not the same as one with no data.
                     self.processor.restart_idle_clocks();
                     true
@@ -192,6 +220,7 @@ impl PipelineRunner {
             source,
             output,
             cancel_token,
+            reporter,
             ..
         } = self;
         let stand_by = async {
@@ -200,7 +229,7 @@ impl PipelineRunner {
         };
         let stored = tokio::select! {
             biased;
-            stored = store(name, output.as_mut(), cancel_token, results) => stored,
+            stored = store(name, output.as_mut(), cancel_token, reporter, results) => stored,
             error = stand_by => Err(error),
         };
         if started.elapsed() >= STAND_BY_AFTER {
@@ -217,19 +246,25 @@ impl PipelineRunner {
 /// * `pipeline` - name of the pipeline, for logs.
 /// * `output` - where results go.
 /// * `cancel_token` - cancel it to give up.
+/// * `reporter` - told when publishing fails and when it works again.
 /// * `results` - published together.
 async fn store(
     pipeline: &str,
     output: &mut dyn Output,
     cancel_token: &CancellationToken,
+    reporter: &mut Reporter,
     results: &[CheckResult],
 ) -> Result<bool, Error> {
     let mut wait = RETRY.0;
     loop {
         match output.publish(results).await {
-            Ok(()) => return Ok(true),
+            Ok(()) => {
+                reporter.publishing(false);
+                return Ok(true);
+            }
             Err(Error::Transient(e)) => {
                 warn!(pipeline, error = %e, "Publish failed, trying again");
+                reporter.publishing(true);
             }
             Err(e) => return Err(e),
         }

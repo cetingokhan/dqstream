@@ -3,18 +3,24 @@
 
 //! Assembles the providers, starts the pipelines and runs until told to stop.
 
-use std::{process::ExitCode, sync::Arc};
+use std::{path::Path, process::ExitCode, sync::Arc};
 
 use dqstream_processor::{CheckSpec, Processor, TargetSpec, WindowLimits, parse_duration};
 use dqstream_sdk::{Error, Output, Provider, Registry, Settings, Source};
-use tokio::task::{JoinError, JoinHandle, JoinSet};
+use tokio::{
+    net::TcpListener,
+    task::{JoinError, JoinHandle, JoinSet},
+};
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
 
 use crate::{
     bootstrap,
-    config::{ExtractMode, PipelineConfig, PipelinesFile},
+    cli::{self, Arguments, Command},
+    config::{AppConfig, ExtractMode, PipelineConfig, PipelinesFile},
+    health::Health,
     pipeline::PipelineRunner,
+    variables::Variables,
 };
 
 /// Collects the providers of a DQStream binary.
@@ -22,6 +28,8 @@ use crate::{
 pub struct EngineBuilder {
     /// What the providers added so far offer.
     registry: Registry,
+    /// Where `${NAME}` in the settings of a source or sink is looked up.
+    variables: Variables,
     /// The first registration that failed; reported when the engine is built.
     error: Option<Error>,
 }
@@ -43,6 +51,21 @@ impl EngineBuilder {
         self
     }
 
+    /// Looks up `${NAME}` in the settings of sources and sinks with `lookup` instead of in the
+    /// environment, for example to read a secret store.
+    ///
+    /// # Arguments
+    ///
+    /// * `lookup` - gives the value of a name, or `None` if there is none.
+    #[must_use]
+    pub fn variables(
+        mut self,
+        lookup: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        self.variables = Variables(Box::new(lookup));
+        self
+    }
+
     /// Finishes the list of providers.
     ///
     /// # Errors
@@ -53,13 +76,33 @@ impl EngineBuilder {
             Some(error) => Err(error),
             None => Ok(Engine {
                 registry: Arc::new(self.registry),
+                variables: self.variables,
             }),
         }
     }
 
-    /// Runs the engine as a program: reads the configuration, starts the pipelines and waits
-    /// for Ctrl+C or `SIGTERM`.
+    /// Runs the engine as a program, as the command line asks: by default it reads the
+    /// configuration, starts the pipelines and waits for Ctrl+C or `SIGTERM`.
     pub fn run(self) -> ExitCode {
+        let arguments = match cli::parse(std::env::args().skip(1)) {
+            Ok(arguments) => arguments,
+            Err(problem) => {
+                eprintln!("error: {problem}\n\n{}", cli::USAGE);
+                return ExitCode::from(2);
+            }
+        };
+        match arguments.command {
+            Command::Help => {
+                println!("{}", cli::USAGE);
+                return ExitCode::SUCCESS;
+            }
+            Command::Version => {
+                println!("dqstream {}", env!("CARGO_PKG_VERSION"));
+                return ExitCode::SUCCESS;
+            }
+            Command::Run | Command::Check => {}
+        }
+
         // A .env file is optional; load it before logging so it can set RUST_LOG.
         let dotenv = dotenvy::dotenv().ok();
         bootstrap::init_logging();
@@ -69,7 +112,7 @@ impl EngineBuilder {
 
         let outcome = tokio::runtime::Runtime::new()
             .map_err(|e| Error::Permanent(format!("cannot start the async runtime: {e}")))
-            .and_then(|runtime| runtime.block_on(async { self.build()?.run_until_signal().await }));
+            .and_then(|runtime| runtime.block_on(async { self.build()?.obey(&arguments).await }));
 
         match outcome {
             Ok(()) => ExitCode::SUCCESS,
@@ -87,6 +130,8 @@ impl EngineBuilder {
 pub struct Engine {
     /// What the compiled-in providers offer.
     registry: Arc<Registry>,
+    /// Where `${NAME}` in the settings of a source or sink is looked up.
+    variables: Variables,
 }
 
 /// The parts of one pipeline.
@@ -129,6 +174,26 @@ impl Engine {
         file: &PipelinesFile,
         cancel: &CancellationToken,
     ) -> Result<Vec<Running>, Error> {
+        self.start_observed(file, cancel, &Health::default())
+    }
+
+    /// Like [`Engine::start`], and records in `health` what each pipeline is doing.
+    ///
+    /// # Arguments
+    ///
+    /// * `file` - the pipelines to build.
+    /// * `cancel` - cancel it to stop every pipeline that was started.
+    /// * `health` - gets every pipeline of the file, the skipped ones as stopped.
+    ///
+    /// # Errors
+    ///
+    /// As [`Engine::start`].
+    pub fn start_observed(
+        &self,
+        file: &PipelinesFile,
+        cancel: &CancellationToken,
+        health: &Health,
+    ) -> Result<Vec<Running>, Error> {
         let mut pipelines = Vec::new();
         for config in &file.pipelines {
             match self.assemble(config) {
@@ -139,6 +204,8 @@ impl Engine {
                 Err(e) => {
                     error!(pipeline = %config.name, error = %e,
                            "Failed to create the pipeline — skipped");
+                    // Dropped at once, which records it as stopped.
+                    drop(health.reporter(&config.name));
                 }
             }
         }
@@ -154,7 +221,8 @@ impl Engine {
                     parts.output,
                     parts.processor,
                     cancel.child_token(),
-                );
+                )
+                .reporting(health.reporter(&name));
                 (name, tokio::spawn(async move { runner.run().await }))
             })
             .collect())
@@ -167,12 +235,12 @@ impl Engine {
     /// * `config` - one pipeline of the pipeline file.
     fn assemble(&self, config: &PipelineConfig) -> Result<Parts, Error> {
         let source = self
-            .registry
-            .create_source(&config.source.kind, &settings(&config.source.settings)?)
+            .connection_settings(&config.source.settings)
+            .and_then(|own| self.registry.create_source(&config.source.kind, &own))
             .map_err(|e| within("source", e))?;
         let output = self
-            .registry
-            .create_output(&config.sink.kind, &settings(&config.sink.settings)?)
+            .connection_settings(&config.sink.settings)
+            .and_then(|own| self.registry.create_output(&config.sink.kind, &own))
             .map_err(|e| within("sink", e))?;
 
         let mut targets = Vec::new();
@@ -228,17 +296,82 @@ impl Engine {
         })
     }
 
-    /// Reads the configuration and runs the pipelines until Ctrl+C or `SIGTERM`.
-    async fn run_until_signal(&self) -> Result<(), Error> {
-        info!("dqstream engine starting...");
+    /// The settings of a source or sink, with `${NAME}` replaced.
+    ///
+    /// # Arguments
+    ///
+    /// * `written` - the settings as the pipeline file has them.
+    fn connection_settings(&self, written: &impl serde::Serialize) -> Result<Settings, Error> {
+        let mut value = json(written)?;
+        self.variables.expand(&mut value)?;
+        Ok(Settings::new(value))
+    }
 
-        let config = bootstrap::load_config()?;
+    /// Reads the configuration, then checks it or runs the pipelines.
+    ///
+    /// # Arguments
+    ///
+    /// * `arguments` - what the command line asks for.
+    async fn obey(&self, arguments: &Arguments) -> Result<(), Error> {
+        let config = bootstrap::load_config(arguments.config.as_deref().map(Path::new))?;
         info!(?config, "Global configuration ready");
         let file = bootstrap::load_pipelines(&config.pipelines_path)?;
 
+        if arguments.command == Command::Check {
+            self.check(&file)?;
+            println!(
+                "configuration is valid: {} pipeline(s)",
+                file.pipelines.len()
+            );
+            return Ok(());
+        }
+        self.run_until_signal(&config, &file).await
+    }
+
+    /// Builds every pipeline without starting any, so nothing is read and no group is joined.
+    ///
+    /// # Arguments
+    ///
+    /// * `file` - the pipelines to build.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first pipeline that cannot be built.
+    pub fn check(&self, file: &PipelinesFile) -> Result<(), Error> {
+        for config in &file.pipelines {
+            self.assemble(config)
+                .map_err(|e| within(&format!("Pipeline '{}'", config.name), e))?;
+        }
+        Ok(())
+    }
+
+    /// Runs the pipelines until Ctrl+C or `SIGTERM`.
+    ///
+    /// # Arguments
+    ///
+    /// * `config` - the settings of the process.
+    /// * `file` - the pipelines to run.
+    async fn run_until_signal(
+        &self,
+        config: &AppConfig,
+        file: &PipelinesFile,
+    ) -> Result<(), Error> {
+        info!("dqstream engine starting...");
+
+        let health = Health::default();
+        if let Some(address) = config.health_address {
+            let listener = TcpListener::bind(address)
+                .await
+                .map_err(|e| Error::Config(format!("health_address {address}: {e}")))?;
+            // With port 0 the system picks one.
+            let bound = listener.local_addr().unwrap_or(address);
+            info!(address = %bound, "Answering health probes");
+            tokio::spawn(health.clone().serve(listener));
+        }
+
         // Cancelling this token stops every pipeline.
         let cancel = CancellationToken::new();
-        let running = self.start(&file, &cancel)?;
+        let running = self.start_observed(file, &cancel, &health)?;
 
         info!(pipelines = running.len(), "Pipelines started");
 
@@ -325,9 +458,16 @@ fn within(place: &str, error: Error) -> Error {
 ///
 /// * `value` - the settings as read from the pipeline file.
 fn settings(value: &impl serde::Serialize) -> Result<Settings, Error> {
-    serde_json::to_value(value)
-        .map(Settings::new)
-        .map_err(|e| Error::Config(format!("settings: {e}")))
+    json(value).map(Settings::new)
+}
+
+/// The settings as JSON.
+///
+/// # Arguments
+///
+/// * `value` - the settings as read from the pipeline file.
+fn json(value: &impl serde::Serialize) -> Result<serde_json::Value, Error> {
+    serde_json::to_value(value).map_err(|e| Error::Config(format!("settings: {e}")))
 }
 
 /// Resolves on Ctrl+C, or on `SIGTERM`, which container runtimes send to stop a process.

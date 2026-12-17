@@ -7,7 +7,8 @@
 
 use std::{
     env, fs,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpStream,
     path::Path,
     process::{Child, Command, Stdio},
     sync::mpsc,
@@ -31,8 +32,13 @@ struct Engine {
 
 impl Engine {
     fn start(directory: &Path) -> Self {
+        Self::start_with(directory, &[])
+    }
+
+    fn start_with(directory: &Path, variables: &[(&str, &str)]) -> Self {
         let mut process = Command::new(env!("CARGO_BIN_EXE_dqstream"))
             .current_dir(directory)
+            .envs(variables.iter().copied())
             .env("RUST_LOG", "info")
             .env_remove("DQSTREAM_PIPELINES_PATH")
             .stdout(Stdio::piped())
@@ -50,13 +56,14 @@ impl Engine {
         Self { process, log }
     }
 
-    fn wait_for(&self, needle: &str) {
+    /// Waits for a line that contains `needle`, and returns it.
+    fn wait_for(&self, needle: &str) -> String {
         let deadline = Instant::now() + PATIENCE;
         let mut seen = Vec::new();
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             match self.log.recv_timeout(left) {
-                Ok(line) if line.contains(needle) => return,
+                Ok(line) if line.contains(needle) => return line,
                 Ok(line) => seen.push(line),
                 Err(error) => panic!("no '{needle}' in the log ({error}):\n{}", seen.join("\n")),
             }
@@ -206,4 +213,104 @@ pipelines:
     );
 
     fs::remove_dir_all(&directory).expect("cleanup");
+}
+
+/// The password of the test user of the secured listener, see `dev/compose.yml`.
+const PASSWORD: &str = "dqstream-test-password";
+
+/// A pipeline that reaches both topics over TLS with SASL, and the folder it is in.
+fn secured_pipeline(topic: &str, mechanism: &str) -> std::path::PathBuf {
+    let brokers = env::var("KAFKA_SECURE_BOOTSTRAP_SERVERS").expect("set by ./dqdev");
+    let ca_file = env::var("KAFKA_CA_FILE").expect("set by ./dqdev");
+    let security = format!(
+        "{{ protocol: sasl_ssl, ca_file: {ca_file}, mechanism: {mechanism}, \
+         username: dqstream, password: \"${{TEST_KAFKA_PASSWORD}}\" }}"
+    );
+    let pipelines = format!(
+        r#"
+version: 1
+pipelines:
+  - name: "secured"
+    source: {{ kind: kafka, connection: "{brokers}", topic: "{topic}", group_id: "{topic}", security: {security} }}
+    sink: {{ kind: kafka, connection: "{brokers}", topic: "{topic}-results", security: {security} }}
+    processing: {{ window_size: 10 }}
+    targets:
+      - field: amount
+        extract: {{ mode: json_root, rule: $.payload.amount }}
+        checks:
+          - kind: null_ratio
+            config: {{ max_null_ratio: 0.5 }}
+"#
+    );
+    let directory = env::temp_dir().join(topic);
+    fs::create_dir_all(&directory).expect("a temporary directory");
+    fs::write(directory.join("pipelines.yaml"), pipelines).expect("the pipeline file");
+    directory
+}
+
+fn unique(prefix: &str) -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("the clock is after 1970")
+        .as_nanos();
+    format!("{prefix}-{nanos}")
+}
+
+/// The status line that `/readyz` answers with, and the body.
+fn readiness(address: &str) -> String {
+    let mut stream = TcpStream::connect(address).expect("the health endpoint");
+    write!(stream, "GET /readyz HTTP/1.1\r\nHost: x\r\n\r\n").expect("sent");
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).expect("an answer");
+    answer
+}
+
+#[test]
+#[ignore = "needs Kafka: run with ./dqdev it"]
+fn reads_and_publishes_over_tls_with_sasl() {
+    for mechanism in ["PLAIN", "SCRAM-SHA-512"] {
+        let topic = unique("it-secured");
+        produce(&topic, 0..10);
+        let directory = secured_pipeline(&topic, mechanism);
+
+        let engine = Engine::start_with(
+            &directory,
+            &[
+                ("TEST_KAFKA_PASSWORD", PASSWORD),
+                ("DQSTREAM_HEALTH_ADDRESS", "127.0.0.1:0"),
+            ],
+        );
+        let line = engine.wait_for("Answering health probes");
+        let address = line
+            .split("127.0.0.1:")
+            .nth(1)
+            .map(|rest| {
+                let port: String = rest.chars().take_while(char::is_ascii_digit).collect();
+                format!("127.0.0.1:{port}")
+            })
+            .expect("an address in the log");
+
+        let published = results(&format!("{topic}-results"), 1);
+        assert_eq!(summary(&published[0]).2, "passed", "{mechanism}");
+        let ready = readiness(&address);
+        assert!(ready.starts_with("HTTP/1.1 200"), "{mechanism}: {ready}");
+        engine.stop();
+        let _ = fs::remove_dir_all(directory);
+    }
+}
+
+#[test]
+#[ignore = "needs Kafka: run with ./dqdev it"]
+fn does_not_count_as_healthy_with_a_wrong_password() {
+    let topic = unique("it-wrong-password");
+    produce(&topic, 0..10);
+    let directory = secured_pipeline(&topic, "SCRAM-SHA-512");
+
+    let mut engine = Engine::start_with(&directory, &[("TEST_KAFKA_PASSWORD", "wrong")]);
+
+    // The only pipeline gives up, so the process does too and says so.
+    engine.wait_for("no pipeline is left running");
+    let status = engine.process.wait().expect("the engine exits");
+    assert!(!status.success(), "{status}");
+    let _ = fs::remove_dir_all(directory);
 }

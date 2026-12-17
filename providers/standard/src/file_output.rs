@@ -23,14 +23,15 @@ pub struct FileOutputConfig {
 /// Appends results to a file.
 #[derive(Debug)]
 pub struct FileOutput {
-    /// The results file, for messages.
+    /// The results file.
     path: PathBuf,
-    /// Open for appending.
-    file: fs::File,
+    /// Open for appending, from the first publish on.
+    file: Option<fs::File>,
 }
 
 impl FileOutput {
-    /// Opens the results file.
+    /// Looks at the results file without touching it; it is created or repaired at the first
+    /// publish, so that `dqstream check` can run next to a running pipeline.
     ///
     /// # Arguments
     ///
@@ -38,13 +39,14 @@ impl FileOutput {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Config`] if the file cannot be opened for appending.
+    /// Returns [`Error::Config`] if the file cannot be appended to, or does not look like a
+    /// results file.
     pub fn new(config: FileOutputConfig) -> Result<Self, Error> {
-        let file = open(&config.path)
+        usable(&config.path)
             .map_err(|e| Error::Config(format!("cannot open '{}': {e}", config.path.display())))?;
         Ok(Self {
             path: config.path,
-            file: fs::File::from_std(file),
+            file: None,
         })
     }
 
@@ -54,19 +56,45 @@ impl FileOutput {
     ///
     /// * `lines` - complete lines, each ending with a newline.
     async fn append(&mut self, lines: &[u8]) -> std::io::Result<()> {
-        let before = self.file.metadata().await?.len();
+        let file = match &mut self.file {
+            Some(file) => file,
+            closed => closed.insert(fs::File::from_std(open(&self.path)?)),
+        };
+        let before = file.metadata().await?.len();
         let written = async {
-            self.file.write_all(lines).await?;
-            self.file.flush().await?;
+            file.write_all(lines).await?;
+            file.flush().await?;
             // Positions are committed next, so the results must survive a crash.
-            self.file.sync_data().await
+            file.sync_data().await
         }
         .await;
         if written.is_err() {
             // Do not leave half a line for the next attempt to continue.
-            let _ = self.file.set_len(before).await;
+            let _ = file.set_len(before).await;
         }
         written
+    }
+}
+
+/// Fails if [`open`] would, as far as that can be told without creating or changing anything.
+///
+/// # Arguments
+///
+/// * `path` - the results file.
+fn usable(path: &Path) -> std::io::Result<()> {
+    match std::fs::OpenOptions::new()
+        .read(true)
+        .append(true)
+        .open(path)
+    {
+        Ok(mut file) => complete_length(&mut file).map(|_| ()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let folder = path
+                .parent()
+                .filter(|folder| !folder.as_os_str().is_empty());
+            std::fs::metadata(folder.unwrap_or(Path::new("."))).map(|_| ())
+        }
+        Err(e) => Err(e),
     }
 }
 
@@ -82,6 +110,18 @@ fn open(path: &Path) -> std::io::Result<std::fs::File> {
         .read(true)
         .append(true)
         .open(path)?;
+    let complete = complete_length(&mut file)?;
+    file.set_len(complete)?;
+    Ok(file)
+}
+
+/// Where the last complete line ends, which is the whole file unless a crash interrupted a
+/// write. Only ever gives up what looks like a result, never the end of some other file.
+///
+/// # Arguments
+///
+/// * `file` - open for reading.
+fn complete_length(file: &mut std::fs::File) -> std::io::Result<u64> {
     let length = file.seek(SeekFrom::End(0))?;
     let mut end = length;
     let mut chunk = [0; 4096];
@@ -99,7 +139,6 @@ fn open(path: &Path) -> std::io::Result<std::fs::File> {
         }
     };
     if complete < length {
-        // Only ever cut what looks like a result, never the end of some other file.
         let mut first = [0];
         file.seek(SeekFrom::Start(complete))?;
         file.read_exact(&mut first)?;
@@ -108,9 +147,8 @@ fn open(path: &Path) -> std::io::Result<std::fs::File> {
                 "it does not end with a newline and is not a results file",
             ));
         }
-        file.set_len(complete)?;
     }
-    Ok(file)
+    Ok(complete)
 }
 
 impl Output for FileOutput {
@@ -133,28 +171,49 @@ impl Output for FileOutput {
 mod tests {
     use std::fs;
 
+    use dqstream_sdk::Output as _;
+
     use super::{FileOutput, FileOutputConfig};
     use crate::test_dir::TestDir;
 
-    #[test]
-    fn removes_only_an_unfinished_result() {
+    #[tokio::test]
+    async fn removes_only_an_unfinished_result() {
         let directory = TestDir::new("file-output");
         let path = directory.path("results.ndjson");
-        let open = |content: &str| {
-            fs::write(&path, content).expect("written");
-            let outcome = FileOutput::new(FileOutputConfig { path: path.clone() });
-            (
-                outcome.is_ok(),
-                fs::read_to_string(&path).expect("readable"),
-            )
-        };
         let long = format!("{{}}\n{{\"message\":\"{}", "x".repeat(9000));
+        let cases = [
+            ("", Some("")),
+            ("{}\n{}\n", Some("{}\n{}\n")),
+            ("{}\n{\"sche", Some("{}\n")),
+            ("{\"sche", Some("")),
+            (long.as_str(), Some("{}\n")),
+            ("notes\nmore", None),
+        ];
+        for (content, repaired) in cases {
+            fs::write(&path, content).expect("written");
 
-        assert_eq!(open(""), (true, String::new()));
-        assert_eq!(open("{}\n{}\n"), (true, "{}\n{}\n".into()));
-        assert_eq!(open("{}\n{\"sche"), (true, "{}\n".into()));
-        assert_eq!(open("{\"sche"), (true, String::new()));
-        assert_eq!(open(&long), (true, "{}\n".into()));
-        assert_eq!(open("notes\nmore"), (false, "notes\nmore".into()));
+            let outcome = FileOutput::new(FileOutputConfig { path: path.clone() });
+
+            assert_eq!(fs::read_to_string(&path).expect("readable"), content);
+            assert_eq!(outcome.is_ok(), repaired.is_some(), "{content:.20}");
+            if let (Ok(mut output), Some(repaired)) = (outcome, repaired) {
+                output.publish(&[]).await.expect("published");
+                assert_eq!(fs::read_to_string(&path).expect("readable"), repaired);
+            }
+        }
+    }
+
+    #[test]
+    fn creates_nothing_before_the_first_publish() {
+        let directory = TestDir::new("file-output-untouched");
+        let path = directory.path("results.ndjson");
+
+        let built = FileOutput::new(FileOutputConfig { path: path.clone() });
+        let missing = FileOutput::new(FileOutputConfig {
+            path: directory.path("no/such/results.ndjson"),
+        });
+
+        assert!(built.is_ok() && missing.is_err());
+        assert!(!path.exists());
     }
 }

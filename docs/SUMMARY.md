@@ -5,6 +5,7 @@
 # User guide
 
 - [Terms](glossary.md)
+- [Running DQStream](running.md)
 - [Result and configuration contracts](contracts.md)
 - [Benchmarks](benchmarks.md)
 

@@ -131,7 +131,7 @@ Measured on 2026-12-17, see [benchmarks](benchmarks.md).
 - [x] Time-bounded windows and idle close
 - [ ] Rebalance handling
 - [x] Retry with backoff, pause while publishing fails, stop on permanent errors, non-zero exit when no pipeline is left
-- [ ] TLS and SASL (PLAIN, SCRAM) for Kafka
+- [x] TLS and SASL (PLAIN, SCRAM) for Kafka
 - [ ] Connections, several outputs per pipeline, notifier interface
 - [ ] HTTP output and notifier, so a separate container can receive results and alerts
 - [ ] Provider conformance tests

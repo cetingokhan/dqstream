@@ -13,7 +13,7 @@ use rdkafka::{
 };
 use serde::Deserialize;
 
-use crate::errors::classify;
+use crate::{Security, errors::classify};
 
 /// How long a result may wait to be delivered before the publish fails.
 const DELIVERY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -26,6 +26,9 @@ pub struct KafkaOutputConfig {
     pub connection: String,
     /// Topic the results are written to.
     pub topic: String,
+    /// TLS and SASL; a plaintext connection when not set.
+    #[serde(default)]
+    pub security: Security,
 }
 
 /// A Kafka output backed by an idempotent producer.
@@ -53,9 +56,12 @@ impl KafkaOutput {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Permanent`] if the producer cannot be created.
+    /// Returns [`Error::Config`] if the security settings are refused, and
+    /// [`Error::Permanent`] if the producer cannot be created.
     pub fn new(config: KafkaOutputConfig) -> Result<Self, Error> {
-        let producer: FutureProducer = ClientConfig::new()
+        let mut client = ClientConfig::new();
+        config.security.apply(&mut client)?;
+        let producer: FutureProducer = client
             .set("bootstrap.servers", &config.connection)
             .set("enable.idempotence", "true")
             .set("acks", "all")

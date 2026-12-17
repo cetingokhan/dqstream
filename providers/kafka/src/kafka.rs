@@ -10,7 +10,7 @@ use std::{sync::Arc, time::Duration};
 
 use dqstream_sdk::{BoxFuture, Error, Provider, Record, RecordHandler, Registry, Source};
 
-use crate::{KafkaOutput, errors::classify};
+use crate::{KafkaOutput, Security, errors::classify};
 use rdkafka::{
     ClientConfig, Message, Offset, TopicPartitionList,
     consumer::{CommitMode, Consumer, StreamConsumer},
@@ -43,6 +43,9 @@ pub struct KafkaSourceConfig {
     pub topic: String,
     /// Consumer group identifier.
     pub group_id: String,
+    /// TLS and SASL; a plaintext connection when not set.
+    #[serde(default)]
+    pub security: Security,
 }
 
 /// Offers the `kafka` source and output.
@@ -70,6 +73,8 @@ pub struct KafkaSource {
     consumer: Arc<StreamConsumer>,
     /// The topic that is read, as results report it.
     topic: String,
+    /// The topic has been subscribed, which makes the consumer join its group.
+    subscribed: bool,
     /// Partitions were paused by [`Source::stand_by`] and have to be resumed.
     paused: bool,
 }
@@ -83,7 +88,8 @@ impl std::fmt::Debug for KafkaSource {
 }
 
 impl KafkaSource {
-    /// Create a new [`KafkaSource`] and subscribe to the configured topic.
+    /// Creates the consumer. It joins its group at the first [`Source::poll`], so building a
+    /// source, as `dqstream check` does, disturbs nobody.
     ///
     /// # Arguments
     ///
@@ -91,9 +97,12 @@ impl KafkaSource {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Permanent`] if the consumer cannot be created or subscribed.
+    /// Returns [`Error::Config`] if the security settings are refused, and
+    /// [`Error::Permanent`] if the consumer cannot be created.
     pub fn new(config: KafkaSourceConfig) -> Result<Self, Error> {
-        let consumer: StreamConsumer = ClientConfig::new()
+        let mut client = ClientConfig::new();
+        config.security.apply(&mut client)?;
+        let consumer: StreamConsumer = client
             .set("bootstrap.servers", &config.connection)
             .set("group.id", &config.group_id)
             // Positions are committed by the engine, after it has published the results.
@@ -113,23 +122,17 @@ impl KafkaSource {
                 ))
             })?;
 
-        consumer.subscribe(&[config.topic.as_str()]).map_err(|e| {
-            Error::Permanent(format!(
-                "Failed to subscribe to Kafka topic '{}': {e}",
-                config.topic
-            ))
-        })?;
-
         info!(
             brokers = %config.connection,
             topic   = %config.topic,
             group   = %config.group_id,
-            "KafkaSource subscribed"
+            "KafkaSource created"
         );
 
         Ok(Self {
             consumer: Arc::new(consumer),
             topic: config.topic,
+            subscribed: false,
             paused: false,
         })
     }
@@ -235,6 +238,17 @@ impl Source for KafkaSource {
         Box::pin(async move {
             if max == 0 {
                 return Ok(0);
+            }
+            if !self.subscribed {
+                self.consumer
+                    .subscribe(&[self.topic.as_str()])
+                    .map_err(|e| {
+                        Error::Permanent(format!(
+                            "Failed to subscribe to Kafka topic '{}': {e}",
+                            self.topic
+                        ))
+                    })?;
+                self.subscribed = true;
             }
             if self.paused {
                 self.set_paused(false)?;

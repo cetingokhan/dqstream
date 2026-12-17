@@ -6,6 +6,8 @@
 mod errors;
 mod kafka;
 mod output;
+mod security;
 
 pub use kafka::{KafkaProvider, KafkaSource, KafkaSourceConfig};
 pub use output::{KafkaOutput, KafkaOutputConfig};
+pub use security::{Mechanism, Protocol, Secret, Security};

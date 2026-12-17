@@ -10,7 +10,7 @@ repository.workspace = true
 dqstream_sdk = { workspace = true }
 dqstream_processor = { workspace = true }
 
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "net", "sync"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 figment = { workspace = true }
