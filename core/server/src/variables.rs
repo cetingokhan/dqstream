@@ -81,15 +81,19 @@ impl Inserted {
         // Up to where the message belongs to a value.
         let mut covered = 0;
         for (at, character) in message.char_indices() {
-            for (text, name) in &self.texts {
-                if message[at..].starts_with(text.as_str()) {
-                    if at >= covered {
-                        out.push_str("${");
-                        out.push_str(name);
-                        out.push('}');
-                    }
-                    covered = covered.max(at + text.len());
+            // The longest, so that a value that begins like another is not taken for it.
+            let longest = self
+                .texts
+                .iter()
+                .filter(|(text, _)| message[at..].starts_with(text.as_str()))
+                .max_by_key(|(text, _)| text.len());
+            if let Some((text, name)) = longest {
+                if at >= covered {
+                    out.push_str("${");
+                    out.push_str(name);
+                    out.push('}');
                 }
+                covered = covered.max(at + text.len());
             }
             if at >= covered {
                 out.push(character);
@@ -229,11 +233,18 @@ mod tests {
                 "PASSWORD" => "hunter\"2",
                 "FIRST" => "abc",
                 "SECOND" => "bcd",
+                "LONGER" => "abcxyz",
                 _ => "",
             };
             Some(value.to_string())
         }));
-        let mut settings = json!(["${PASSWORD}", "${FIRST}", "${SECOND}", "${EMPTY}"]);
+        let mut settings = json!([
+            "${PASSWORD}",
+            "${FIRST}",
+            "${SECOND}",
+            "${LONGER}",
+            "${EMPTY}"
+        ]);
         let inserted = values.expand(&mut settings).expect("all set");
 
         for (message, expected) in [
@@ -242,6 +253,8 @@ mod tests {
             ("abc and abcabc", "${FIRST} and ${FIRST}${FIRST}"),
             // Nothing of two values that share characters is left.
             ("<abcd>", "<${FIRST}>"),
+            // A value that begins with another one gets its own name.
+            ("<abcxyz>", "<${LONGER}>"),
             ("nothing to hide", "nothing to hide"),
         ] {
             for error in [Error::Config, Error::Transient, Error::Permanent] {

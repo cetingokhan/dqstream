@@ -109,7 +109,10 @@ settings written next to it, and the provider validates the whole as if it had b
 place. In the example, `connection` is the Kafka setting for the brokers and `main` is the name of
 the connection.
 
-- `kind` stays with the source or sink.
+- `kind` stays with the source or sink, and a connection cannot refer to another: DQStream
+  refuses `kind` and `connection_ref` inside a connection.
+- `connection_ref` is a reserved setting name in every `source` and `sink`: it is read by the
+  engine, so no provider has a setting of that name.
 - A key is written in one place: DQStream refuses one that is both in the connection and next to
   `connection_ref`. Nothing is merged below that, so `security` is written whole in one of the two.
 - A connection holds only settings that everything referring to it accepts, so a `group_id` stays
@@ -131,9 +134,10 @@ DQStream refuses to start if a variable is not set. Write `$${` for a literal `$
 
 What a variable held is kept out of messages like this:
 
-- When settings are refused, or a source or sink cannot be created, the message shows `${NAME}`
-  where it would have quoted the value. With a very short value, other parts of the message that
-  happen to read the same are replaced too.
+- When settings are refused, or a source or sink cannot be created, and the message quotes a value
+  as it was given, it shows `${NAME}` there instead. A value that is shortened, split or otherwise
+  changed before it is quoted is not recognized. With a very short value, other parts of the
+  message that happen to read the same are replaced too.
 - A Kafka `password` or `key_password` is not written to a message or a log.
 - What names the things that are connected to is shown while DQStream runs, also when it came from
   a variable: broker addresses, topics, consumer groups and file paths appear in logs, and the

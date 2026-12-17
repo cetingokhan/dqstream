@@ -164,9 +164,14 @@ The smallest examples are the file [source](../providers/standard/src/file_sourc
 Return `Error::Transient` for a failure that trying again may fix, and `Error::Permanent`
 otherwise.
 
-Settings can hold secrets. The engine keeps what a variable held out of the errors of building a
-source or an output, but not out of what a provider logs, or returns once it is running: do not
-put a password or token into either.
+Settings can hold secrets. **Never quote one**, in an error or in a log. In the errors of building
+a source or an output, the engine hides what a variable held only where it is quoted as it was
+given: not if it was shortened, split or otherwise changed, not if it was written into the file
+itself, and not in what a provider logs or returns once it is running.
+
+`connection_ref` is a reserved setting name: the engine reads it to add a
+[named connection](running.md#named-connections) and takes it out, so a source or output never
+receives a setting of that name.
 
 ## Before you open a pull request
 

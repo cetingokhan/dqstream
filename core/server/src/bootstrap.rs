@@ -120,7 +120,7 @@ fn parse_pipelines(content: &str) -> Result<PipelinesFile, Error> {
             return Err(Error::Config(format!("Duplicate pipeline name: '{name}'")));
         }
     }
-    connections::refuse_unused(&file)?;
+    connections::check(&file)?;
 
     Ok(file)
 }
@@ -148,6 +148,8 @@ fn reject_runtime_plugins(content: &str) -> Result<(), Error> {
                 })
             }
             serde_yaml::Value::Sequence(items) => items.iter().find_map(find),
+            // A tag, as in `!name {...}`, hides nothing: the typed parser reads what it holds.
+            serde_yaml::Value::Tagged(tagged) => find(&tagged.value),
             _ => None,
         }
     }
@@ -157,7 +159,10 @@ fn reject_runtime_plugins(content: &str) -> Result<(), Error> {
         return Ok(());
     };
     // The names of connections are the user's own, so only what they hold is looked at.
-    if let Some(serde_yaml::Value::Mapping(named)) = document.get_mut("connections") {
+    if let Some(named) = document
+        .get_mut("connections")
+        .and_then(serde_yaml::Value::as_mapping_mut)
+    {
         let held = std::mem::take(named).into_iter().map(|(_, value)| value);
         document["connections"] = serde_yaml::Value::Sequence(held.collect());
     }
@@ -257,19 +262,43 @@ mod tests {
         for header in [
             "plugins: [libcustom.so]",
             "connections: { main: { library: libcustom.so } }",
+            "connections: { main: !t { library: libcustom.so } }",
+            "connections: !t { main: { library: libcustom.so } }",
         ] {
             let yaml = format!(
                 "version: 1\n{header}\npipelines:{}",
                 pipeline("a", "kafka", 1)
             );
-            let error = parse_pipelines(&yaml)
-                .map(|_| ())
-                .map_err(|e| e.to_string());
-            assert!(
-                matches!(&error, Err(e) if e.contains("does not load plugins")),
-                "{error:?}"
-            );
+            refused_as_plugin(&yaml);
         }
+        for part in ["source: ", "sink: "] {
+            let entry = pipeline("a", "kafka", 1)
+                .replace(&format!("{part}{{"), &format!("{part}!t {{ plugin: x, "));
+            refused_as_plugin(&format!("version: 1\npipelines:{entry}"));
+        }
+    }
+
+    fn refused_as_plugin(yaml: &str) {
+        let error = parse_pipelines(yaml).map(|_| ()).map_err(|e| e.to_string());
+        assert!(
+            matches!(&error, Err(e) if e.contains("does not load plugins")),
+            "{yaml}: {error:?}"
+        );
+    }
+
+    #[test]
+    fn a_mistyped_reference_is_reported_before_what_it_leaves_unused() {
+        let yaml = format!(
+            "version: 1\nconnections: {{ main: {{ connection: c }} }}\npipelines:{}",
+            pipeline("a", "kafka", 1).replace(r#"connection: "c""#, "connection_ref: mian")
+        );
+        let error = parse_pipelines(&yaml)
+            .map(|_| ())
+            .map_err(|e| e.to_string());
+        assert!(
+            matches!(&error, Err(e) if e.contains("Pipeline 'a': source: there is no connection 'mian'")),
+            "{error:?}"
+        );
     }
 
     #[test]

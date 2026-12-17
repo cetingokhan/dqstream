@@ -303,7 +303,11 @@ impl Engine {
     }
 
     /// Builds a source or sink from its settings and those of its connection, with `${NAME}`
-    /// replaced. An error never shows what a variable held.
+    /// replaced.
+    ///
+    /// Where an error quotes a value of a variable as it was given, plainly or as `{:?}` writes
+    /// it, it shows `${NAME}` instead. A value that a provider shortens, splits or otherwise
+    /// changes before quoting it is not recognized, so providers must not quote secrets at all.
     ///
     /// # Arguments
     ///

@@ -23,8 +23,9 @@ const REFERENCE: &str = "connection_ref";
 ///
 /// # Errors
 ///
-/// Returns [`Error::Config`] if there is no such connection, or a setting is made both in the
-/// connection and next to the reference. Messages hold names, never values.
+/// Returns [`Error::Config`] if there is no such connection, it holds `kind` or
+/// `connection_ref`, or a setting is made both in it and next to the reference. Messages hold
+/// names, never values.
 pub(crate) fn resolve(connections: &Mapping, written: &Mapping) -> Result<Mapping, Error> {
     let mut settings = written.clone();
     let Some(reference) = settings.remove(REFERENCE) else {
@@ -42,6 +43,14 @@ pub(crate) fn resolve(connections: &Mapping, written: &Mapping) -> Result<Mappin
         })?
         .as_mapping()
         .ok_or_else(|| Error::Config(format!("connection '{name}' has to be a map of settings")))?;
+    if let Some(key) = ["kind", REFERENCE]
+        .into_iter()
+        .find(|key| shared.contains_key(key))
+    {
+        return Err(Error::Config(format!(
+            "connection '{name}' cannot hold `{key}`, which belongs to a source or sink"
+        )));
+    }
     for (key, value) in shared {
         if settings.insert(key.clone(), value.clone()).is_some() {
             return Err(Error::Config(format!(
@@ -53,8 +62,9 @@ pub(crate) fn resolve(connections: &Mapping, written: &Mapping) -> Result<Mappin
     Ok(settings)
 }
 
-/// Refuses a connection that no source or sink refers to: nothing would look at its settings, so
-/// a mistake in them would go unnoticed.
+/// Looks at every reference of a file before anything is built: first that each one can be
+/// followed, then that no connection is left over. Nothing would look at the settings of an unused
+/// one, so a mistake in them would go unnoticed.
 ///
 /// # Arguments
 ///
@@ -62,8 +72,23 @@ pub(crate) fn resolve(connections: &Mapping, written: &Mapping) -> Result<Mappin
 ///
 /// # Errors
 ///
-/// Returns [`Error::Config`] naming the first such connection.
-pub(crate) fn refuse_unused(file: &PipelinesFile) -> Result<(), Error> {
+/// Returns [`Error::Config`] for the first source or sink whose reference [`resolve`] refuses,
+/// naming its pipeline, and otherwise for the first unused connection. A mistyped name is so
+/// reported as such, not as the connection it leaves unused.
+pub(crate) fn check(file: &PipelinesFile) -> Result<(), Error> {
+    for pipeline in &file.pipelines {
+        for (part, settings) in [
+            ("source", &pipeline.source.settings),
+            ("sink", &pipeline.sink.settings),
+        ] {
+            resolve(&file.connections, settings).map_err(|e| {
+                Error::Config(match e {
+                    Error::Config(why) => format!("Pipeline '{}': {part}: {why}", pipeline.name),
+                    other => other.to_string(),
+                })
+            })?;
+        }
+    }
     let used: Vec<&str> = file
         .pipelines
         .iter()
@@ -117,7 +142,10 @@ mod tests {
 
     #[test]
     fn refuses_what_it_cannot_put_together() {
-        let connections = mapping("{ main: { url: u }, text: hello }");
+        let connections = mapping(
+            "{ main: { url: u }, text: hello, typed: { kind: k }, \
+             chained: { connection_ref: main } }",
+        );
         for (written, expected) in [
             (
                 "{ connection_ref: other }",
@@ -128,6 +156,11 @@ mod tests {
                 "has to be the name of a connection",
             ),
             ("{ connection_ref: text }", "'text' has to be a map"),
+            ("{ connection_ref: typed }", "'typed' cannot hold `kind`"),
+            (
+                "{ connection_ref: chained }",
+                "'chained' cannot hold `connection_ref`",
+            ),
             (
                 "{ connection_ref: main, url: v }",
                 "`url` is set both here and in connection 'main'",
