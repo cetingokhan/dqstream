@@ -21,6 +21,7 @@
 - [Project standards](standards.md)
 - [Provider design](design/providers.md)
 - [Deployment design](design/deployment.md)
+- [Benchmarking design](design/benchmarking.md)
 
 # Project
 

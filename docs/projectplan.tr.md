@@ -40,7 +40,8 @@ Mesajları tek tek geçerli olduğu halde zamanla bozulan (null oranı artan, da
 - `regex` ile çıkarma (v0.1 sonrasının ilk adayı)
 - Avro, Protobuf, Schema Registry
 - Apache Iggy (bkz. 10. bölüm), Redis Streams, Arrow Flight, Pub/Sub
-- Birden fazla kopya çalıştırma
+- Birden fazla kopya ya da çok düğümlü küme çalıştırma
+- Kayan pencereler ve akışlar arası join
 - SASL GSSAPI ve OAUTHBEARER
 - Mesaj engelleme ya da yönlendirme: DQStream gözlemler ve raporlar
 - Bildirim ve metrik (Prometheus) provider'ları; bunların bağlantı noktaları v0.1'de hazır olur
@@ -156,6 +157,12 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 
 ### v0.1 sonrası
 `regex` ile çıkarma, Avro ve Protobuf, Apache Iggy, webhook bildirimi ve Prometheus provider'ları, diğer kaynaklar, birden fazla kopya.
+
+İleride ekleyeceğimiz kalite kuralları için planda tutulanlar: **kayan pencereler**, **akışlar
+arası join** ve **çok düğümlü küme** olarak çalışma. Her biri önce kendi tasarımını gerektirir:
+join, anahtarları ya da kayıtları tutmak zorundadır; [davranış sözleşmesindeki](#5-davranış-sözleşmesi)
+"ham veri biriktirilmez" kuralı bugün buna izin vermiyor. Nasıl ölçülecekleri
+[benchmark tasarımında](design/benchmarking.md#later-joins-sliding-windows-and-clusters) yazılı.
 
 ## 9. Topluluk
 
