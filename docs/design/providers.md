@@ -161,7 +161,8 @@ Performance rules built into the interfaces:
 ## Configuration
 
 Each `kind` is looked up in the registry, and each provider validates its own `config`.
-Connections are declared once and reused; secrets come from the environment.
+Connections are declared once and reused; secrets come from the environment. Both work today, in
+a plainer form than sketched here: see [named connections](../running.md#named-connections).
 
 ```yaml ignore
 version: 1

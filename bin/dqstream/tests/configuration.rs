@@ -64,7 +64,12 @@ fn says_which_pipeline_and_part_is_wrong() {
             "check 'null_ratio'",
         ),
         ("window_size: 10", "window_size: 0", "window_size"),
-        ("window_size: 10", "idle_timeout: 30s", "window_duration"),
+        ("window_size: 10", "idle_timeout: 30s", "needs window_size"),
+        (
+            "window_size: 10",
+            "window_duration: 5m",
+            "window_duration needs window_size",
+        ),
         (
             "window_size: 10",
             "window_duration: soon",
