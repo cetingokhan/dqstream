@@ -31,13 +31,14 @@ Mesajları tek tek geçerli olduğu halde zamanla bozulan (null oranı artan, da
 - Kafka için TLS ve SASL (PLAIN, SCRAM)
 - Kurulum başına tek DQStream kopyası
 - `json_root` ile alan çıkarma
-- Kontroller: `null_ratio`, tip/şema, aralık ve küme, hacim ve tazelik, PSI drift
+- Kontroller: `null_ratio`, tip/şema, aralık ve küme, hacim ve tazelik, tekrar eden kayıt, okunamayan kayıt, metin deseni ve uzunluk, alanlar arası koşullar, referans ortalamasından sapma, PSI drift
 - `profile` komutu: topic'i örnekler, YAML önerir ve baseline dosyası yazar
 - Sonuç topic'i
 - YAML konfigürasyonu, birbirinden yalıtılmış birden fazla pipeline
 
 ### v0.1 dışında
 - `regex` ile çıkarma (v0.1 sonrasının ilk adayı)
+- İfade olarak yazılan kurallar
 - Avro, Protobuf, Schema Registry
 - Apache Iggy (bkz. 10. bölüm), Redis Streams, Arrow Flight, Pub/Sub
 - Birden fazla kopya ya da çok düğümlü küme çalıştırma
@@ -82,6 +83,8 @@ Mesajları tek tek geçerli olduğu halde zamanla bozulan (null oranı artan, da
 | Kontrol API'si | `observe(value)`, sonra `finish()` | Mevcut API tüm pencereyi bellekte tutmayı gerektiriyor |
 | Kaynak API'si | Mesaj içeriği kopyalanmadan ödünç verilir | `RawMessage` şu an her mesajı kopyalıyor |
 | Apache Arrow | Ana işleme yolunda yok | Artımlı toplayıcılar Arrow gerektirmiyor |
+| Kurallar | Önce Rust ile yazılmış hazır kontroller; ifade olarak yazılan kurallar sonra, kendi provider'ında | İfade kullanmayan bunun bedelini ödemez |
+| Referans pencereleri | Toplamları motor tutar; yeniden başlatmada veri tekrar okunarak kurulur | Bunlar için durum dosyası ya da veritabanı gerekmez |
 | Durum | `StateStore` trait'i, varsayılan olarak atomik dosya snapshot'ı | Daha hızlı derleme, daha kolay katkı; RocksDB sonradan opsiyonel özellik olabilir |
 | librdkafka | Ön getirme (prefetch) sınırları açıkça ayarlanır | Varsayılanları bellek kullanımında baskın olur |
 
@@ -144,6 +147,10 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 
 ### M3 - Kontroller ve drift
 - [ ] Tip/şema, aralık ve küme, hacim ve tazelik kontrolleri
+- [ ] Bir kaydın alanları arasındaki kurallar; koşul ve karşılaştırma için yerleşik kontrol
+- [ ] Tekrar eden kayıt, okunamayan kayıt ve metin deseni kontrolleri
+- [ ] Kurallar için temel: kurala uymayan kayıtlar raporlanır, motor referans penceresi üzerinden toplamları tutar
+- [ ] Referans penceresinin ortalamasından sapma kontrolü
 - [ ] `profile` komutu
 - [ ] Baseline formatı ve PSI
 
@@ -156,7 +163,7 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 - [x] Yazılı sürüm çıkarma süreci
 
 ### v0.1 sonrası
-`regex` ile çıkarma, Avro ve Protobuf, Apache Iggy, webhook bildirimi ve Prometheus provider'ları, diğer kaynaklar, birden fazla kopya.
+`regex` ile çıkarma, Avro ve Protobuf, Apache Iggy, webhook bildirimi ve Prometheus provider'ları, diğer kaynaklar, birden fazla kopya; pencere istatistiği, farklı değer sayısı, sıra ve yüzdelik kontrolleri, ifade olarak yazılan kurallar için bir provider.
 
 İleride ekleyeceğimiz kalite kuralları için planda tutulanlar: **kayan pencereler**, **akışlar
 arası join** ve **çok düğümlü küme** olarak çalışma. Her biri önce kendi tasarımını gerektirir:
