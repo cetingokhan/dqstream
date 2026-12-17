@@ -17,8 +17,10 @@ use std::{
 };
 
 use rdkafka::{
-    ClientConfig, Message,
-    consumer::{BaseConsumer, Consumer},
+    ClientConfig, Message, Offset, TopicPartitionList,
+    admin::{AdminClient, AdminOptions, NewTopic, TopicReplication},
+    client::DefaultClientContext,
+    consumer::{BaseConsumer, CommitMode, Consumer},
     producer::{BaseProducer, BaseRecord, Producer},
 };
 
@@ -38,9 +40,9 @@ impl Engine {
     fn start_with(directory: &Path, variables: &[(&str, &str)]) -> Self {
         let mut process = Command::new(env!("CARGO_BIN_EXE_dqstream"))
             .current_dir(directory)
-            .envs(variables.iter().copied())
             .env("RUST_LOG", "info")
             .env_remove("DQSTREAM_PIPELINES_PATH")
+            .envs(variables.iter().copied())
             .stdout(Stdio::piped())
             .spawn()
             .expect("the engine starts");
@@ -312,5 +314,166 @@ fn does_not_count_as_healthy_with_a_wrong_password() {
     engine.wait_for("no pipeline is left running");
     let status = engine.process.wait().expect("the engine exits");
     assert!(!status.success(), "{status}");
+    let _ = fs::remove_dir_all(directory);
+}
+
+/// Creates a topic with two partitions.
+fn two_partitions(topic: &str) {
+    let admin: AdminClient<DefaultClientContext> = ClientConfig::new()
+        .set("bootstrap.servers", brokers())
+        .create()
+        .expect("an admin client");
+    let new = NewTopic::new(topic, 2, TopicReplication::Fixed(1));
+    let options = AdminOptions::new().operation_timeout(Some(Duration::from_secs(30)));
+    let created = tokio::runtime::Runtime::new()
+        .expect("a runtime")
+        .block_on(admin.create_topics([&new], &options))
+        .expect("an answer");
+    assert!(created.iter().all(Result::is_ok), "{created:?}");
+}
+
+/// Produces `count` records into one partition.
+fn produce_into(topic: &str, partition: i32, count: u32) {
+    let producer: BaseProducer = ClientConfig::new()
+        .set("bootstrap.servers", brokers())
+        .create()
+        .expect("a producer");
+    for _ in 0..count {
+        let record = BaseRecord::<(), str>::to(topic)
+            .partition(partition)
+            .payload(r#"{"payload":{"amount":1}}"#);
+        producer.send(record).expect("the message is queued");
+    }
+    producer
+        .flush(Duration::from_secs(30))
+        .expect("the messages are delivered");
+}
+
+/// The lane, first and last position and close reason of a result.
+fn window(result: &serde_json::Value) -> (i64, String, String, String) {
+    let window = &result["window"];
+    let text = |key: &str| window[key].as_str().expect(key).to_string();
+    (
+        window["lane"].as_i64().expect("lane"),
+        text("first_position"),
+        text("last_position"),
+        text("close_reason"),
+    )
+}
+
+/// An engine that reads a topic of two partitions, has published the first window of ten of
+/// each and holds five more records of each in open windows.
+fn engine_with_open_windows(topic: &str, processing: &str) -> (Engine, std::path::PathBuf) {
+    let brokers = brokers();
+    two_partitions(topic);
+    for partition in [0, 1] {
+        produce_into(topic, partition, 15);
+    }
+    let directory = env::temp_dir().join(topic);
+    fs::create_dir_all(&directory).expect("a temporary directory");
+    let pipelines = format!(
+        r#"
+version: 1
+pipelines:
+  - name: "moving"
+    source: {{ kind: kafka, connection: "{brokers}", topic: "{topic}", group_id: "{topic}" }}
+    sink: {{ kind: kafka, connection: "{brokers}", topic: "{topic}-results" }}
+    processing: {processing}
+    targets:
+      - field: amount
+        extract: {{ mode: json_root, rule: $.payload.amount }}
+        checks:
+          - kind: null_ratio
+            config: {{ max_null_ratio: 0.5 }}
+"#
+    );
+    fs::write(directory.join("pipelines.yaml"), pipelines).expect("the pipeline file");
+
+    // The debug line about an idle source says that everything produced so far has been read.
+    let engine = Engine::start_with(&directory, &[("RUST_LOG", "info,dqstream_server=debug")]);
+    engine.wait_for("Window complete");
+    engine.wait_for("Window complete");
+    engine.wait_for("Source idle");
+    (engine, directory)
+}
+
+/// Joins the group of the engine, as a second instance would, and returns once one of the two
+/// partitions has moved to it. It leaves the group when dropped.
+fn join_group(topic: &str) -> (BaseConsumer, i32) {
+    let member: BaseConsumer = ClientConfig::new()
+        .set("bootstrap.servers", brokers())
+        .set("group.id", topic)
+        .set("enable.auto.commit", "false")
+        .create()
+        .expect("a consumer");
+    member.subscribe(&[topic]).expect("a subscription");
+
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        assert!(Instant::now() < deadline, "no partition was assigned");
+        let _ = member.poll(Duration::from_millis(100));
+        let assigned = member.assignment().expect("an assignment");
+        if let [partition] = assigned.elements().as_slice() {
+            let partition = partition.partition();
+            return (member, partition);
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs Kafka: run with ./dqdev it"]
+fn a_partition_that_comes_back_starts_a_new_window() {
+    let topic = unique("it-moved");
+    let results_topic = format!("{topic}-results");
+    let (engine, directory) = engine_with_open_windows(&topic, "{ window_size: 10 }");
+
+    // One partition moves to another member, which reads five more records and commits.
+    let (other, moved) = join_group(&topic);
+    produce_into(&topic, moved, 5);
+    let mut offsets = TopicPartitionList::new();
+    offsets
+        .add_partition_offset(&topic, moved, Offset::Offset(20))
+        .expect("an offset");
+    other.commit(&offsets, CommitMode::Sync).expect("committed");
+    // It leaves, the partition comes back, and ten more records make a window.
+    drop(other);
+    produce_into(&topic, moved, 10);
+
+    let published = results(&results_topic, 3);
+    engine.stop();
+    assert_eq!(
+        window(&published[2]),
+        (moved.into(), "20".into(), "29".into(), "count".into()),
+        "{published:?}"
+    );
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+#[ignore = "needs Kafka: run with ./dqdev it"]
+fn the_open_window_of_a_partition_taken_away_is_not_closed_as_idle() {
+    let topic = unique("it-taken");
+    let results_topic = format!("{topic}-results");
+    let (engine, directory) =
+        engine_with_open_windows(&topic, "{ window_size: 10, idle_timeout: 20s }");
+
+    let (other, moved) = join_group(&topic);
+    let kept = 1 - moved;
+    // The window of the partition that stayed closes as idle. The other one was quiet for
+    // longer, so it would have been published by now.
+    results(&results_topic, 3);
+    produce_into(&topic, kept, 10);
+    let published = results(&results_topic, 4);
+    engine.stop();
+    drop(other);
+
+    assert_eq!(
+        published[2..].iter().map(window).collect::<Vec<_>>(),
+        [
+            (kept.into(), "10".into(), "14".into(), "idle".into()),
+            (kept.into(), "15".into(), "24".into(), "count".into()),
+        ],
+        "{published:?}"
+    );
     let _ = fs::remove_dir_all(directory);
 }

@@ -53,7 +53,7 @@ request. CI lints it and installs it into a throwaway cluster.
 
 | Object | Choice | Why |
 |---|---|---|
-| `Deployment` | one replica, `Recreate` | v0.1 runs a single instance, and rebalances are not handled yet |
+| `Deployment` | one replica, `Recreate` | v0.1 runs a single instance |
 | `ConfigMap` | `pipelines.yaml` from the values, with a checksum annotation | a changed pipeline restarts the pod |
 | `Secret` | referred to, never created from plain values | Kafka credentials |
 | Security context | non-root, read-only root file system, no capabilities | |
@@ -69,7 +69,7 @@ request. CI lints it and installs it into a throwaway cluster.
 | Validating before a rollout | [`dqstream check`](../running.md#command-line) |
 
 So the chart can use a liveness probe on `/livez`, a readiness probe on `/readyz` and a
-`Secret` as environment variables. Rebalances are still not handled, hence one replica.
+`Secret` as environment variables. v0.1 is meant to run as one instance, hence one replica.
 
 ## Order of work
 

@@ -10,7 +10,7 @@ use std::{sync::Arc, time::Duration};
 
 use dqstream_sdk::{BoxFuture, Error, Provider, Record, RecordHandler, Registry, Source};
 
-use crate::{KafkaOutput, Security, errors::classify};
+use crate::{KafkaOutput, Security, errors::classify, rebalance::Rebalances};
 use rdkafka::{
     ClientConfig, Message, Offset, TopicPartitionList,
     consumer::{CommitMode, Consumer, StreamConsumer},
@@ -69,8 +69,8 @@ impl Provider for KafkaProvider {
 
 /// A Kafka source backed by an `rdkafka` [`StreamConsumer`].
 pub struct KafkaSource {
-    /// The subscribed consumer.
-    consumer: Arc<StreamConsumer>,
+    /// The subscribed consumer; its context notes what a rebalance takes away.
+    consumer: Arc<StreamConsumer<Rebalances>>,
     /// The topic that is read, as results report it.
     topic: String,
     /// The topic has been subscribed, which makes the consumer join its group.
@@ -102,7 +102,7 @@ impl KafkaSource {
     pub fn new(config: KafkaSourceConfig) -> Result<Self, Error> {
         let mut client = ClientConfig::new();
         config.security.apply(&mut client)?;
-        let consumer: StreamConsumer = client
+        let consumer: StreamConsumer<Rebalances> = client
             .set("bootstrap.servers", &config.connection)
             .set("group.id", &config.group_id)
             // Positions are committed by the engine, after it has published the results.
@@ -114,7 +114,7 @@ impl KafkaSource {
             // Reasonable session/heartbeat timeouts for local dev.
             .set("session.timeout.ms", "30000")
             .set("heartbeat.interval.ms", "3000")
-            .create()
+            .create_with_context(Rebalances::default())
             .map_err(|e| {
                 Error::Permanent(format!(
                     "Failed to create Kafka consumer for brokers '{}': {e}",
@@ -166,6 +166,33 @@ impl KafkaSource {
         Ok(())
     }
 
+    /// Tells `report` which partitions were taken away since the last call, if any.
+    ///
+    /// # Arguments
+    ///
+    /// * `report` - gets their lanes, once.
+    fn report_revoked(&self, report: impl FnOnce(&[u32])) {
+        let revoked = self.consumer.context().take_revoked();
+        if revoked.is_empty() {
+            return;
+        }
+        info!(topic = %self.topic, partitions = ?revoked, "Partitions taken away");
+        // A pause outlives the assignment: a partition that was paused by standing by and comes
+        // back later would never be read again.
+        let mut paused = TopicPartitionList::new();
+        for partition in &revoked {
+            paused.add_partition(&self.topic, *partition);
+        }
+        if let Err(e) = self.consumer.resume(&paused) {
+            warn!(topic = %self.topic, error = %e, "Cannot resume");
+        }
+        let lanes: Vec<u32> = revoked
+            .iter()
+            .filter_map(|partition| u32::try_from(*partition).ok())
+            .collect();
+        report(&lanes);
+    }
+
     /// Puts back a message that arrived while standing by, to be read again later.
     ///
     /// # Arguments
@@ -199,12 +226,13 @@ impl KafkaSource {
     /// # Arguments
     ///
     /// * `received` - what the consumer returned: a message or an error.
-    /// * `handler` - gets the record.
+    /// * `handler` - gets the record, after being told of partitions taken away before it.
     fn hand_over(
         &self,
         received: Result<BorrowedMessage<'_>, rdkafka::error::KafkaError>,
         handler: &mut dyn RecordHandler,
     ) -> Result<(), Error> {
+        self.report_revoked(|lanes| handler.revoked(lanes));
         let message = received.map_err(|e| self.consume_error(&e))?;
         let (Ok(lane), Ok(position)) = (
             u32::try_from(message.partition()),
@@ -250,24 +278,27 @@ impl Source for KafkaSource {
                     })?;
                 self.subscribed = true;
             }
+            // Left over if the previous call was dropped.
+            self.report_revoked(|lanes| handler.revoked(lanes));
             if self.paused {
                 self.set_paused(false)?;
             }
-            match tokio::time::timeout(POLL_TIMEOUT, self.consumer.recv()).await {
-                Err(_idle) => return Ok(0),
-                Ok(received) => self.hand_over(received, handler)?,
-            }
-
-            // Then take what is already there, without waiting.
-            let mut count = 1;
-            while count < max {
-                tokio::select! {
-                    biased;
-                    received = self.consumer.recv() => self.hand_over(received, handler)?,
-                    () = std::future::ready(()) => break,
+            let mut count = 0;
+            if let Ok(received) = tokio::time::timeout(POLL_TIMEOUT, self.consumer.recv()).await {
+                self.hand_over(received, handler)?;
+                count = 1;
+                // Then take what is already there, without waiting.
+                while count < max {
+                    tokio::select! {
+                        biased;
+                        received = self.consumer.recv() => self.hand_over(received, handler)?,
+                        () = std::future::ready(()) => break,
+                    }
+                    count += 1;
                 }
-                count += 1;
             }
+            // A rebalance may have been served without a message after it.
+            self.report_revoked(|lanes| handler.revoked(lanes));
             Ok(count)
         })
     }
@@ -281,6 +312,10 @@ impl Source for KafkaSource {
                     "lane {lane} position {position} is not a Kafka offset"
                 )));
             };
+            // Not ours any more, and the engine has not heard of it yet.
+            if self.consumer.context().is_revoked(partition) {
+                return Ok(());
+            }
             let mut offsets = TopicPartitionList::new();
             offsets
                 .add_partition_offset(&self.topic, partition, Offset::Offset(next))
@@ -294,7 +329,10 @@ impl Source for KafkaSource {
         })
     }
 
-    fn stand_by(&mut self) -> BoxFuture<'_, Error> {
+    fn stand_by<'a>(
+        &'a mut self,
+        revoked: &'a mut (dyn FnMut(&[u32]) + Send),
+    ) -> BoxFuture<'a, Error> {
         Box::pin(async move {
             loop {
                 // Every time round, for partitions assigned in the meantime.
@@ -303,7 +341,9 @@ impl Source for KafkaSource {
                     self.paused = true;
                 }
                 // Polling keeps the consumer in its group; paused partitions hand out nothing.
-                match tokio::time::timeout(STAND_BY_POLL, self.consumer.recv()).await {
+                let received = tokio::time::timeout(STAND_BY_POLL, self.consumer.recv()).await;
+                self.report_revoked(&mut *revoked);
+                match received {
                     Err(_quiet) => {}
                     Ok(Ok(message)) => {
                         if let Err(e) = self.give_back(&message) {
@@ -320,5 +360,36 @@ impl Source for KafkaSource {
                 }
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use dqstream_sdk::Source;
+    use rdkafka::{
+        TopicPartitionList,
+        consumer::{Consumer, ConsumerContext, Rebalance},
+    };
+
+    use super::{KafkaSource, KafkaSourceConfig, Security};
+
+    #[tokio::test]
+    async fn commits_nothing_of_a_partition_lost_and_not_yet_reported() {
+        // No broker listens here, so a commit that reached for one could not succeed.
+        let mut source = KafkaSource::new(KafkaSourceConfig {
+            connection: "127.0.0.1:1".into(),
+            topic: "t".into(),
+            group_id: "g".into(),
+            security: Security::default(),
+        })
+        .expect("a consumer");
+        let mut lost = TopicPartitionList::new();
+        lost.add_partition("t", 3);
+        source
+            .consumer
+            .context()
+            .pre_rebalance(&Rebalance::Revoke(&lost));
+
+        source.commit(3, 41).await.expect("nothing to commit");
     }
 }

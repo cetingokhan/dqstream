@@ -426,6 +426,15 @@ impl RecordHandler for Processor {
             self.failure = Some(error);
         }
     }
+
+    /// Drops the windows of the lanes, the completed ones that were not taken included, so that
+    /// nothing of them is published or committed. A lane that comes back starts a new window.
+    fn revoked(&mut self, lanes: &[u32]) {
+        for lane in lanes {
+            self.lanes.remove(lane);
+        }
+        self.closed.retain(|window| !lanes.contains(&window.lane));
+    }
 }
 
 /// Refuses a name that is empty or would make result IDs ambiguous; `what` says whose name it is.
@@ -833,6 +842,43 @@ mod tests {
             error.contains("field 'a', check 'x'") && error.contains("max_records"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn a_revoked_lane_loses_its_windows_and_comes_back_with_a_new_one() {
+        let mut processor = with_limits(WindowLimits {
+            records: Some(2),
+            duration: None,
+            idle: Some(Duration::from_secs(10)),
+        });
+        // Lane 0 has a completed window and an open one, lane 1 the same.
+        for lane in [0, 1] {
+            for position in 0..3 {
+                feed(&mut processor, lane, position, r#"{"amount":1}"#);
+            }
+        }
+        processor.revoked(&[0]);
+        assert_eq!(processor.open_records(), 1);
+        assert_eq!(only_result(&mut processor).window.lane, 1);
+
+        // Nothing is left of it that could be closed for being idle.
+        let start = Instant::now();
+        processor.revoked(&[1]);
+        for seconds in [0, 5, 60] {
+            processor.close_idle(start + Duration::from_secs(seconds));
+        }
+        assert_eq!(processor.take_closed(), []);
+
+        // Read further on than before, so only the revocation says that this is a new window.
+        for position in [7, 8] {
+            feed(&mut processor, 0, position, r#"{"amount":1}"#);
+        }
+        let result = only_result(&mut processor);
+        assert_eq!(
+            (result.window.first_position, result.window.record_count),
+            (7, 2)
+        );
+        assert_eq!(result.observed, Some(2.0));
     }
 
     #[test]

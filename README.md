@@ -116,6 +116,9 @@ Every partition has its own window; results and code call it a [lane](docs/gloss
 - Records without a timestamp never end a time window. The file source has none.
 - `idle_timeout` goes by the clock and is looked at every few seconds. Choose it well above the
   usual gaps: reading the same records again can then give other idle windows.
+- A partition that moves to another instance loses its unfinished window there, and gets a new
+  one from the last committed offset; see
+  [when partitions move](providers/kafka/docs/index.md#when-partitions-move).
 
 ### When something fails
 

@@ -5,11 +5,12 @@
 
 use std::{
     collections::BTreeMap,
+    sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
 use dqstream_processor::{ClosedWindow, Processor};
-use dqstream_sdk::{CheckResult, Error, Output, Source};
+use dqstream_sdk::{CheckResult, Error, Output, RecordHandler, Source};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
@@ -189,7 +190,7 @@ impl PipelineRunner {
             results.extend(window_results);
         }
 
-        if !results.is_empty() && !self.publish(&results).await? {
+        if !results.is_empty() && !self.publish(results, &mut positions).await? {
             return Ok(());
         }
         for (lane, position) in positions {
@@ -208,13 +209,21 @@ impl PipelineRunner {
     /// Tries until the results are stored. Returns `false` if cancelled first.
     ///
     /// Nothing is read meanwhile, so memory stays as it is; a source that is kept waiting is
-    /// told to stand by.
+    /// told to stand by. A lane that is taken away meanwhile loses its windows: once the source
+    /// has said so, its results are not tried again, and its position is not committed.
     ///
     /// # Arguments
     ///
     /// * `results` - the results of the completed windows.
-    async fn publish(&mut self, results: &[CheckResult]) -> Result<bool, Error> {
+    /// * `positions` - what to commit after them, by lane.
+    async fn publish(
+        &mut self,
+        results: Vec<CheckResult>,
+        positions: &mut BTreeMap<u32, u128>,
+    ) -> Result<bool, Error> {
         let started = Instant::now();
+        // Written while standing by, and read before each attempt to publish.
+        let revoked = Mutex::new(Vec::new());
         let Self {
             name,
             source,
@@ -223,18 +232,27 @@ impl PipelineRunner {
             reporter,
             ..
         } = self;
+        let mut note = |lanes: &[u32]| {
+            revoked
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend_from_slice(lanes);
+        };
         let stand_by = async {
             tokio::time::sleep(STAND_BY_AFTER).await;
-            source.stand_by().await
+            source.stand_by(&mut note).await
         };
         let stored = tokio::select! {
             biased;
-            stored = store(name, output.as_mut(), cancel_token, reporter, results) => stored,
+            stored = store(name, output.as_mut(), cancel_token, reporter, results, &revoked) => stored,
             error = stand_by => Err(error),
         };
         if started.elapsed() >= STAND_BY_AFTER {
             self.processor.restart_idle_clocks();
         }
+        let revoked = revoked.into_inner().unwrap_or_else(PoisonError::into_inner);
+        self.processor.revoked(&revoked);
+        positions.retain(|lane, _| !revoked.contains(lane));
         stored
     }
 }
@@ -248,16 +266,28 @@ impl PipelineRunner {
 /// * `cancel_token` - cancel it to give up.
 /// * `reporter` - told when publishing fails and when it works again.
 /// * `results` - published together.
+/// * `revoked` - lanes taken away so far; their results are dropped before each attempt, and
+///   with nothing left to publish it is done.
 async fn store(
     pipeline: &str,
     output: &mut dyn Output,
     cancel_token: &CancellationToken,
     reporter: &mut Reporter,
-    results: &[CheckResult],
+    mut results: Vec<CheckResult>,
+    revoked: &Mutex<Vec<u32>>,
 ) -> Result<bool, Error> {
     let mut wait = RETRY.0;
     loop {
-        match output.publish(results).await {
+        {
+            let revoked = revoked.lock().unwrap_or_else(PoisonError::into_inner);
+            results.retain(|result| !revoked.contains(&result.window.lane));
+        }
+        if results.is_empty() {
+            // Nothing is being tried again any more.
+            reporter.publishing(false);
+            return Ok(true);
+        }
+        match output.publish(&results).await {
             Ok(()) => {
                 reporter.publishing(false);
                 return Ok(true);
@@ -332,7 +362,10 @@ mod tests {
             Box::pin(async { Ok(()) })
         }
 
-        fn stand_by(&mut self) -> BoxFuture<'_, Error> {
+        fn stand_by<'a>(
+            &'a mut self,
+            _: &'a mut (dyn FnMut(&[u32]) + Send),
+        ) -> BoxFuture<'a, Error> {
             note(&self.calls, "stand by");
             Box::pin(std::future::pending())
         }
@@ -458,6 +491,129 @@ mod tests {
     async fn does_not_disturb_the_source_over_a_short_failure() {
         let (_, calls) = run(vec![Error::Transient("down".into())]).await;
         assert_eq!(calls, ["failed", "published", "commit 3 9"]);
+    }
+
+    /// Hands over one record of each of the given lanes, then ends the run. While it stands by,
+    /// some of the lanes are taken away.
+    struct Losing {
+        lanes: Vec<u32>,
+        lost: Vec<u32>,
+        calls: Calls,
+        stop: CancellationToken,
+    }
+
+    impl Source for Losing {
+        fn stream(&self) -> &'static str {
+            "s"
+        }
+
+        fn poll<'a>(
+            &'a mut self,
+            _: usize,
+            handler: &'a mut dyn RecordHandler,
+        ) -> BoxFuture<'a, Result<usize, Error>> {
+            Box::pin(async move {
+                let count = self.lanes.len();
+                if count == 0 {
+                    self.stop.cancel();
+                }
+                for lane in self.lanes.drain(..) {
+                    handler.record(Record {
+                        lane,
+                        position: 0,
+                        timestamp_ms: None,
+                        payload: b"{}",
+                    });
+                }
+                Ok(count)
+            })
+        }
+
+        fn commit(&mut self, lane: u32, position: u128) -> BoxFuture<'_, Result<(), Error>> {
+            note(&self.calls, format!("commit {lane} {position}"));
+            Box::pin(async { Ok(()) })
+        }
+
+        fn stand_by<'a>(
+            &'a mut self,
+            revoked: &'a mut (dyn FnMut(&[u32]) + Send),
+        ) -> BoxFuture<'a, Error> {
+            revoked(&self.lost);
+            Box::pin(std::future::pending())
+        }
+    }
+
+    /// Fails twice, so that the source stands by, and keeps the lanes of what it is given.
+    struct Lanes {
+        failures: u32,
+        calls: Calls,
+    }
+
+    impl Output for Lanes {
+        fn publish<'a>(
+            &'a mut self,
+            results: &'a [CheckResult],
+        ) -> BoxFuture<'a, Result<(), Error>> {
+            let lanes: Vec<u32> = results.iter().map(|result| result.window.lane).collect();
+            note(&self.calls, format!("publish {lanes:?}"));
+            let fails = self.failures > 0;
+            self.failures = self.failures.saturating_sub(1);
+            Box::pin(async move {
+                if fails {
+                    Err(Error::Transient("down".into()))
+                } else {
+                    Ok(())
+                }
+            })
+        }
+    }
+
+    /// Completes a window of one record in lanes 3 and 4, and takes `lost` away while the
+    /// results cannot be published.
+    async fn lose(lost: Vec<u32>) -> Vec<String> {
+        let calls = Calls::default();
+        let stop = CancellationToken::new();
+        let targets = vec![TargetSpec {
+            field: "a".into(),
+            path: "$.a".into(),
+            checks: vec![counting::spec()],
+        }];
+        let limits = WindowLimits {
+            records: Some(1),
+            ..WindowLimits::default()
+        };
+        let mut runner = PipelineRunner::new(
+            "p".into(),
+            Box::new(Losing {
+                lanes: vec![3, 4],
+                lost,
+                calls: Arc::clone(&calls),
+                stop: stop.clone(),
+            }),
+            Box::new(Lanes {
+                failures: 2,
+                calls: Arc::clone(&calls),
+            }),
+            Processor::new("p", "s", limits, targets).expect("a valid configuration"),
+            stop,
+        );
+        runner.run().await.expect("a clean end");
+        calls.lock().expect("no poisoned lock").clone()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn neither_publishes_nor_commits_what_was_taken_away_meanwhile() {
+        // The second attempt starts before the source stands by, the third one after it.
+        assert_eq!(
+            lose(vec![3]).await,
+            [
+                "publish [3, 4]",
+                "publish [3, 4]",
+                "publish [4]",
+                "commit 4 0"
+            ]
+        );
+        assert_eq!(lose(vec![3, 4]).await, ["publish [3, 4]", "publish [3, 4]"]);
     }
 
     /// Fails to read with each of the given errors, then ends the run.

@@ -174,8 +174,9 @@ So that these can be added without rebuilding it, the driver does not assume one
 `dqstream` process, or that a record is in only one window. A cluster run needs the clocks of the
 driver machines in step, as in the paper.
 
-Checks that look at one lane at a time would split over a consumer group as they are, but that is
-not tested and rebalance handling is still open (M2). Keys and joins across lanes need more design.
+Checks that look at one lane at a time split over a consumer group as they are, and windows of
+partitions that move are dropped and built again; several instances have not been benchmarked.
+Keys and joins across lanes need more design.
 
 ## Injected errors
 

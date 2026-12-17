@@ -156,6 +156,9 @@ The smallest examples are the file [source](../providers/standard/src/file_sourc
   records if it is cancelled.
 - A source that has to stay in touch with its server implements `stand_by`, which runs while
   results cannot be published.
+- A source whose lanes can be taken away reports them with `RecordHandler::revoked`, or with the
+  callback of `stand_by`, and its `commit` does nothing for a lane that is lost and not reported
+  yet.
 - An **output** returns `Ok` from `publish` only when the results are stored.
 
 Return `Error::Transient` for a failure that trying again may fix, and `Error::Permanent`
