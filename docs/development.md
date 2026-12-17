@@ -19,11 +19,12 @@ minutes. Later runs reuse the cached layers and build output.
 | Command | What it does |
 |---|---|
 | `./dqdev all` | Every check, including integration tests. Run it before a pull request. |
-| `./dqdev check` | Architecture, format, clippy, unit tests, licenses and advisories |
+| `./dqdev check` | Architecture, format, clippy, unit tests, licenses, advisories and website |
 | `./dqdev test` | Unit tests; `./dqdev test -- NAME` runs the matching ones |
 | `./dqdev it` | Integration tests against a throwaway Kafka |
 | `./dqdev bench` | [Benchmarks](benchmarks.md) against a throwaway Kafka |
 | `./dqdev arch`, `fmt`, `clippy`, `deny` | One check; `arch` enforces the [extension model](standards.md#extension-model) |
+| `./dqdev site` | Build the [website](https://cetingokhan.github.io/dqstream/) into `target/site` and check its links |
 | `./dqdev format` | Rewrite files with rustfmt |
 | `./dqdev hooks` | Once per clone: run the checks before every commit |
 | `./dqdev shell` | A shell in the dev container, with Kafka running |
@@ -59,7 +60,22 @@ which the demo stack provides:
 cargo xtask it
 ```
 
-`cargo xtask deny` needs `cargo install cargo-deny`.
+`cargo xtask deny` needs `cargo install cargo-deny`, and `cargo xtask site` needs
+`cargo install --locked mdbook@0.5.4`.
+
+## Documentation
+
+The pages are the Markdown files in `docs/`, and [SUMMARY.md](SUMMARY.md) is their navigation.
+Link to other files with relative paths, as GitHub does: a link that leaves `docs/` is turned into
+a GitHub link on the website. To look at the result:
+
+```bash
+./dqdev site
+```
+
+```bash
+python3 -m http.server --bind 127.0.0.1 --directory target/site
+```
 
 ## Writing an integration test
 

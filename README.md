@@ -6,6 +6,9 @@ A memory-efficient **data quality and drift monitor for Kafka**, written in Rust
 > partition window, with results published to a Kafka topic. The [plan](docs/projectplan.en.md)
 > ([Türkçe](docs/projectplan.tr.md)) describes where it is going.
 
+[Website](https://cetingokhan.github.io/dqstream/) ·
+[Documentation](https://cetingokhan.github.io/dqstream/docs/)
+
 ## Goal
 
 Attach to an existing Kafka topic without changing producers or consumers, and report when data
@@ -165,6 +168,7 @@ The `kafka-publisher` service is configured in `docker-compose.yml`.
 | `tools/kafka_publisher` | Test data generator |
 | `tools/bench` | [Benchmarks](docs/benchmarks.md) |
 | `tools/xtask` | Checks run by contributors and CI |
+| `site` | The landing page of the website |
 | [`docs/contracts.md`](docs/contracts.md) | Result message and configuration contracts |
 
 ## Contributing

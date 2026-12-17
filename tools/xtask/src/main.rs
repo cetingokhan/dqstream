@@ -7,6 +7,7 @@
 //! (`./dqdev`) and CI all run the steps listed here.
 
 mod arch;
+mod site;
 
 use std::{env, path::Path, process::Command, process::ExitCode};
 
@@ -20,8 +21,9 @@ steps:
   test     unit tests
   it       integration tests, which need Kafka (KAFKA_BOOTSTRAP_SERVERS)
   deny     licenses and security advisories (needs cargo-deny)
+  site     the website in target/site, with its links checked (needs mdbook)
   bench    speed and memory measurements, see docs/benchmarks.md
-  check    arch, fmt, clippy, test and deny
+  check    arch, fmt, clippy, test, deny and site
   all      check and it";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,16 +35,24 @@ enum Step {
     Test,
     Integration,
     Deny,
+    Site,
     Bench,
 }
 
 impl Step {
-    const CHECK: [Self; 5] = [Self::Arch, Self::Fmt, Self::Clippy, Self::Test, Self::Deny];
+    const CHECK: [Self; 6] = [
+        Self::Arch,
+        Self::Fmt,
+        Self::Clippy,
+        Self::Test,
+        Self::Deny,
+        Self::Site,
+    ];
 
     /// Arguments for cargo; empty for the steps that xtask runs itself.
     fn cargo_args(self) -> &'static [&'static str] {
         match self {
-            Self::Arch => &[],
+            Self::Arch | Self::Site => &[],
             Self::Fmt => &["fmt", "--all", "--check"],
             Self::Format => &["fmt", "--all"],
             Self::Clippy => &[
@@ -75,7 +85,9 @@ impl Step {
         match self {
             Self::Test if !extra.is_empty() => extra.insert(0, "--"),
             Self::Test | Self::Integration | Self::Bench => {}
-            Self::Arch | Self::Fmt | Self::Format | Self::Clippy | Self::Deny => extra.clear(),
+            Self::Arch | Self::Fmt | Self::Format | Self::Clippy | Self::Deny | Self::Site => {
+                extra.clear();
+            }
         }
         extra
     }
@@ -99,6 +111,7 @@ fn parse(args: &[String]) -> Result<(Vec<Step>, &[String]), String> {
             "test" => steps.push(Step::Test),
             "it" => steps.push(Step::Integration),
             "deny" => steps.push(Step::Deny),
+            "site" => steps.push(Step::Site),
             "bench" => steps.push(Step::Bench),
             "check" => steps.extend(Step::CHECK),
             "all" => {
@@ -120,6 +133,10 @@ fn run(step: Step, test_args: &[String]) -> Result<(), String> {
     if step == Step::Arch {
         eprintln!("\n==> architecture check");
         return arch::check(&root);
+    }
+    if step == Step::Site {
+        eprintln!("\n==> website");
+        return site::build(&root);
     }
     if step == Step::Bench {
         // The benchmarks start the engine, so it has to be there.
@@ -181,7 +198,7 @@ mod tests {
     fn all_is_check_followed_by_integration() {
         let line = args("all");
         let (steps, test_args) = parse(&line).expect("a valid command line");
-        assert_eq!(steps.len(), 6);
+        assert_eq!(steps.len(), 7);
         assert_eq!(steps.last(), Some(&Step::Integration));
         assert_eq!(test_args, &[] as &[String]);
     }
