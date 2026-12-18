@@ -136,39 +136,48 @@ Measured on 2026-12-17, see [benchmarks](benchmarks.md).
 - [x] Rebalance handling
 - [x] Retry with backoff, pause while publishing fails, stop on permanent errors, non-zero exit when no pipeline is left
 - [x] TLS and SASL (PLAIN, SCRAM) for Kafka
-- [ ] Connections, several outputs per pipeline, notifier interface
-- [ ] HTTP output and notifier, so a separate container can receive results and alerts
-- [ ] Provider conformance tests
-- [ ] Replace the deprecated `serde_yaml`
+- [x] Named connections
 - [x] Property tests for the statistics, fuzzing for the parsers
 - [x] `StateStore` and consecutive-window alerting
 - [x] Restart and replay tests
-- [ ] A configurable memory budget, and a memory regression check in CI
+- [ ] A Kafka sink that cannot authenticate, and a deleted topic, stop the pipeline instead of being retried ([#102](https://github.com/cetingokhan/dqstream/issues/102), [#104](https://github.com/cetingokhan/dqstream/issues/104), [#117](https://github.com/cetingokhan/dqstream/issues/117))
+- [ ] Refuse unknown top-level settings in the pipeline file ([#106](https://github.com/cetingokhan/dqstream/issues/106))
+- [ ] File source: report a shortened input and sync the position file ([#107](https://github.com/cetingokhan/dqstream/issues/107))
+- [ ] Kafka sink: shutdown and lost partitions between groups of a large batch ([#109](https://github.com/cetingokhan/dqstream/issues/109))
+- [ ] Settle the SDK before it is published: commit all partitions at once, and use or remove the notifier and telemetry extension points ([#103](https://github.com/cetingokhan/dqstream/issues/103), [#110](https://github.com/cetingokhan/dqstream/issues/110))
+- [ ] Several outputs per pipeline, notifier interface ([#28](https://github.com/cetingokhan/dqstream/issues/28))
+- [ ] HTTP output and notifier, so a separate container can receive results and alerts ([#29](https://github.com/cetingokhan/dqstream/issues/29))
+- [ ] Provider conformance tests ([#27](https://github.com/cetingokhan/dqstream/issues/27))
+- [ ] Replace the deprecated `serde_yaml` ([#25](https://github.com/cetingokhan/dqstream/issues/25))
+- [ ] A configurable memory budget, and a memory regression check in CI ([#41](https://github.com/cetingokhan/dqstream/issues/41))
 
 ### M3 - Checks and drift
-- [ ] Type/schema, range and set, volume and freshness checks
-- [ ] Rules across the fields of a record, with a built-in check for conditions and comparisons
 - [x] Duplicate check (`duplicate_ratio`)
-- [ ] Unreadable record and text pattern checks
 - [x] Groundwork for rules: records that break a rule are reported
-- [ ] Groundwork for rules: the engine keeps aggregates over a reference window
-- [ ] Check for deviation from the average of the reference window
-- [ ] `profile` command
-- [ ] Baseline format and PSI
+- [ ] Type/schema, range, set, volume and freshness checks ([#30](https://github.com/cetingokhan/dqstream/issues/30), [#31](https://github.com/cetingokhan/dqstream/issues/31), [#32](https://github.com/cetingokhan/dqstream/issues/32), [#33](https://github.com/cetingokhan/dqstream/issues/33), [#34](https://github.com/cetingokhan/dqstream/issues/34))
+- [ ] Rules across the fields of a record, with a built-in check for conditions and comparisons ([#81](https://github.com/cetingokhan/dqstream/issues/81), [#82](https://github.com/cetingokhan/dqstream/issues/82))
+- [ ] Unreadable record and text pattern checks ([#84](https://github.com/cetingokhan/dqstream/issues/84), [#85](https://github.com/cetingokhan/dqstream/issues/85))
+- [ ] Groundwork for rules: the engine keeps aggregates over a reference window ([#93](https://github.com/cetingokhan/dqstream/issues/93))
+- [ ] Check for deviation from the average of the reference window ([#91](https://github.com/cetingokhan/dqstream/issues/91))
+- [ ] Baseline format and PSI for numeric and categorical fields ([#35](https://github.com/cetingokhan/dqstream/issues/35), [#37](https://github.com/cetingokhan/dqstream/issues/37), [#38](https://github.com/cetingokhan/dqstream/issues/38))
+- [ ] `profile` command ([#36](https://github.com/cetingokhan/dqstream/issues/36))
 
 ### M4 - v0.1.0 release
-- [ ] Publish the SDK and document custom builds
-- [ ] Builder image: a list of providers in, an image with them out
-- [ ] Published container image and binaries
-- [ ] 10-minute quickstart
 - [x] Published benchmarks
 - [x] Documented release process
+- [ ] Release process: check the name ([#42](https://github.com/cetingokhan/dqstream/issues/42))
+- [ ] Publish the SDK and document custom builds ([#43](https://github.com/cetingokhan/dqstream/issues/43))
+- [ ] Builder image: a list of providers in, an image with them out ([#44](https://github.com/cetingokhan/dqstream/issues/44))
+- [ ] Published container image and binaries, base images pinned by digest ([#39](https://github.com/cetingokhan/dqstream/issues/39), [#108](https://github.com/cetingokhan/dqstream/issues/108))
+- [ ] 10-minute quickstart ([#40](https://github.com/cetingokhan/dqstream/issues/40))
+- [ ] Documentation site and end-to-end documentation management ([#60](https://github.com/cetingokhan/dqstream/issues/60))
+- [ ] Benchmarks: direct mode, replay of finite streams and injected errors ([#73](https://github.com/cetingokhan/dqstream/issues/73), [#74](https://github.com/cetingokhan/dqstream/issues/74))
 
 ### After v0.1
-`regex` extraction, Avro and Protobuf, providers for Apache Iggy, webhook alerts and Prometheus, more sources, several replicas, checks for window statistics, distinct values, sequence order and percentiles, and a provider for rules written as expressions.
+`regex` extraction, Avro and Protobuf, providers for Apache Iggy ([#45](https://github.com/cetingokhan/dqstream/issues/45), [#46](https://github.com/cetingokhan/dqstream/issues/46), [#47](https://github.com/cetingokhan/dqstream/issues/47), [#48](https://github.com/cetingokhan/dqstream/issues/48)), webhook alerts ([#49](https://github.com/cetingokhan/dqstream/issues/49)) and Prometheus ([#50](https://github.com/cetingokhan/dqstream/issues/50)), more sources, several replicas, checks for window statistics, distinct values, sequence order and percentiles ([#86](https://github.com/cetingokhan/dqstream/issues/86), [#87](https://github.com/cetingokhan/dqstream/issues/87), [#88](https://github.com/cetingokhan/dqstream/issues/88), [#89](https://github.com/cetingokhan/dqstream/issues/89)), and a provider for rules written as expressions ([#94](https://github.com/cetingokhan/dqstream/issues/94), [#95](https://github.com/cetingokhan/dqstream/issues/95)). An architecture for high-volume deployments is open as a suggestion ([#90](https://github.com/cetingokhan/dqstream/issues/90)), and benchmark adapters for Deequ and Stream DaQ ([#75](https://github.com/cetingokhan/dqstream/issues/75)).
 
-Also kept for later quality rules: **sliding windows**, **joins between streams** and running as a
-**multi-node cluster**. Each needs its own design first: a join has to hold keys or records, which
+Also kept for later quality rules: **sliding windows** ([#76](https://github.com/cetingokhan/dqstream/issues/76)), **joins between streams** ([#77](https://github.com/cetingokhan/dqstream/issues/77)) and running as a
+**multi-node cluster** ([#78](https://github.com/cetingokhan/dqstream/issues/78)). Each needs its own design first: a join has to hold keys or records, which
 "no raw buffering" in the [behavior contract](#5-behavior-contract) does not allow today. How they
 will be measured is in the [benchmarking design](design/benchmarking.md#later-joins-sliding-windows-and-clusters).
 
