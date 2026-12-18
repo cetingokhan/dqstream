@@ -1,0 +1,128 @@
+# Comparisons and decisions
+
+An archive of every comparison made to choose between libraries, approaches or pieces of code:
+what was compared, why, how it was judged and what won. Newest first. Entries are never rewritten;
+when a later comparison overturns one, add a new entry and link the old one.
+
+How and when to add an entry is in the [project standards](standards.md#comparisons-and-decisions).
+
+## Template
+
+```markdown
+### <Subject>: <option A> vs <option B>
+
+- **Date and version:** YYYY-MM-DD, `x.y.z` at commit `abc1234` (and the pull request or issue)
+- **Goal:** why the comparison was made, in one sentence.
+- **Options:** what was compared.
+- **Metrics:** what was measured or judged, e.g. ns per record, peak memory, allocations,
+  correctness, maintenance, license.
+- **Benchmark:** the tool and command or scenario, e.g. `./dqdev bench -- core`, Criterion,
+  a throwaway microbenchmark; "none" if judged without one. Include the machine.
+- **Result:** at most five sentences, with the key numbers.
+- **Chosen:** the winner, and why in one line.
+```
+
+## Entries
+
+### Kafka read-ahead: 16 MiB vs 8 MiB vs 4 MiB
+
+- **Date and version:** 2026-12-18, `0.1.0` at commit `6033f0a`
+- **Goal:** see whether a smaller `queued.max.messages.kbytes` lowers memory without losing speed.
+- **Options:** 16,384 KiB (current), 8,192 KiB and 4,096 KiB.
+- **Metrics:** records per second and peak memory while catching up; peak memory and cores at
+  100,000 records/s.
+- **Benchmark:** `./dqdev bench -- scenario catch-up --checks all --runs 3` and `scenario reference`,
+  dev container on Apple M2 Pro.
+- **Result:** catching up with windows of 1,000 and 100,000: 16 MiB read 531,963 and 866,880
+  records/s at 46 and 40 MiB; 8 MiB 522,261 and 673,920 at 34 and 30 MiB; 4 MiB 402,654 and
+  426,630 at 25 and 23 MiB. At a steady 100,000 records/s all three used 18–21 MiB.
+- **Chosen:** keep 16 MiB: less read-ahead only saves memory while behind, and costs catch-up speed.
+
+### Tokio runtime: one worker per CPU vs two vs the current thread
+
+- **Date and version:** 2026-12-18, `0.1.0` at commit `6033f0a`
+- **Goal:** see whether fewer runtime threads lower memory or CPU.
+- **Options:** `Runtime::new()` (current), a multi-thread runtime with 2 workers, a current-thread
+  runtime.
+- **Metrics:** peak memory and cores at 100,000 records/s, one pipeline.
+- **Benchmark:** `scenario reference --checks all --runs 3`, dev container on Apple M2 Pro.
+- **Result:** memory was the same for all (20–24 MiB). The current-thread runtime used 0.21 cores
+  against 0.22–0.24 for the others. One thread would run all pipelines of a process in turn.
+- **Chosen:** keep `Runtime::new()`: the small saving is not worth limiting several pipelines.
+
+### Release binary: with symbols vs `strip = "symbols"`
+
+- **Date and version:** 2026-12-18, `0.1.0` at commit `6033f0a`
+- **Goal:** see whether stripping the binary lowers memory at run time.
+- **Options:** the current release profile vs the same with `strip = "symbols"`.
+- **Metrics:** binary size; peak memory and cores at 100,000 records/s.
+- **Benchmark:** `scenario reference --checks all --runs 3`, two rounds each, dev container on
+  Apple M2 Pro.
+- **Result:** the binary shrank from 14.2 to 11.8 MB. Peak memory did not drop (21–32 MiB stripped,
+  20–21 MiB not) and cores stayed at 0.22–0.24, since symbols are not loaded at run time.
+- **Chosen:** keep the symbols: no gain at run time, and panics and profiles keep function names.
+
+### Memory of `duplicate_ratio` after a large window: keep it vs give it back
+
+- **Date and version:** 2026-12-18, `0.1.0` at commit `6033f0a`
+- **Goal:** stop one high-cardinality window from holding its memory for good, per check and lane.
+- **Options:** always keep the capacity of the set vs shrink it to twice the last window when that
+  window used less than a quarter of it, where a window under 1,024 values counts as 1,024.
+- **Metrics:** capacity of the set after each window; ns per record.
+- **Benchmark:** a unit test that counts capacity, and `./dqdev bench -- core`, Apple M2 Pro, one thread.
+- **Result:** after a window of 200,000 values the set held 229,376 slots; a following window of
+  10 values now brings it to 28, and windows of 5,000 values keep 7,168 without reallocating.
+  Time per record did not change beyond noise (652 vs 670 ns for all checks, within run spread).
+- **Chosen:** give it back with that margin: bounded memory at no measurable cost.
+
+### Key lookup in extraction: linear scan vs bisecting sorted keys
+
+- **Date and version:** 2026-12-18, `0.1.0` at commit `6271c84`
+- **Goal:** keep the cost of looking up a record's keys low when one object has many configured
+  fields.
+- **Options:** scan the configured keys of a node for every key of the record vs sort them once
+  and bisect when a node has more than 8.
+- **Metrics:** ns per record at 5 and 40 fields.
+- **Benchmark:** `./dqdev bench -- core` with `FIELDS` 5 and, temporarily, 40; Apple M2 Pro, one thread.
+- **Result:** at 40 fields `null_ratio` went from 3,263 to 2,811 ns per record and all checks from
+  5,963 to 5,650. At 5 fields both stayed the same (345 vs 342 ns), since the scan is kept there.
+- **Chosen:** bisect above 8 keys, scan below.
+
+### Global allocator: system vs mimalloc vs jemalloc
+
+- **Date and version:** 2026-12-18, `0.1.0` at commit `3cc96ad`
+- **Goal:** find out whether another allocator lowers memory or CPU of the binary.
+- **Options:** the system allocator (glibc), `mimalloc` 0.1, `tikv-jemallocator` 0.6.
+- **Metrics:** ns per record; peak memory and cores at a steady load.
+- **Benchmark:** `./dqdev bench -- core` and `./dqdev bench -- scenario reference --checks all
+  --runs 3` (100,000 records/s), dev container on Apple M2 Pro.
+- **Result:** no allocator changed time per record beyond noise (652, 676 and 649 ns for all
+  checks), as the record path does not allocate. Peak memory was 20–21 MiB with the system
+  allocator, 36–39 MiB with mimalloc and 69–90 MiB with jemalloc; cores were 0.22–0.23 for all.
+- **Chosen:** the system allocator: the others cost memory, gave no speed and add C code.
+
+### Hashing in `duplicate_ratio`: hash the keyed hash again vs use it as is
+
+- **Date and version:** 2026-12-18, `0.1.0` at commit `3cc96ad`
+- **Goal:** cut the cost of `duplicate_ratio`, the slowest of the standard checks per record.
+- **Options:** a `HashSet<u64>` with the default hasher, which hashes the already keyed hash a
+  second time, vs a set whose hasher uses the `u64` as it is.
+- **Metrics:** ns per record of the check alone and of all checks together.
+- **Benchmark:** `./dqdev bench -- core` (`tools/bench/src/core_speed.rs`), Apple M2 Pro, one thread.
+- **Result:** the check went from 289 to 180 ns per record, all checks from 734 to 652. Collision
+  resistance is unchanged, since the value is still hashed once with a random key.
+- **Chosen:** use the keyed hash as is: the second hash added cost and no protection.
+
+### Extension model: compiled-in providers vs a plugin boundary
+
+- **Date and version:** 2026-12-17, `0.1.0`, see [provider design](design/providers.md#measurements)
+- **Goal:** decide how sources and checks are added without losing speed or memory safety.
+- **Options:** reading the field in place, copying it, building the whole document tree, and a
+  serialized plugin boundary as shared libraries use.
+- **Metrics:** ns per record and allocations per record, at 200 B, 1 KiB and 16 KiB.
+- **Benchmark:** a throwaway microbenchmark, Apple M2 Pro, one thread, records already in memory.
+- **Result:** in place cost 235 ns and no allocation per 1 KiB record; the plugin boundary 399 ns
+  and 2 allocations, and the gap grows with the record. Building the document tree cost 865 ns and
+  17 allocations.
+- **Chosen:** compiled-in providers that read only the configured fields in place; see the
+  [extension model](standards.md#extension-model).

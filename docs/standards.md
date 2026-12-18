@@ -105,6 +105,21 @@ documentation, see instead of the code.
 The check reads the source files, so it does not see functions that a macro writes; describe
 their parameters all the same.
 
+## Comparisons and decisions
+
+When libraries, approaches or pieces of code are compared to choose one, by a benchmark or by a
+quality test, the result is recorded in [comparisons and decisions](decisions.md), in the same
+pull request as the change it leads to. People and agents alike add the entry.
+
+| Rule | Enforced by |
+|---|---|
+| Every comparison that decides a choice has an entry, newest first, following the template on that page | review |
+| An entry names the date, the version and commit, the goal, the options, the metrics and the winner | review |
+| The result is at most five sentences; the details stay in the pull request or a design page | review |
+| If a benchmark was run, the entry names it (tool, command or scenario, machine) | review |
+| A comparison whose loser is kept, or that changes nothing, is recorded too | review |
+| Entries are not rewritten; a later comparison that overturns one adds a new entry linking it | review |
+
 ## Behavior
 
 The [behavior contract](projectplan.en.md#5-behavior-contract) is binding. A change to the result

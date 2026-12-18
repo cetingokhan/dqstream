@@ -52,6 +52,31 @@ impl Node {
         &mut self.children[at].1
     }
 
+    /// Orders the children by name, in this node and below, so that [`Node::find`] can bisect.
+    fn sort(&mut self) {
+        self.children.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        for (_, child) in &mut self.children {
+            child.sort();
+        }
+    }
+
+    /// Finds the child named `key` and its position among the children; [`Node::sort`] must have run.
+    ///
+    /// # Arguments
+    ///
+    /// * `key` - an object key of the record.
+    fn find(&self, key: &str) -> Option<(usize, &Node)> {
+        // A scan beats a bisection while there are few children.
+        let at = if self.children.len() <= 8 {
+            self.children.iter().position(|(name, _)| name == key)
+        } else {
+            self.children
+                .binary_search_by(|(name, _)| name.as_str().cmp(key))
+                .ok()
+        };
+        at.map(|at| (at, &self.children[at].1))
+    }
+
     /// Marks every path that goes through this node as missing.
     ///
     /// # Arguments
@@ -106,6 +131,7 @@ impl Extractor {
                 .push(count);
             count += 1;
         }
+        root.sort();
         Ok(Self {
             root,
             slots: vec![Slot::Missing; count],
@@ -296,13 +322,7 @@ impl<'n> Visitor<'_> for Key<'n> {
     }
 
     fn visit_str<E>(self, key: &str) -> Result<Self::Value, E> {
-        Ok(self
-            .0
-            .children
-            .iter()
-            .enumerate()
-            .find(|(_, (name, _))| name == key)
-            .map(|(at, (_, node))| (at, node)))
+        Ok(self.0.find(key))
     }
 }
 
@@ -382,6 +402,33 @@ mod tests {
             ),
         ] {
             assert_eq!(values(&mut extractor, payload, 2), expected);
+        }
+    }
+
+    #[test]
+    fn finds_many_siblings_given_in_any_order() {
+        // 7 is coprime with 20, so this visits every key once, out of order.
+        let keys: Vec<String> = (0..20).map(|i| format!("k{}", i * 7 % 20)).collect();
+        let rules: Vec<String> = keys.iter().map(|k| format!("$.o.{k}")).collect();
+        let mut extractor = Extractor::new(rules.iter().map(String::as_str)).expect("valid rules");
+        let fields: Vec<String> = keys
+            .iter()
+            .rev()
+            .map(|k| format!(r#""{k}":"{k}""#))
+            .collect();
+        // k3 is given twice, an escaped k5 once more, and an unknown key sits among them.
+        let payload = format!(
+            r#"{{"o":{{{},"k3":null,"\u006b5":1,"zz":2}}}}"#,
+            fields.join(",")
+        );
+        let found = values(&mut extractor, payload.as_bytes(), 20);
+        for (i, key) in keys.iter().enumerate() {
+            let expected = match key.as_str() {
+                "k3" => Value::Null,
+                "k5" => Value::Number(1.0),
+                _ => Value::Text(key),
+            };
+            assert_eq!(found[i], expected, "{key}");
         }
     }
 

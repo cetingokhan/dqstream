@@ -22,6 +22,7 @@
 - [Provider design](design/providers.md)
 - [Deployment design](design/deployment.md)
 - [Benchmarking design](design/benchmarking.md)
+- [Comparisons and decisions](decisions.md)
 
 # Project
 

@@ -10,3 +10,26 @@ plugins:
   - magpie-agent-guard
   - magpie-vetted-ops
   - magpie-security-tools
+
+reconciled:
+  version: 0.9.0.dev202612141412
+  at:      2026-12-18
+  skills:
+    code-review: sha256:0411b3fbfc2061d9
+    good-first-issue-author: sha256:ac2d0fda09c67231
+    good-first-issue-sweep: sha256:aa2a37038ff2896f
+    merge-candidates: sha256:99ac70a7b7f1228c
+    multi-agent-review: sha256:d1b0ba75f03a00c1
+    newcomer-issue-explainer: sha256:8cfe453a3113abe2
+    newcomer-pr-discovery: sha256:ff886939c276e4f3
+    pr-stale-sweep: sha256:086e859fb8751476
+    pr-triage: sha256:7dd4ad7a778a646b
+    pre-first-pr-check: sha256:4219bd5fdce4e81d
+    reviewer-routing: sha256:159e840396b7a667
+    self-review: sha256:ea0a2e29bb2aa0e0
+    shepherd: sha256:cd4c424406623b33
+    stack-review: sha256:f0872f2cf794b6d2
+    stale-sweep: sha256:65673690910c37f0
+    thread-mentor: sha256:bdf8343d503d01ef
+    triage: sha256:fb90bdc45aec5f8a
+    welcome: sha256:a61c6575d69da08a
