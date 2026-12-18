@@ -4,6 +4,11 @@ Status: 2026-12-17. The extension model (compiled in) is **accepted** and
 [enforced](../standards.md#extension-model). The interfaces now live in [`sdk/`](../../sdk/src/lib.rs),
 which replaces the sketch below wherever they differ.
 
+**Notifiers and telemetry are planned and are not part of the SDK yet.** The engine
+does not create or call them, so providers cannot register them until it does. The notifier arrives with
+[#28](https://github.com/cetingokhan/dqstream/issues/28), telemetry with a later issue; the
+sketches below show what is intended.
+
 ## Goal
 
 Add a broker, a check, a destination, an alert channel or a metrics system **without changing
@@ -19,8 +24,8 @@ system. A provider is a Rust crate that depends on the SDK and registers what it
 | Source | Reads records, commits positions | Kafka, Apache Iggy, Redis Streams |
 | Check | Accumulates values, gives a verdict per window | `null_ratio`, PSI, a company rule |
 | Output | Receives every result | Kafka topic, S3, a database |
-| Notifier | Receives alerts only | webhook, Slack, PagerDuty |
-| Telemetry | Receives engine events and measurements | Prometheus, OpenTelemetry |
+| Notifier (planned, not in the SDK yet) | Receives alerts only | webhook, Slack, PagerDuty |
+| Telemetry (planned, not in the SDK yet) | Receives engine events and measurements | Prometheus, OpenTelemetry |
 
 Decoders (Avro, Protobuf) and extractors (`regex`) can become extension points later.
 
@@ -122,7 +127,8 @@ pub trait Source: Send {
     /// Hands up to `max` records to `handler`: one boxed future per batch, none per record.
     fn poll<'a>(&'a mut self, max: usize, handler: &'a mut dyn RecordHandler)
         -> BoxFuture<'a, Result<usize, Error>>;
-    fn commit<'a>(&'a mut self, lane: u32, position: u128) -> BoxFuture<'a, Result<(), Error>>;
+    /// All the positions of a round at once: one request to the broker.
+    fn commit<'a>(&'a mut self, positions: &'a [(u32, u128)]) -> BoxFuture<'a, Result<(), Error>>;
 }
 
 pub enum Value<'a> { Missing, Null, Bool(bool), Number(f64), Text(&'a str) }
@@ -137,19 +143,15 @@ pub trait Output: Send {
     fn publish<'a>(&'a mut self, results: &'a [CheckResult]) -> BoxFuture<'a, Result<(), Error>>;
 }
 
-pub trait Notifier: Send {
-    fn notify<'a>(&'a mut self, alert: &'a Alert) -> BoxFuture<'a, Result<(), Error>>;
-}
-
-pub trait Telemetry: Send + Sync {
-    fn record(&self, event: &EngineEvent);
-}
-
 pub trait Provider: Send + Sync {
     fn name(&self) -> &'static str;
     fn register(&self, registry: &mut Registry);
 }
 ```
+
+Planned, not in the SDK yet: `Notifier`, which receives an alert through
+`notify(&mut self, alert) -> BoxFuture<Result<(), Error>>`, and `Telemetry`, which takes note of an
+engine event through `record(&self, event)`. Their exact shape is for the issues that add them.
 
 Performance rules built into the interfaces:
 
@@ -182,7 +184,7 @@ pipelines:
     outputs:
       - { kind: kafka, connection: main, config: { topic: dq-results }, required: true }
       - { kind: s3, config: { bucket: dq-archive }, required: false }   # a third-party provider
-    notifiers:
+    notifiers:   # planned, with #28; the pipeline file refuses this key today
       - { kind: webhook, config: { url_env: ALERT_URL } }
 ```
 
@@ -193,7 +195,7 @@ pipelines:
 | Source | Transient: retry. Permanent: stop the pipeline |
 | Required output | Pause consumption, retry, commit nothing |
 | Optional output | Retry from a bounded queue, then drop and log; never blocks commit |
-| Notifier, telemetry | Bounded queue; drop and log; never blocks the pipeline |
+| Notifier, telemetry (planned) | Bounded queue; drop and log; never blocks the pipeline |
 | Check | Report the error as that check's result; continue |
 
 ## Layout
@@ -214,7 +216,8 @@ the source and output interfaces it shows early whether they are really broker i
 
 - The core never depends on a provider; a provider depends only on the SDK.
 - A provider's dependencies stay in that provider.
-- Every source and output passes the conformance tests.
+- Every source and output passes the conformance tests: the kit in `dqstream_sdk::conformance`,
+  described in [writing a provider](../writing-a-check.md#the-conformance-kit).
 - The SDK follows semantic versioning; third-party providers need it published on crates.io.
 
 ## Open questions

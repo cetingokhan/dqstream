@@ -72,19 +72,23 @@ pub trait Source: Send {
         handler: &'a mut dyn RecordHandler,
     ) -> BoxFuture<'a, Result<usize, Error>>;
 
-    /// Marks every record of `lane` up to and including `position` as processed.
+    /// Marks, for each lane given, every record up to and including its position as processed.
     ///
-    /// For a lane that was taken away and is not reported yet, it does nothing and succeeds.
+    /// All the positions of a round come in one call, so that a source can store them with one
+    /// request. Each lane is there once. A lane that was taken away and is not reported yet is
+    /// left out of what is stored; if that is all, the call does nothing and succeeds.
+    ///
+    /// If it fails, the engine takes none of the positions as stored. The next call covers them,
+    /// and at worst the records are read again, so a source may have stored some of them.
     ///
     /// # Arguments
     ///
-    /// * `lane` - which part of the stream.
-    /// * `position` - the last record that is done, inclusive.
+    /// * `positions` - pairs of a lane and the last record of it that is done, inclusive.
     ///
     /// # Errors
     ///
-    /// Returns an [`Error`] if the position cannot be stored.
-    fn commit(&mut self, lane: u32, position: u128) -> BoxFuture<'_, Result<(), Error>>;
+    /// Returns an [`Error`] if the positions cannot be stored.
+    fn commit<'a>(&'a mut self, positions: &'a [(u32, u128)]) -> BoxFuture<'a, Result<(), Error>>;
 
     /// Runs while the engine cannot take records, because results cannot be published.
     ///

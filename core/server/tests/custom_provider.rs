@@ -99,7 +99,7 @@ impl Source for MemorySource {
         })
     }
 
-    fn commit(&mut self, _lane: u32, _position: u128) -> BoxFuture<'_, Result<(), Error>> {
+    fn commit<'a>(&'a mut self, _positions: &'a [(u32, u128)]) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(async { Ok(()) })
     }
 }

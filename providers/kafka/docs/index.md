@@ -116,6 +116,12 @@ its default settings, and the pipeline goes on. It does not create a source topi
 
 ## Guarantees and limits
 
+- The source and the sink pass the SDK's [conformance
+  kit](../../../docs/writing-a-check.md#the-conformance-kit), on a broker that runs inside the
+  test. Its error cases are settings that are refused when the source or sink is built (a topic
+  that is a pattern, incomplete SASL) and, for the source, a consumer group that the broker
+  refuses. A transient failure, and a sink that cannot publish, are not in the kit: the
+  provider's own tests and `./dqdev it` cover them.
 - Offsets are committed only after their results are published, so delivery is at-least-once.
   Remove duplicates by the result's `id`.
 - The producer is idempotent and waits for all in-sync replicas. A result that is not delivered
@@ -123,6 +129,16 @@ its default settings, and the pipeline goes on. It does not create a source topi
 - A large batch of results is sent in groups of at most 4 MiB, each delivered before the next
   one is sent. After a failure the whole batch is sent again, so results that had arrived are
   written twice.
+- A batch is sent to its end once it has begun. A partition that is taken away is looked at
+  before each attempt, and a request to shut down after a failed one; neither is looked at
+  between the groups of a batch.
+  Only a batch of more than 4 MiB has more than one group. A group that is not delivered within
+  30 seconds fails the batch at once, so shutting down waits at most that long on a cluster that
+  is failing; on one that is only slow, it waits until the last group is delivered. If the
+  process is stopped before that, nothing is committed and the windows are read and published
+  again. A consumer of the result topic can see a result of a partition that was taken away
+  after the results that its new owner published, and an older window after a newer one; the
+  `id` and the window's positions tell them apart.
 - While results cannot be published, the consumer pauses its partitions and stays in its group.
 - A partition that moves while its results are being published can get them written twice, with
   the same `id`, or, for an `idle` window, two results whose offsets overlap. The same happens

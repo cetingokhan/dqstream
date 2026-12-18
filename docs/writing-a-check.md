@@ -152,12 +152,12 @@ The smallest examples are the file [source](../providers/standard/src/file_sourc
 
 - A **source** lends each payload to the engine. A record has a [`lane`](glossary.md) (an ordered part, such as a
   partition) and a `position` that only grows and can be read again. `commit` stores how far the
-  results are published. `poll` waits a while when there is nothing to read, and must not lose
+  results are published, for all the lanes of a round in one call. `poll` waits a while when there is nothing to read, and must not lose
   records if it is cancelled.
 - A source that has to stay in touch with its server implements `stand_by`, which runs while
   results cannot be published.
 - A source whose lanes can be taken away reports them with `RecordHandler::revoked`, or with the
-  callback of `stand_by`, and its `commit` does nothing for a lane that is lost and not reported
+  callback of `stand_by`, and its `commit` leaves out a lane that is lost and not reported
   yet.
 - An **output** returns `Ok` from `publish` only when the results are stored.
 
@@ -169,6 +169,70 @@ a source or an output, the engine hides what a variable held only where it is qu
 given: not if it was shortened, split or otherwise changed, not if it was written into the file
 itself, and not in what a provider logs or returns once it is running.
 
+### The conformance kit
+
+Every source and output has to pass the kit in `dqstream_sdk::conformance`. It checks what the
+engine relies on:
+
+| Part | The kit checks |
+|---|---|
+| Source | every record comes exactly once, with positions that only grow in a lane, and `poll` returns `Ok(0)` when there is nothing more |
+| Source | without a `commit`, a source opened later hands over the same records again; after one, it continues after the committed position, losing nothing and repeating nothing older |
+| Source | `commit` of an empty slice succeeds and does nothing, and the same positions can be committed twice |
+| Output | `publish` returns `Ok` only when the results can be read back, and it takes an empty slice and the same results twice |
+| Both | a source or output that cannot work reports the kind of error you say it must: `Error::Config`, `Error::Transient` or `Error::Permanent` |
+
+The kit is behind the cargo feature `conformance`, so that it is not in a normal build. Switch it
+on for your tests only:
+
+```toml
+[dev-dependencies]
+dqstream_sdk = { workspace = true, features = ["conformance"] }
+```
+
+Describe your stream in a fixture and run the checks from a test. A source gets a fixture that
+says how to open a new source on the stream, as a restart would, and what the stream holds. The
+kit waits with deadlines, and needs no runtime of its own: the test drives its `async` functions.
+
+```rust,ignore
+use dqstream_sdk::{
+    Error, Source,
+    conformance::{SourceFixture, check_source},
+};
+
+struct Fixture { /* the stream: a topic, a file */ }
+
+impl Fixture {
+    /// A stream that nothing was committed to.
+    fn new() -> Self { /* ... */ }
+}
+
+impl SourceFixture for Fixture {
+    fn open(&self) -> Result<Box<dyn Source>, Error> {
+        Ok(Box::new(MySource::new(/* the same stream, the same group */)?))
+    }
+
+    /// Each lane with the positions of its records.
+    fn lanes(&self) -> Vec<(u32, Vec<u128>)> {
+        vec![(0, vec![0, 1, 2]), (1, vec![0, 1])]
+    }
+}
+
+#[tokio::test]
+async fn passes_the_conformance_kit() {
+    // A new fixture for each check, because one check commits.
+    check_source(Fixture::new).await;
+}
+```
+
+An output gets an `OutputFixture`, which opens a new output on an empty place and reads back what
+was stored: `check_output` runs the checks. Both fixtures can offer `unusable()`: sources or
+outputs that cannot work, each with the kind of error it has to report. Where you cannot make one
+cheaply, leave it out, and say on the provider's documentation page which error cases your own
+tests cover. Each check is also a function of its own, for example
+`source_continues_after_a_commit`, to run one at a time. The file and Kafka providers are the
+examples: see `providers/standard/src/conformance.rs` and `providers/kafka/src/conformance.rs`.
+
 `connection_ref` is a reserved setting name: the engine reads it to add a
 [named connection](running.md#named-connections) and takes it out, so a source or output never
 receives a setting of that name.
@@ -176,7 +240,8 @@ receives a setting of that name.
 ## Before you open a pull request
 
 - [ ] `./dqdev all` passes
-- [ ] The behavior has tests
+- [ ] The behavior has tests, and a source or output passes the
+  [conformance kit](#the-conformance-kit)
 - [ ] The code has [doc comments](standards.md#doc-comments), with each parameter under
   `# Arguments`
 - [ ] The `kind` has a section in the provider's `docs/index.md`, like those of the

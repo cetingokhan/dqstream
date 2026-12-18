@@ -1,0 +1,819 @@
+// Licensed under the Apache License, Version 2.0
+// See LICENSE file for details.
+
+//! The test kit that every source and output has to pass.
+//!
+//! A provider describes its source or output in a small fixture, and calls the checks from its
+//! own tests. The kit adds nothing to a normal build: it is behind the cargo feature
+//! `conformance`, which a provider switches on in its `[dev-dependencies]`. It needs no async
+//! runtime of its own: the checks are `async` functions that the test drives, and they wait
+//! with deadlines around [`Source::poll`], never with fixed sleeps. A failed check panics, as
+//! a test does, and says what was expected.
+//!
+//! What a source has to do:
+//!
+//! * hand over every record exactly once, the positions of a lane only growing, and return
+//!   `Ok(0)` when there is nothing more ([`source_hands_over_each_record_once`]);
+//! * hand over the same records again to a source opened later, as long as nothing was committed
+//!   ([`source_replays_what_is_not_committed`]);
+//! * continue after the committed position, losing nothing and repeating nothing older, and take
+//!   an empty commit or the same positions twice ([`source_continues_after_a_commit`]);
+//! * report a failure as the kind of [`Error`] its documentation promises
+//!   ([`source_reports_errors_by_class`]).
+//!
+//! What an output has to do:
+//!
+//! * return `Ok` from `publish` only when the results can be read back
+//!   ([`output_stores_what_it_publishes`]);
+//! * take an empty slice, and the same results twice, which is what at-least-once delivery
+//!   allows ([`output_accepts_nothing_and_repeats`]);
+//! * report a failure as the kind of [`Error`] its documentation promises
+//!   ([`output_reports_errors_by_class`]).
+//!
+//! ```ignore
+//! struct Fixture { /* the stream, and a way to open a source on it */ }
+//!
+//! impl SourceFixture for Fixture {
+//!     fn open(&self) -> Result<Box<dyn Source>, Error> { /* a new source, as after a restart */ }
+//!     fn lanes(&self) -> Vec<(u32, Vec<u128>)> { vec![(0, vec![0, 1, 2])] }
+//! }
+//!
+//! #[tokio::test]
+//! async fn passes_the_conformance_kit() {
+//!     conformance::check_source(Fixture::new).await;
+//! }
+//! ```
+
+use std::{
+    collections::BTreeMap,
+    fmt,
+    time::{Duration, Instant},
+};
+
+use crate::{
+    BoxFuture, CheckId, CheckResult, CloseReason, Error, Output, RESULT_SCHEMA_VERSION, Record,
+    RecordHandler, Records, Severity, Source, Status, Window,
+};
+
+/// How long a check waits for something that has to happen, such as the records of a stream to
+/// arrive.
+const WAIT: Duration = Duration::from_secs(60);
+
+/// How many records the kit asks for in one poll; small, so that a stream takes several polls.
+const BATCH: usize = 3;
+
+/// The records of a stream: for each lane, the positions of its records, oldest first.
+type Lanes = Vec<(u32, Vec<u128>)>;
+
+/// The kind of [`Error`] that a failure has to be reported as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorClass {
+    /// [`Error::Config`]: the settings are wrong.
+    Config,
+    /// [`Error::Transient`]: trying again may help.
+    Transient,
+    /// [`Error::Permanent`]: trying again cannot help.
+    Permanent,
+}
+
+impl ErrorClass {
+    /// The kind of an error.
+    ///
+    /// # Arguments
+    ///
+    /// * `error` - what a provider reported.
+    #[must_use]
+    pub fn of(error: &Error) -> Self {
+        match error {
+            Error::Config(_) => Self::Config,
+            Error::Transient(_) => Self::Transient,
+            Error::Permanent(_) => Self::Permanent,
+        }
+    }
+}
+
+/// A source or output that cannot work, with the kind of error it has to report.
+pub struct Unusable<T> {
+    /// The kind of error the provider has to report, whether when opening or at first use.
+    pub expected: ErrorClass,
+    /// What opening gave: the error, if the provider refuses at that point, or the source or
+    /// output, which then has to fail when it is first polled or published to.
+    pub opened: Result<T, Error>,
+}
+
+impl<T> fmt::Debug for Unusable<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Unusable")
+            .field("expected", &self.expected)
+            .field("refused_at_opening", &self.opened.is_err())
+            .finish()
+    }
+}
+
+/// A stream that a source can be opened on, and what it holds.
+///
+/// A fixture belongs to one check: a commit made in one check must not be seen by the next, so
+/// give each check a new stream, for example a new consumer group or position file.
+/// [`check_source`] builds a fixture for each check.
+pub trait SourceFixture {
+    /// Opens a new source on the stream, as a process that starts again would: it knows nothing
+    /// of other sources opened before, but sees what they committed. The kit drops a source
+    /// before it opens the next.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`Error`] if the source cannot be opened.
+    fn open(&self) -> Result<Box<dyn Source>, Error>;
+
+    /// What the stream holds: for each lane, the positions of its records, growing. At least one
+    /// lane has two records. A position that no record has, such as a line that is blank, is
+    /// left out.
+    fn lanes(&self) -> Vec<(u32, Vec<u128>)>;
+
+    /// Sources that cannot work, each with the kind of error it has to report. None by default,
+    /// for a provider that cannot offer one cheaply; its documentation page then says which
+    /// error cases its own tests cover.
+    fn unusable(&self) -> Vec<Unusable<Box<dyn Source>>> {
+        Vec::new()
+    }
+}
+
+/// A place that an output can be opened on, and a way to read back what it stored.
+///
+/// Like [`SourceFixture`], a fixture belongs to one check and starts empty.
+pub trait OutputFixture {
+    /// Opens a new output on the place, which is empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`Error`] if the output cannot be opened.
+    fn open(&self) -> Result<Box<dyn Output>, Error>;
+
+    /// Reads back what was stored, in the order it was published. Reading may take longer than
+    /// storing, as when a consumer has to connect first, so this waits up to its own deadline
+    /// until `at_least` results are there, and then returns all it has. It panics if they do
+    /// not come.
+    ///
+    /// # Arguments
+    ///
+    /// * `at_least` - how many results the caller has published, and expects to find.
+    fn stored(&self, at_least: usize) -> BoxFuture<'_, Vec<CheckResult>>;
+
+    /// Outputs that cannot work, each with the kind of error it has to report. None by default,
+    /// for a provider that cannot offer one cheaply; its documentation page then says which
+    /// error cases its own tests cover.
+    fn unusable(&self) -> Vec<Unusable<Box<dyn Output>>> {
+        Vec::new()
+    }
+}
+
+/// Keeps the lane and position of what a source hands over.
+#[derive(Default)]
+struct Seen {
+    /// The records, in the order they were handed over.
+    records: Vec<(u32, u128)>,
+}
+
+impl RecordHandler for Seen {
+    fn record(&mut self, record: Record<'_>) {
+        self.records.push((record.lane, record.position));
+    }
+}
+
+/// The records of a stream, grouped by lane and ordered by lane, each lane in the order it was
+/// handed over.
+///
+/// # Arguments
+///
+/// * `records` - the lane and position of each record, in the order they came.
+fn by_lane(records: &[(u32, u128)]) -> Lanes {
+    let mut lanes: BTreeMap<u32, Vec<u128>> = BTreeMap::new();
+    for (lane, position) in records {
+        lanes.entry(*lane).or_default().push(*position);
+    }
+    lanes.into_iter().collect()
+}
+
+/// What the fixture says the stream holds, checked and ordered by lane.
+///
+/// # Arguments
+///
+/// * `fixture` - describes the stream.
+fn expected(fixture: &impl SourceFixture) -> Lanes {
+    let mut lanes = fixture.lanes();
+    lanes.retain(|(_, positions)| !positions.is_empty());
+    lanes.sort_by_key(|(lane, _)| *lane);
+    assert!(
+        lanes.windows(2).all(|pair| pair[0].0 != pair[1].0),
+        "the fixture lists a lane twice"
+    );
+    for (lane, positions) in &lanes {
+        assert!(
+            positions.windows(2).all(|pair| pair[0] < pair[1]),
+            "the fixture's positions in lane {lane} do not grow"
+        );
+    }
+    assert!(
+        lanes.iter().any(|(_, positions)| positions.len() >= 2),
+        "the fixture needs a lane with at least two records"
+    );
+    lanes
+}
+
+/// Opens a source, and stops the check if that fails.
+///
+/// # Arguments
+///
+/// * `fixture` - the stream.
+/// * `step` - what the check is doing, for the message.
+fn open(fixture: &impl SourceFixture, step: &str) -> Box<dyn Source> {
+    fixture
+        .open()
+        .unwrap_or_else(|error| panic!("{step}: cannot open a source: {error}"))
+}
+
+/// Polls once, and checks that the source returned what it handed over.
+///
+/// # Arguments
+///
+/// * `source` - what is polled.
+/// * `seen` - collects the records.
+/// * `step` - what the check is doing, for the message.
+async fn poll_once(source: &mut dyn Source, seen: &mut Seen, step: &str) -> usize {
+    let before = seen.records.len();
+    let count = source
+        .poll(BATCH, seen)
+        .await
+        .unwrap_or_else(|error| panic!("{step}: poll failed: {error}"));
+    let handed_over = seen.records.len() - before;
+    assert_eq!(
+        count, handed_over,
+        "{step}: poll returned {count} but handed over {handed_over} records"
+    );
+    assert!(
+        count <= BATCH,
+        "{step}: poll returned {count} records, more than the {BATCH} asked for"
+    );
+    count
+}
+
+/// Reads until the source has handed over `lanes`, which it must do exactly.
+///
+/// # Arguments
+///
+/// * `source` - what is read.
+/// * `lanes` - the records it has to hand over.
+/// * `step` - what the check is doing, for the message.
+async fn read(source: &mut dyn Source, lanes: &Lanes, step: &str) {
+    let total: usize = lanes.iter().map(|(_, positions)| positions.len()).sum();
+    let deadline = Instant::now() + WAIT;
+    let mut seen = Seen::default();
+    while seen.records.len() < total {
+        assert!(
+            Instant::now() < deadline,
+            "{step}: {} of {total} records arrived within {WAIT:?}",
+            seen.records.len()
+        );
+        poll_once(source, &mut seen, step).await;
+    }
+    assert_eq!(
+        by_lane(&seen.records),
+        *lanes,
+        "{step}: not the records of the stream, as (lane, positions)"
+    );
+}
+
+/// Reads as [`read`] does, and then checks that another poll returns `Ok(0)`. That poll waits
+/// for the source to give up, so it is left to the reads that a check judges.
+///
+/// # Arguments
+///
+/// * `source` - what is read.
+/// * `lanes` - the records it has to hand over, and no others.
+/// * `step` - what the check is doing, for the message.
+async fn read_to_the_end(source: &mut dyn Source, lanes: &Lanes, step: &str) {
+    read(source, lanes, step).await;
+    let more = poll_once(source, &mut Seen::default(), step).await;
+    assert_eq!(
+        more, 0,
+        "{step}: poll handed over more records, though the stream has no more"
+    );
+}
+
+/// What to commit: in each lane the position in the middle, so that records stay after it.
+///
+/// # Arguments
+///
+/// * `lanes` - the whole stream.
+fn commit_point(lanes: &Lanes) -> Vec<(u32, u128)> {
+    lanes
+        .iter()
+        .map(|(lane, positions)| (*lane, positions[(positions.len() - 1) / 2]))
+        .collect()
+}
+
+/// What follows [`commit_point`] in each lane.
+///
+/// # Arguments
+///
+/// * `lanes` - the whole stream.
+fn after_commit(lanes: &Lanes) -> Lanes {
+    lanes
+        .iter()
+        .map(|(lane, positions)| (*lane, positions[(positions.len() - 1) / 2 + 1..].to_vec()))
+        .filter(|(_, positions)| !positions.is_empty())
+        .collect()
+}
+
+/// A source hands over every record of the stream exactly once, the positions of a lane growing,
+/// and returns `Ok(0)` when there is nothing more.
+///
+/// # Arguments
+///
+/// * `fixture` - the stream, which nothing was committed to.
+///
+/// # Panics
+///
+/// Panics if the source fails, hands over a record twice or not at all, or in another order, or
+/// does not return what it handed over.
+pub async fn source_hands_over_each_record_once(fixture: &impl SourceFixture) {
+    let lanes = expected(fixture);
+    let mut source = open(fixture, "first read");
+    read_to_the_end(&mut *source, &lanes, "first read").await;
+}
+
+/// A source opened after another that committed nothing hands over the same records again, and
+/// an empty commit does not change that.
+///
+/// # Arguments
+///
+/// * `fixture` - the stream, which nothing was committed to.
+///
+/// # Panics
+///
+/// Panics if either source fails, the second does not hand over the same records, or the empty
+/// commit fails.
+pub async fn source_replays_what_is_not_committed(fixture: &impl SourceFixture) {
+    let lanes = expected(fixture);
+    let mut first = open(fixture, "first source");
+    read(&mut *first, &lanes, "first source").await;
+    first
+        .commit(&[])
+        .await
+        .unwrap_or_else(|error| panic!("an empty commit failed: {error}"));
+    drop(first);
+
+    let mut second = open(fixture, "second source");
+    read_to_the_end(&mut *second, &lanes, "second source, after an empty commit").await;
+}
+
+/// A source opened after another that committed hands over what follows the committed
+/// positions, nothing older and nothing less. Committing the same positions twice succeeds.
+///
+/// # Arguments
+///
+/// * `fixture` - the stream, which nothing was committed to.
+///
+/// # Panics
+///
+/// Panics if a source fails, a commit fails, or the second source does not hand over exactly the
+/// records after the committed positions.
+pub async fn source_continues_after_a_commit(fixture: &impl SourceFixture) {
+    let lanes = expected(fixture);
+    let positions = commit_point(&lanes);
+    let mut first = open(fixture, "first source");
+    read(&mut *first, &lanes, "first source").await;
+    for round in ["first", "second"] {
+        first
+            .commit(&positions)
+            .await
+            .unwrap_or_else(|error| panic!("the {round} commit of {positions:?} failed: {error}"));
+    }
+    drop(first);
+
+    let mut second = open(fixture, "second source");
+    read_to_the_end(&mut *second, &after_commit(&lanes), "after a commit").await;
+}
+
+/// A source that cannot work reports the kind of error the fixture says it must, when it is
+/// opened or at its first poll. Does nothing if the fixture offers none.
+///
+/// # Arguments
+///
+/// * `fixture` - offers the sources that cannot work.
+///
+/// # Panics
+///
+/// Panics if such a source reports no error, or another kind of error.
+pub async fn source_reports_errors_by_class(fixture: &impl SourceFixture) {
+    for (index, unusable) in fixture.unusable().into_iter().enumerate() {
+        let step = format!("unusable source {index}");
+        let error = match unusable.opened {
+            Err(error) => error,
+            Ok(mut source) => {
+                let deadline = Instant::now() + WAIT;
+                let mut seen = Seen::default();
+                loop {
+                    assert!(
+                        Instant::now() < deadline,
+                        "{step}: no error within {WAIT:?}"
+                    );
+                    if let Err(error) = source.poll(BATCH, &mut seen).await {
+                        break error;
+                    }
+                }
+            }
+        };
+        assert_eq!(
+            ErrorClass::of(&error),
+            unusable.expected,
+            "{step}: reported {error:?}"
+        );
+    }
+}
+
+/// Runs every check on sources, each on a fixture of its own.
+///
+/// # Arguments
+///
+/// * `new_fixture` - builds a fixture with a stream that nothing was committed to; called once
+///   for each check.
+///
+/// # Panics
+///
+/// Panics if a check fails.
+pub async fn check_source<F: SourceFixture>(new_fixture: impl Fn() -> F) {
+    source_hands_over_each_record_once(&new_fixture()).await;
+    source_replays_what_is_not_committed(&new_fixture()).await;
+    source_continues_after_a_commit(&new_fixture()).await;
+    source_reports_errors_by_class(&new_fixture()).await;
+}
+
+/// The smallest valid results, in the order of their positions: all of one lane, each with an
+/// id of its own.
+///
+/// # Arguments
+///
+/// * `count` - how many results to make.
+fn results(count: u64) -> Vec<CheckResult> {
+    (0..count)
+        .map(|index| CheckResult {
+            schema_version: RESULT_SCHEMA_VERSION,
+            id: format!("conformance-{index}"),
+            pipeline: "conformance".to_string(),
+            window: Window {
+                stream: "conformance".to_string(),
+                lane: 0,
+                first_position: u128::from(index),
+                last_position: u128::from(index),
+                record_count: 1,
+                start_time: None,
+                end_time: None,
+                close_reason: CloseReason::Count,
+            },
+            target: "field".to_string(),
+            check: CheckId {
+                name: "conformance".to_string(),
+                kind: "conformance".to_string(),
+            },
+            status: Status::Passed,
+            severity: Severity::Info,
+            observed: None,
+            threshold: None,
+            records: Records {
+                evaluated: 1,
+                malformed: 0,
+            },
+            violations: None,
+            alert: None,
+            message: "within limits".to_string(),
+            details: serde_json::Map::new(),
+        })
+        .collect()
+}
+
+/// Opens an output, and stops the check if that fails.
+///
+/// # Arguments
+///
+/// * `fixture` - the place.
+fn open_output(fixture: &impl OutputFixture) -> Box<dyn Output> {
+    fixture
+        .open()
+        .unwrap_or_else(|error| panic!("cannot open an output: {error}"))
+}
+
+/// An output returns `Ok` from `publish` only when the results can be read back, as they were
+/// published.
+///
+/// # Arguments
+///
+/// * `fixture` - the place, which is empty.
+///
+/// # Panics
+///
+/// Panics if publishing fails, or what is read back is not what was published.
+pub async fn output_stores_what_it_publishes(fixture: &impl OutputFixture) {
+    let published = results(3);
+    let mut output = open_output(fixture);
+    output
+        .publish(&published)
+        .await
+        .unwrap_or_else(|error| panic!("publish failed: {error}"));
+    assert_eq!(
+        fixture.stored(published.len()).await,
+        published,
+        "what was read back is not what was published"
+    );
+}
+
+/// An output takes an empty slice, which stores nothing, and the same results twice, which may
+/// store them twice: delivery is at-least-once, and the ids tell the copies apart.
+///
+/// # Arguments
+///
+/// * `fixture` - the place, which is empty.
+///
+/// # Panics
+///
+/// Panics if publishing fails, or if anything but the results, each at least once and the first
+/// copies in their order, is read back.
+pub async fn output_accepts_nothing_and_repeats(fixture: &impl OutputFixture) {
+    let published = results(3);
+    let mut output = open_output(fixture);
+    output
+        .publish(&[])
+        .await
+        .unwrap_or_else(|error| panic!("publishing nothing failed: {error}"));
+    for round in ["first", "second"] {
+        output
+            .publish(&published)
+            .await
+            .unwrap_or_else(|error| panic!("the {round} publish of the same results: {error}"));
+    }
+
+    let mut distinct: Vec<CheckResult> = Vec::new();
+    for result in fixture.stored(published.len()).await {
+        if !distinct.iter().any(|before| before.id == result.id) {
+            distinct.push(result);
+        }
+    }
+    assert_eq!(
+        distinct, published,
+        "what was read back, without repeated ids, is not what was published"
+    );
+}
+
+/// An output that cannot work reports the kind of error the fixture says it must, when it is
+/// opened or at its first publish. Does nothing if the fixture offers none.
+///
+/// # Arguments
+///
+/// * `fixture` - offers the outputs that cannot work.
+///
+/// # Panics
+///
+/// Panics if such an output reports no error, or another kind of error.
+pub async fn output_reports_errors_by_class(fixture: &impl OutputFixture) {
+    for (index, unusable) in fixture.unusable().into_iter().enumerate() {
+        let step = format!("unusable output {index}");
+        let error = match unusable.opened {
+            Err(error) => error,
+            Ok(mut output) => match output.publish(&results(1)).await {
+                Err(error) => error,
+                Ok(()) => panic!("{step}: published without an error"),
+            },
+        };
+        assert_eq!(
+            ErrorClass::of(&error),
+            unusable.expected,
+            "{step}: reported {error:?}"
+        );
+    }
+}
+
+/// Runs every check on outputs, each on a fixture of its own.
+///
+/// # Arguments
+///
+/// * `new_fixture` - builds a fixture with an empty place; called once for each check.
+///
+/// # Panics
+///
+/// Panics if a check fails.
+pub async fn check_output<F: OutputFixture>(new_fixture: impl Fn() -> F) {
+    output_stores_what_it_publishes(&new_fixture()).await;
+    output_accepts_nothing_and_repeats(&new_fixture()).await;
+    output_reports_errors_by_class(&new_fixture()).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        future::Future,
+        sync::{Arc, Mutex},
+        task::{Context, Poll, Waker},
+    };
+
+    use super::{ErrorClass, OutputFixture, SourceFixture, Unusable, check_output, check_source};
+    use crate::{BoxFuture, CheckResult, Error, Output, Record, RecordHandler, Source};
+
+    /// Drives a future that never has to wait.
+    fn block_on<T>(future: impl Future<Output = T>) -> T {
+        let waker = Waker::noop();
+        let mut future = std::pin::pin!(future);
+        match future.as_mut().poll(&mut Context::from_waker(waker)) {
+            Poll::Ready(value) => value,
+            Poll::Pending => panic!("a future of the test waited"),
+        }
+    }
+
+    /// How a stream in memory goes wrong.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Fault {
+        None,
+        /// Commits are not kept.
+        ForgetsCommits,
+        /// The first record is handed over once more at the end.
+        Repeats,
+    }
+
+    /// One lane of five records, and what was committed to it.
+    #[derive(Clone)]
+    struct Memory {
+        committed: Arc<Mutex<Option<u128>>>,
+        fault: Fault,
+    }
+
+    struct MemorySource {
+        memory: Memory,
+        next: u128,
+    }
+
+    impl Source for MemorySource {
+        fn stream(&self) -> &'static str {
+            "memory"
+        }
+
+        fn poll<'a>(
+            &'a mut self,
+            max: usize,
+            handler: &'a mut dyn RecordHandler,
+        ) -> BoxFuture<'a, Result<usize, Error>> {
+            Box::pin(async move {
+                let mut count = 0;
+                while count < max {
+                    let position = match self.next {
+                        0..5 => self.next,
+                        5 if self.memory.fault == Fault::Repeats => 0,
+                        _ => break,
+                    };
+                    handler.record(Record {
+                        lane: 0,
+                        position,
+                        timestamp_ms: None,
+                        payload: b"{}",
+                    });
+                    self.next += 1;
+                    count += 1;
+                }
+                Ok(count)
+            })
+        }
+
+        fn commit<'a>(
+            &'a mut self,
+            positions: &'a [(u32, u128)],
+        ) -> BoxFuture<'a, Result<(), Error>> {
+            Box::pin(async move {
+                if let (Some((_, position)), false) =
+                    (positions.last(), self.memory.fault == Fault::ForgetsCommits)
+                {
+                    *self.memory.committed.lock().expect("a lock") = Some(*position);
+                }
+                Ok(())
+            })
+        }
+    }
+
+    impl SourceFixture for Memory {
+        fn open(&self) -> Result<Box<dyn Source>, Error> {
+            let next = self
+                .committed
+                .lock()
+                .expect("a lock")
+                .map_or(0, |position| position + 1);
+            Ok(Box::new(MemorySource {
+                memory: self.clone(),
+                next,
+            }))
+        }
+
+        fn lanes(&self) -> Vec<(u32, Vec<u128>)> {
+            vec![(0, (0..5).collect())]
+        }
+
+        fn unusable(&self) -> Vec<Unusable<Box<dyn Source>>> {
+            vec![Unusable {
+                expected: ErrorClass::Config,
+                opened: Err(Error::Config("no such stream".into())),
+            }]
+        }
+    }
+
+    fn memory(fault: Fault) -> Memory {
+        Memory {
+            committed: Arc::default(),
+            fault,
+        }
+    }
+
+    #[test]
+    fn a_source_that_keeps_its_promises_passes() {
+        block_on(check_source(|| memory(Fault::None)));
+    }
+
+    #[test]
+    #[should_panic(expected = "after a commit")]
+    fn a_source_that_forgets_commits_fails() {
+        block_on(check_source(|| memory(Fault::ForgetsCommits)));
+    }
+
+    #[test]
+    #[should_panic(expected = "not the records of the stream")]
+    fn a_source_that_repeats_a_record_fails() {
+        block_on(check_source(|| memory(Fault::Repeats)));
+    }
+
+    #[test]
+    #[should_panic(expected = "reported Transient")]
+    fn an_error_of_the_wrong_kind_fails() {
+        struct Wrong;
+        impl SourceFixture for Wrong {
+            fn open(&self) -> Result<Box<dyn Source>, Error> {
+                unreachable!("only the unusable sources are opened")
+            }
+            fn lanes(&self) -> Vec<(u32, Vec<u128>)> {
+                Vec::new()
+            }
+            fn unusable(&self) -> Vec<Unusable<Box<dyn Source>>> {
+                vec![Unusable {
+                    expected: ErrorClass::Permanent,
+                    opened: Err(Error::Transient("later".into())),
+                }]
+            }
+        }
+        block_on(super::source_reports_errors_by_class(&Wrong));
+    }
+
+    /// Results kept in memory; one in `lost` is not.
+    #[derive(Clone, Default)]
+    struct Shelf {
+        stored: Arc<Mutex<Vec<CheckResult>>>,
+        loses_the_last: bool,
+    }
+
+    struct ShelfOutput(Shelf);
+
+    impl Output for ShelfOutput {
+        fn publish<'a>(
+            &'a mut self,
+            results: &'a [CheckResult],
+        ) -> BoxFuture<'a, Result<(), Error>> {
+            Box::pin(async move {
+                let keep =
+                    results.len() - usize::from(self.0.loses_the_last && !results.is_empty());
+                self.0
+                    .stored
+                    .lock()
+                    .expect("a lock")
+                    .extend_from_slice(&results[..keep]);
+                Ok(())
+            })
+        }
+    }
+
+    impl OutputFixture for Shelf {
+        fn open(&self) -> Result<Box<dyn Output>, Error> {
+            Ok(Box::new(ShelfOutput(self.clone())))
+        }
+
+        fn stored(&self, _: usize) -> BoxFuture<'_, Vec<CheckResult>> {
+            Box::pin(async { self.stored.lock().expect("a lock").clone() })
+        }
+    }
+
+    #[test]
+    fn an_output_that_keeps_its_promises_passes() {
+        block_on(check_output(Shelf::default));
+    }
+
+    #[test]
+    #[should_panic(expected = "not what was published")]
+    fn an_output_that_loses_a_result_fails() {
+        block_on(check_output(|| Shelf {
+            loses_the_last: true,
+            ..Shelf::default()
+        }));
+    }
+}

@@ -333,5 +333,8 @@ async fn reads_produced_messages_in_order_with_offsets() {
         .map(|(position, text)| (0, position, text.to_string()))
         .collect();
     assert_eq!(seen.0, expected);
-    source.commit(0, 2).await.expect("the offset is committed");
+    source
+        .commit(&[(0, 2)])
+        .await
+        .expect("the offset is committed");
 }

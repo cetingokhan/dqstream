@@ -8,6 +8,8 @@
 //! This crate knows no external system.
 
 mod check;
+#[cfg(feature = "conformance")]
+pub mod conformance;
 mod error;
 mod output;
 mod registry;
@@ -16,7 +18,7 @@ mod source;
 
 pub use check::{Check, Observation, Outcome, RecordVerdict, Value};
 pub use error::Error;
-pub use output::{Alert, EngineEvent, Notifier, Output, Telemetry};
+pub use output::Output;
 pub use registry::{Factory, Provider, Registry, Settings};
 pub use result::{
     AlertState, CheckId, CheckResult, CloseReason, RESULT_SCHEMA_VERSION, Records, Severity,
