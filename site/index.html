@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DQStream — data quality monitor for streaming data</title>
-<meta name="description" content="An open source, memory-efficient data quality and drift monitor for streaming data.">
+<meta name="description" content="An open source, memory-efficient data quality monitor for Kafka and files. Windows per partition, checks that name the records that break a rule, and alerts after several failing windows.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232563eb'/%3E%3Cpath d='M7 11h18M7 16h7m5 0h6M7 21h18' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -18,7 +18,10 @@
   </a>
   <nav aria-label="Main">
     <a href="#how">How it works</a>
-    <a href="#why">Why DQStream</a>
+    <a href="#windows">Windows</a>
+    <a href="#checks">Checks</a>
+    <a href="#alerts">Alerts</a>
+    <a href="#reliable">Reliability</a>
     <a href="#measured">Benchmarks</a>
     <a href="#contribute">Get involved</a>
     <a href="https://github.com/cetingokhan/dqstream">GitHub</a>
@@ -28,8 +31,9 @@
 <section class="hero wrap">
   <p class="pill">Open source · Early development</p>
   <h1>See your data go wrong <em>while it streams.</em></h1>
-  <p class="lead">DQStream watches streaming data and tells you when its quality drifts, without
-  changing how the data flows. Written in Rust, and lean by design.</p>
+  <p class="lead">DQStream watches a Kafka topic or a file and tells you when its quality slips,
+  window by window and partition by partition, without changing how the data flows. Written in
+  Rust, and lean by design.</p>
   <p class="actions">
     <a class="button primary" href="https://github.com/cetingokhan/dqstream#getting-started">Get started</a>
     <a class="button" href="docs/">Read the docs</a>
@@ -37,12 +41,12 @@
 
   <figure class="stream" aria-labelledby="stream-caption">
     <div class="lanes" id="lanes" aria-hidden="true">
-      <div class="lane"><ol></ol><output></output></div>
-      <div class="lane"><ol></ol><output></output></div>
-      <div class="lane"><ol></ol><output></output></div>
+      <div class="lane"><b>partition 0</b><ol></ol><output></output></div>
+      <div class="lane"><b>partition 1</b><ol></ol><output></output></div>
+      <div class="lane"><b>partition 2</b><ol></ol><output></output></div>
     </div>
-    <figcaption id="stream-caption">An illustration: records arrive, are judged in groups, and each
-    group gets a verdict. <i class="key"></i> marks a record with a problem.</figcaption>
+    <figcaption id="stream-caption">An illustration: every partition fills a window of its own, and
+    each full window gets a verdict. <i class="key"></i> marks a record with a problem.</figcaption>
   </figure>
 </section>
 </div>
@@ -51,25 +55,224 @@
 
 <section class="wrap" id="how">
   <h2>How it works</h2>
-  <ol class="steps">
-    <li><h3>Connect</h3><p>Point DQStream at a stream you already have. The systems that write and
-    read it stay as they are.</p></li>
-    <li><h3>Describe</h3><p>Say what good data looks like in a configuration file.</p></li>
-    <li><h3>Act</h3><p>Receive a verdict for each slice of the stream, ready for your own tools.</p></li>
+  <p class="intro">A pipeline is one configured route. It runs on its own; the others go on if it
+  stops.</p>
+
+  <ol class="flow" aria-label="The route of a record">
+    <li><h3>Source</h3><p>A Kafka topic, or a file that is followed as it grows. Read through a
+    consumer group, so producers and other consumers stay as they are.</p></li>
+    <li><h3>Lanes</h3><p>Every partition is its own ordered lane with its own window and its own
+    counters.</p></li>
+    <li><h3>Extract</h3><p>The field is read straight out of the JSON with a path such as
+    <code>$.payload.amount</code>, without building a document tree.</p></li>
+    <li><h3>Check</h3><p>Each check keeps a small summary of the window, never the records.</p></li>
+    <li><h3>Result</h3><p>One result per check, field and window goes to a Kafka topic or a file.
+    Only then is the position committed.</p></li>
   </ol>
+
+  <div class="split">
+    <figure class="code">
+      <figcaption>Describe what good data looks like</figcaption>
+<pre><code><span class="c"># pipelines.yaml</span>
+pipelines:
+  - name: orders-quality
+    source: { kind: kafka, connection_ref: main,
+              topic: orders, group_id: dqstream-orders }
+    sink:   { kind: kafka, connection_ref: main,
+              topic: dqstream-orders-results }
+    processing:
+      window_size: 1000
+      window_duration: 5m
+      idle_timeout: 30s
+    state_file: orders.state.json
+    targets:
+      - field: amount
+        extract: { mode: json_root, rule: "$.payload.amount" }
+        checks:
+          - kind: null_ratio
+            alert_after: 3
+            violations: { max_records: 20 }
+            config: { max_null_ratio: 0.05 }</code></pre>
+    </figure>
+    <figure class="code">
+      <figcaption>Receive a verdict for each slice of the stream</figcaption>
+<pre><code>{
+  <span class="k">"pipeline"</span>: "orders-quality",
+  <span class="k">"window"</span>: { "lane": 0, "first_position": "2000",
+             "last_position": "2999", "record_count": 1000,
+             "close_reason": "count" },
+  <span class="k">"target"</span>: "amount",
+  <span class="k">"check"</span>: { "kind": "null_ratio" },
+  <span class="k">"status"</span>: <span class="bad">"failed"</span>,
+  <span class="k">"observed"</span>: 0.12,  <span class="k">"threshold"</span>: 0.05,
+  <span class="k">"violations"</span>: { "count": 117, "records": [
+      { "position": "2003" }, { "position": "2011" } ] },
+  <span class="k">"alert"</span>: { "consecutive_failures": 3,
+             <span class="bad">"firing"</span>: true }
+}</code></pre>
+    </figure>
+  </div>
+  <p class="note">Results follow a <a href="docs/contracts.html">versioned contract</a> with a
+  <a href="https://github.com/cetingokhan/dqstream/blob/main/docs/schemas/check-result-v1.schema.json">JSON
+  Schema</a>. They carry measurements, never the content of your records unless the pipeline file
+  asks for it.</p>
 </section>
 
-<section class="wrap" id="why">
-  <h2>Why DQStream</h2>
-  <ul class="cards">
-    <li><h3>Reliable</h3><p>Progress is saved only after results are delivered, so a restart does
-    not skip data.</p></li>
-    <li><h3>Light</h3><p>Memory use stays bounded, and it is
-    <a href="docs/benchmarks.html">measured and
-    published</a>.</p></li>
-    <li><h3>Private</h3><p>Results carry measurements, never the content of your records unless
-    the pipeline file asks for them.</p></li>
-    <li><h3>Extensible</h3><p>New sources and checks can be added without changing the core.</p></li>
+<section class="wrap" id="windows">
+  <h2>Windows that fit your stream</h2>
+  <p class="intro">A window is the group of records of one partition that are judged together.
+  <code>window_size</code> is always set; the other two keys close a window earlier. Change them
+  and watch the same stream being cut differently.</p>
+
+  <div class="lab" id="window-lab">
+    <form class="controls" aria-label="Window settings">
+      <label class="control">
+        <span><code>window_size</code> <output id="size-out">10</output> records</span>
+        <input id="size" type="range" min="4" max="20" value="10">
+      </label>
+      <div class="control">
+        <label class="toggle"><input id="dur-on" type="checkbox" checked> <code>window_duration</code>
+        <output id="dur-out">20</output> s</label>
+        <input id="dur" type="range" min="8" max="50" value="20" aria-label="window_duration in seconds">
+      </div>
+      <div class="control">
+        <label class="toggle"><input id="idle-on" type="checkbox" checked> <code>idle_timeout</code>
+        <output id="idle-out">5</output> s</label>
+        <input id="idle" type="range" min="2" max="14" value="5" aria-label="idle_timeout in seconds">
+      </div>
+    </form>
+
+    <div class="timeline" id="timeline" aria-hidden="true">
+      <div class="axis"></div>
+      <div class="bands"></div>
+      <div class="playhead"></div>
+    </div>
+    <ul class="legend" aria-hidden="true">
+      <li><i class="swatch count"></i> <b>count</b> full</li>
+      <li><i class="swatch duration"></i> <b>duration</b> a later record arrived</li>
+      <li><i class="swatch idle"></i> <b>idle</b> nothing arrived</li>
+    </ul>
+    <p class="sr-only" id="windows-text" aria-live="polite"></p>
+  </div>
+
+  <ul class="facts">
+    <li><b>By count.</b> The window closes after that many records.</li>
+    <li><b>By record time.</b> It closes before the first record that is <code>window_duration</code>
+    later than its first. That record starts the next window. Records without a timestamp, such as
+    those of a file, never end it.</li>
+    <li><b>By the clock.</b> With <code>idle_timeout</code> the last window of a quiet stream is not
+    left waiting for a record that may never come.</li>
+    <li><b>Safe against bad clocks.</b> A record dated far in the future ends a duration window, but
+    <code>window_size</code> still bounds it. Rebalances drop the windows of partitions that are taken away.</li>
+  </ul>
+</section>
+
+<section class="wrap" id="checks">
+  <h2>Checks that say which records</h2>
+  <p class="intro">Two checks work today. Both keep a summary of the window and nothing more, and a
+  window can pass while its results still count the records that broke the rule.</p>
+
+  <div class="checks">
+    <article class="check-card">
+      <h3><code>null_ratio</code></h3>
+      <p>The share of records in which the field is missing or <code>null</code>.</p>
+      <ol class="cells" aria-label="Twenty records, two of them without the field">
+        <li></li><li></li><li></li><li class="gap"></li><li></li><li></li><li></li><li></li><li></li><li></li>
+        <li></li><li class="gap"></li><li></li><li></li><li></li><li></li><li></li><li></li><li></li><li></li>
+      </ol>
+      <p class="meter"><span>observed <b>0.10</b></span><span>threshold <b>0.05</b></span><span class="bad">failed</span></p>
+    </article>
+    <article class="check-card">
+      <h3><code>duplicate_ratio</code></h3>
+      <p>Values that repeat an earlier one of the same window: a redelivered order ID, a retried event.</p>
+      <ol class="ids" aria-label="Values a, b, a, c, a, d, e, b, f, g">
+        <li>a</li><li>b</li><li class="dup">a</li><li>c</li><li class="dup">a</li><li>d</li><li>e</li><li class="dup">b</li><li>f</li><li>g</li>
+      </ol>
+      <p class="meter"><span>observed <b>0.30</b></span><span>threshold <b>0.001</b></span><span class="bad">failed</span></p>
+      <p class="small">A 64-bit hash per value, never the value, up to a limit you set: memory follows
+      <code>max_distinct_values</code>, not the window.</p>
+    </article>
+  </div>
+
+  <ul class="facts">
+    <li><b>Records that break a rule.</b> Results count them, and list them by position when you set
+    <code>violations.max_records</code>. Values are added only with <code>include_values</code>.</li>
+    <li><b>Honest when it cannot decide.</b> A window that could not be judged is an <code>error</code>,
+    not a quiet pass.</li>
+    <li><b>Yours too.</b> Sources, checks and outputs are providers that are compiled in, with a
+    <a href="docs/writing-a-check.html">guide for writing one</a>.</li>
+  </ul>
+</section>
+
+<section class="wrap" id="alerts">
+  <h2>Alert on a pattern, not on a blip</h2>
+  <p class="intro">One bad window is often noise. With <code>alert_after: N</code> a check's results
+  say that it alerts only from the Nth failing window in a row, per partition. Click a window to
+  change its outcome.</p>
+
+  <div class="lab" id="alert-lab">
+    <label class="control">
+      <span><code>alert_after</code> <output id="n-out">3</output></span>
+      <input id="n" type="range" min="1" max="5" value="3">
+    </label>
+    <ol class="rows" id="rows" aria-label="Windows of one partition"></ol>
+    <p class="legend inline" aria-hidden="true">
+      <span><i class="dot passed"></i> passed starts over</span>
+      <span><i class="dot failed"></i> failed adds one</span>
+      <span><i class="dot error"></i> error changes nothing</span>
+    </p>
+    <p id="alert-text" class="verdict" aria-live="polite"></p>
+  </div>
+
+  <p class="note">Every window is still published; <code>alert.firing</code> tells your own tooling when to
+  speak. The count is saved in a <code>state_file</code> after results are published, so a restart does
+  not reset it, and a replayed window counts once.</p>
+</section>
+
+<section class="wrap" id="reliable">
+  <h2>Reliable by order of operations</h2>
+  <p class="intro">Progress moves only after the results are safe, so a crash costs repetition,
+  never data.</p>
+
+  <ol class="order" aria-label="What happens to a batch of windows">
+    <li><b>Read</b><span>records of each partition</span></li>
+    <li><b>Judge</b><span>windows complete</span></li>
+    <li><b>Publish</b><span>results reach the sink</span></li>
+    <li><b>Save</b><span>the alert counts</span></li>
+    <li class="commit"><b>Commit</b><span>positions move</span></li>
+  </ol>
+  <p class="note">A crash before the commit means the same records are read again and the results are
+  written again with the same <code>id</code>, so a consumer removes duplicates by it. The producer is
+  idempotent and waits for all in-sync replicas. Killing the process is part of the
+  test suite.</p>
+
+  <ul class="cards three">
+    <li><h3>Retries what can pass</h3><p>An unreadable source is retried, waiting half a second up to
+    30 seconds. While results cannot be published nothing is read or committed, and the consumer
+    stays in its group.</p></li>
+    <li><h3>Stops what cannot</h3><p>A refused login or a deleted topic stops that pipeline with a
+    message that names it. The others go on, and the process exits non-zero when none is left.</p></li>
+    <li><h3>Never stops for data</h3><p>A record that is not valid JSON is counted in
+    <code>records.malformed</code>. A failed check is a result, not a crash.</p></li>
+  </ul>
+</section>
+
+<section class="wrap" id="operate">
+  <h2>Made to be run</h2>
+  <ul class="cards three">
+    <li><h3>Secure connections</h3><p>TLS and SASL (PLAIN, SCRAM) for Kafka. Passwords come from
+    <code>${VARIABLES}</code> and are kept out of messages and logs. Declare brokers and security once
+    as a named connection.</p></li>
+    <li><h3>Checked before it runs</h3><p>Unknown settings are refused with an actionable message, and
+    <code>dqstream check</code> validates a file without reading a record or joining a group.</p></li>
+    <li><h3>Observable</h3><p><code>/livez</code> and <code>/readyz</code> report every pipeline as
+    running, retrying or stopped.</p></li>
+    <li><h3>Light</h3><p>Memory stays bounded and is <a href="docs/benchmarks.html">measured and
+    published</a>. Payloads are lent from the Kafka client rather than copied.</p></li>
+    <li><h3>Try it without Kafka</h3><p>A file source and output, newline delimited JSON, needs no
+    external system and can resume from a position file.</p></li>
+    <li><h3>Rebalance-aware</h3><p>When partitions move, the old reader drops its open window and the
+    next one starts from the committed offset. Nothing is lost.</p></li>
   </ul>
 </section>
 
@@ -99,6 +302,36 @@
   </p>
 </section>
 
+<section class="wrap" id="status">
+  <h2>What works today, and what does not</h2>
+  <div class="status">
+    <div>
+      <h3>Works</h3>
+      <ul>
+        <li>Kafka source and result topic, several pipelines</li>
+        <li>File source and output</li>
+        <li><code>null_ratio</code> and <code>duplicate_ratio</code></li>
+        <li>Count, duration and idle windows per partition</li>
+        <li>Records that break a rule, by position</li>
+        <li><code>alert_after</code>, kept across restarts</li>
+        <li>At-least-once delivery, rebalances, TLS and SASL</li>
+        <li>Health probes, <code>dqstream check</code></li>
+      </ul>
+    </div>
+    <div>
+      <h3>Not yet</h3>
+      <ul>
+        <li>Checks for types, ranges, volume and distribution drift (PSI)</li>
+        <li>Baselines</li>
+        <li>Sending alerts to people, and metrics</li>
+        <li>Kerberos and OAuth for Kafka</li>
+      </ul>
+      <p><a href="https://github.com/cetingokhan/dqstream#what-works-today">The full table</a> and the
+      <a href="https://github.com/cetingokhan/dqstream/blob/main/docs/projectplan.en.md">plan</a>.</p>
+    </div>
+  </div>
+</section>
+
 <section class="wrap contribute" id="contribute">
   <h2>Help shape it</h2>
   <p>DQStream is young. <a href="https://github.com/cetingokhan/dqstream#what-works-today">See what
@@ -118,5 +351,7 @@
 </footer>
 
 <script src="stream.js"></script>
+<script src="windows.js"></script>
+<script src="alerts.js"></script>
 </body>
 </html>
