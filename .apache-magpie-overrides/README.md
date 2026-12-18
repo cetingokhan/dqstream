@@ -45,6 +45,16 @@ To review your own change before you open a pull request:
 /magpie-pairing:self-review
 ```
 
+For a change that is risky or can affect performance, run three independent review passes before
+merging:
+
+```
+/magpie-pairing:multi-agent-review
+```
+
+Both reviews read DQStream's rules through `pairing-self-review.md` and
+`pairing-multi-agent-review.md` in this directory.
+
 Maintainers may also want `magpie-pr-management`, `magpie-issue` and `magpie-mentoring`, installed
 the same way.
 
