@@ -140,7 +140,8 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 - [x] İstatistikler için property testleri, ayrıştırıcılar için fuzzing
 - [x] `StateStore` ve art arda pencere alarmı
 - [x] Yeniden başlatma ve yeniden okuma testleri
-- [ ] Kimlik doğrulayamayan Kafka çıkışı ve silinmiş topic yeniden denenmek yerine pipeline'ı durdursun ([#102](https://github.com/cetingokhan/dqstream/issues/102), [#104](https://github.com/cetingokhan/dqstream/issues/104), [#117](https://github.com/cetingokhan/dqstream/issues/117))
+- [x] Kimlik doğrulayamayan Kafka çıkışı ve silinmiş topic yeniden denenmek yerine pipeline'ı durdursun ([#102](https://github.com/cetingokhan/dqstream/issues/102), [#104](https://github.com/cetingokhan/dqstream/issues/104))
+- [ ] Kafka yokluk kontrolünü sağlamlaştır ([#117](https://github.com/cetingokhan/dqstream/issues/117))
 - [ ] Pipeline dosyasındaki bilinmeyen üst düzey ayarlar reddedilsin ([#106](https://github.com/cetingokhan/dqstream/issues/106))
 - [ ] Dosya kaynağı: kısalan girdiyi bildir, konum dosyasını eşitle ([#107](https://github.com/cetingokhan/dqstream/issues/107))
 - [ ] Kafka çıkışı: büyük bir toplu işte gruplar arasında kapanma ve kaybedilen partition'lar ([#109](https://github.com/cetingokhan/dqstream/issues/109))

@@ -140,7 +140,8 @@ Measured on 2026-12-17, see [benchmarks](benchmarks.md).
 - [x] Property tests for the statistics, fuzzing for the parsers
 - [x] `StateStore` and consecutive-window alerting
 - [x] Restart and replay tests
-- [ ] A Kafka sink that cannot authenticate, and a deleted topic, stop the pipeline instead of being retried ([#102](https://github.com/cetingokhan/dqstream/issues/102), [#104](https://github.com/cetingokhan/dqstream/issues/104), [#117](https://github.com/cetingokhan/dqstream/issues/117))
+- [x] A Kafka sink that cannot authenticate, and a deleted topic, stop the pipeline instead of being retried ([#102](https://github.com/cetingokhan/dqstream/issues/102), [#104](https://github.com/cetingokhan/dqstream/issues/104))
+- [ ] Harden the Kafka absence check ([#117](https://github.com/cetingokhan/dqstream/issues/117))
 - [ ] Refuse unknown top-level settings in the pipeline file ([#106](https://github.com/cetingokhan/dqstream/issues/106))
 - [ ] File source: report a shortened input and sync the position file ([#107](https://github.com/cetingokhan/dqstream/issues/107))
 - [ ] Kafka sink: shutdown and lost partitions between groups of a large batch ([#109](https://github.com/cetingokhan/dqstream/issues/109))
