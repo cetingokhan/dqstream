@@ -7,7 +7,7 @@
 //! them to those of the source or sink that names it, and the provider validates the whole.
 
 use dqstream_sdk::Error;
-use serde_yaml::Mapping;
+use yaml_serde::Mapping;
 
 use crate::config::PipelinesFile;
 
@@ -110,12 +110,12 @@ pub(crate) fn check(file: &PipelinesFile) -> Result<(), Error> {
 
 #[cfg(test)]
 mod tests {
-    use serde_yaml::Mapping;
+    use yaml_serde::Mapping;
 
     use super::resolve;
 
     fn mapping(yaml: &str) -> Mapping {
-        serde_yaml::from_str(yaml).expect("a mapping")
+        yaml_serde::from_str(yaml).expect("a mapping")
     }
 
     #[test]

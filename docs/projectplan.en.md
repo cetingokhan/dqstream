@@ -141,15 +141,15 @@ Measured on 2026-12-17, see [benchmarks](benchmarks.md).
 - [x] `StateStore` and consecutive-window alerting
 - [x] Restart and replay tests
 - [x] A Kafka sink that cannot authenticate, and a deleted topic, stop the pipeline instead of being retried ([#102](https://github.com/cetingokhan/dqstream/issues/102), [#104](https://github.com/cetingokhan/dqstream/issues/104))
-- [ ] Harden the Kafka absence check ([#117](https://github.com/cetingokhan/dqstream/issues/117))
-- [ ] Refuse unknown top-level settings in the pipeline file ([#106](https://github.com/cetingokhan/dqstream/issues/106))
-- [ ] File source: report a shortened input and sync the position file ([#107](https://github.com/cetingokhan/dqstream/issues/107))
+- [x] Harden the Kafka absence check ([#117](https://github.com/cetingokhan/dqstream/issues/117))
+- [x] Refuse unknown top-level settings in the pipeline file ([#106](https://github.com/cetingokhan/dqstream/issues/106))
+- [x] File source: report a shortened input and sync the position file ([#107](https://github.com/cetingokhan/dqstream/issues/107))
 - [ ] Kafka sink: shutdown and lost partitions between groups of a large batch ([#109](https://github.com/cetingokhan/dqstream/issues/109))
 - [ ] Settle the SDK before it is published: commit all partitions at once, and use or remove the notifier and telemetry extension points ([#103](https://github.com/cetingokhan/dqstream/issues/103), [#110](https://github.com/cetingokhan/dqstream/issues/110))
 - [ ] Several outputs per pipeline, notifier interface ([#28](https://github.com/cetingokhan/dqstream/issues/28))
 - [ ] HTTP output and notifier, so a separate container can receive results and alerts ([#29](https://github.com/cetingokhan/dqstream/issues/29))
 - [ ] Provider conformance tests ([#27](https://github.com/cetingokhan/dqstream/issues/27))
-- [ ] Replace the deprecated `serde_yaml` ([#25](https://github.com/cetingokhan/dqstream/issues/25))
+- [x] Replace the deprecated `serde_yaml` ([#25](https://github.com/cetingokhan/dqstream/issues/25))
 - [ ] A configurable memory budget, and a memory regression check in CI ([#41](https://github.com/cetingokhan/dqstream/issues/41))
 
 ### M3 - Checks and drift

@@ -24,6 +24,9 @@ use crate::{
 /// Prefix of the environment variables that override `config.toml`.
 const ENV_PREFIX: &str = "DQSTREAM_";
 
+/// The settings that the environment may override, as `config.toml` names them.
+const ENV_KEYS: [&str; 2] = ["pipelines_path", "health_address"];
+
 /// Separator for nested keys, so that `_` stays part of a key name.
 const ENV_NESTING_SEPARATOR: &str = "__";
 
@@ -61,7 +64,13 @@ pub fn load_config(file: Option<&Path>) -> Result<AppConfig, Error> {
     let config: AppConfig = Figment::new()
         .merge(Serialized::defaults(AppConfig::default()))
         .merge(Toml::file(file.unwrap_or(Path::new("config.toml"))))
-        .merge(Env::prefixed(ENV_PREFIX).split(ENV_NESTING_SEPARATOR))
+        // Other variables with the prefix are not settings: they may be variables of the
+        // pipeline file.
+        .merge(
+            Env::prefixed(ENV_PREFIX)
+                .only(&ENV_KEYS)
+                .split(ENV_NESTING_SEPARATOR),
+        )
         .extract()
         .map_err(|e| Error::Config(e.to_string()))?;
 
@@ -99,7 +108,7 @@ pub fn load_pipelines(path: &str) -> Result<PipelinesFile, Error> {
 fn parse_pipelines(content: &str) -> Result<PipelinesFile, Error> {
     reject_runtime_plugins(content)?;
 
-    let file: PipelinesFile = serde_yaml::from_str(content)
+    let file: PipelinesFile = yaml_serde::from_str(content)
         .map_err(|e| Error::Config(format!("Failed to parse pipelines YAML: {e}")))?;
 
     if file.version != CONFIG_VERSION {
@@ -172,44 +181,44 @@ fn reject_runtime_plugins(content: &str) -> Result<(), Error> {
     /// # Arguments
     ///
     /// * `value` - the part of the file to search, with everything below it.
-    fn find(value: &serde_yaml::Value) -> Option<&str> {
+    fn find(value: &yaml_serde::Value) -> Option<&str> {
         match value {
-            serde_yaml::Value::Mapping(map) => {
+            yaml_serde::Value::Mapping(map) => {
                 map.iter().find_map(|(key, value)| match key.as_str() {
                     Some(key) if PLUGIN_KEYS.contains(&key) => Some(key),
                     _ => find(value),
                 })
             }
-            serde_yaml::Value::Sequence(items) => items.iter().find_map(find),
+            yaml_serde::Value::Sequence(items) => items.iter().find_map(find),
             // A tag, as in `!name {...}`, hides nothing: the typed parser reads what it holds.
-            serde_yaml::Value::Tagged(tagged) => find(&tagged.value),
+            yaml_serde::Value::Tagged(tagged) => find(&tagged.value),
             _ => None,
         }
     }
 
     // Syntax errors are reported by the typed parser, which gives the position.
-    let Ok(mut document) = serde_yaml::from_str::<serde_yaml::Value>(content) else {
+    let Ok(mut document) = yaml_serde::from_str::<yaml_serde::Value>(content) else {
         return Ok(());
     };
     // The names of connections are the user's own, so only what they hold is looked at.
     if let Some(named) = document
         .get_mut("connections")
-        .and_then(serde_yaml::Value::as_mapping_mut)
+        .and_then(yaml_serde::Value::as_mapping_mut)
     {
         let held = std::mem::take(named).into_iter().map(|(_, value)| value);
-        document["connections"] = serde_yaml::Value::Sequence(held.collect());
+        document["connections"] = yaml_serde::Value::Sequence(held.collect());
     }
     // Only what a check holds in its `config` is the check's own.
     let checks = document
         .get_mut("pipelines")
-        .and_then(serde_yaml::Value::as_sequence_mut)
+        .and_then(yaml_serde::Value::as_sequence_mut)
         .into_iter()
         .flatten()
         .filter_map(|pipeline| pipeline.get_mut("targets")?.as_sequence_mut())
         .flatten()
         .filter_map(|target| target.get_mut("checks")?.as_sequence_mut())
         .flatten()
-        .filter_map(serde_yaml::Value::as_mapping_mut);
+        .filter_map(yaml_serde::Value::as_mapping_mut);
     for check in checks {
         check.remove("config");
     }
@@ -384,6 +393,41 @@ mod tests {
             matches!(&error, Err(e) if e.contains("shared_object")),
             "{error:?}"
         );
+    }
+
+    #[test]
+    #[expect(
+        clippy::result_large_err,
+        reason = "the closure signature is fixed by figment::Jail"
+    )]
+    fn refuses_a_setting_that_is_not_known_and_names_it() {
+        Jail::expect_with(|jail| {
+            jail.create_file("config.toml", r#"health_adress = "127.0.0.1:9000""#)?;
+            // A variable with the prefix is not a setting, so it is let be.
+            jail.set_env("DQSTREAM_KAFKA_PASSWORD", "secret");
+
+            let error = load_config(None).expect_err("a refusal").to_string();
+
+            assert!(error.contains("health_adress"), "{error}");
+            Ok(())
+        });
+    }
+
+    #[test]
+    #[expect(
+        clippy::result_large_err,
+        reason = "the closure signature is fixed by figment::Jail"
+    )]
+    fn leaves_variables_with_the_prefix_that_are_not_settings() {
+        Jail::expect_with(|jail| {
+            jail.create_file("config.toml", r#"pipelines_path = "a.yaml""#)?;
+            jail.set_env("DQSTREAM_KAFKA_PASSWORD", "secret");
+
+            let config = load_config(None).map_err(|e| e.to_string())?;
+
+            assert_eq!(config.pipelines_path, "a.yaml");
+            Ok(())
+        });
     }
 
     #[test]

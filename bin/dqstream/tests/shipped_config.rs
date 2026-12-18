@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 #[tokio::test]
 async fn every_pipeline_in_the_shipped_file_can_be_built() {
     let file: PipelinesFile =
-        serde_yaml::from_str(include_str!("../../../pipelines.yaml")).expect("a pipeline file");
+        yaml_serde::from_str(include_str!("../../../pipelines.yaml")).expect("a pipeline file");
     let engine = Engine::builder()
         .provider(&StandardProvider)
         .provider(&KafkaProvider)
