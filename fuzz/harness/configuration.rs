@@ -12,7 +12,9 @@
 
 use std::{fs, process, thread};
 
-use dqstream_provider_standard::{DuplicateRatio, FileOutputConfig, FileSourceConfig, NullRatio};
+use dqstream_provider_standard::{
+    DuplicateRatio, FileOutputConfig, FileSourceConfig, NullRatio, NumericStatistics, TextPattern,
+};
 use dqstream_sdk::{
     BoxFuture, CheckResult, Error, Notifier, Output, Provider, RecordHandler, Registry, Source,
 };
@@ -76,6 +78,12 @@ impl Provider for Offline {
         })?;
         registry.add_check("duplicate_ratio", |settings| {
             Ok(Box::new(DuplicateRatio::new(&settings.parse()?)?))
+        })?;
+        registry.add_check("text_pattern", |settings| {
+            Ok(Box::new(TextPattern::new(&settings.parse()?)?))
+        })?;
+        registry.add_check("numeric_statistics", |settings| {
+            Ok(Box::new(NumericStatistics::new(&settings.parse()?)?))
         })
     }
 }

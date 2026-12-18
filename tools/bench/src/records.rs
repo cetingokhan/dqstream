@@ -30,6 +30,15 @@ pub(crate) fn field_name(field: usize) -> String {
         .map_or_else(|| format!("field{field:02}"), |name| (*name).to_string())
 }
 
+/// Whether a field holds text; the others hold numbers. Either may be null.
+///
+/// # Arguments
+///
+/// * `field` - its number, from 0.
+pub(crate) fn holds_text(field: usize) -> bool {
+    field == 2 || field == 3
+}
+
 /// The template a record of a lane is made from, counted on without wrapping.
 ///
 /// # Arguments
@@ -83,7 +92,7 @@ impl Records {
                 let pair = |field: usize| {
                     let value = if (template + salt(field)).is_multiple_of(NULL_EVERY) {
                         "null".to_string()
-                    } else if field == 2 || field == 3 {
+                    } else if holds_text(field) {
                         r#""standard""#.to_string()
                     } else {
                         format!("{}.25", template % 500)

@@ -10,8 +10,10 @@ mod duplicate_ratio;
 mod file_output;
 mod file_source;
 mod null_ratio;
+mod numeric_statistics;
 #[cfg(test)]
 mod test_dir;
+mod text_pattern;
 
 use dqstream_sdk::{Error, Provider, Registry};
 
@@ -19,6 +21,8 @@ pub use duplicate_ratio::{DuplicateRatio, DuplicateRatioSettings};
 pub use file_output::{FileOutput, FileOutputConfig};
 pub use file_source::{FileSource, FileSourceConfig};
 pub use null_ratio::{NullRatio, NullRatioSettings};
+pub use numeric_statistics::{NumericStatistics, NumericStatisticsSettings};
+pub use text_pattern::{TextPattern, TextPatternSettings};
 
 /// Offers the built-in checks and the `file` source and output.
 #[derive(Debug, Clone, Copy)]
@@ -41,6 +45,12 @@ impl Provider for StandardProvider {
         })?;
         registry.add_check("duplicate_ratio", |settings| {
             Ok(Box::new(DuplicateRatio::new(&settings.parse()?)?))
+        })?;
+        registry.add_check("text_pattern", |settings| {
+            Ok(Box::new(TextPattern::new(&settings.parse()?)?))
+        })?;
+        registry.add_check("numeric_statistics", |settings| {
+            Ok(Box::new(NumericStatistics::new(&settings.parse()?)?))
         })
     }
 }

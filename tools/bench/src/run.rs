@@ -18,6 +18,7 @@ use rdkafka::{Message, consumer::BaseConsumer};
 use serde::Serialize;
 
 use crate::{
+    checks::Checks,
     engine::{Engine, Usage},
     expect::{Expectation, Seen, Window},
     kafka::{self, Broker, Feed},
@@ -158,6 +159,8 @@ pub(crate) struct Setup {
     pub name: String,
     /// Runs made so far, to name the next one.
     pub runs: std::cell::Cell<u32>,
+    /// The checks of every field.
+    pub checks: Checks,
 }
 
 /// The topics of one run.
@@ -237,6 +240,16 @@ impl Observer {
             .and_then(|name| name.strip_prefix('p'))
             .and_then(|name| name.parse().ok())
             .context("a result of an unknown pipeline")?;
+        // Only `null_ratio` is compared with what was sent. The others have to have judged the
+        // values they read: a window they could not judge would say little about their cost.
+        let kind = result["check"]["kind"].as_str().unwrap_or_default();
+        if kind != "null_ratio" {
+            ensure!(
+                result["status"] == "passed",
+                "the run is void: {kind} did not pass on generated records: {result}"
+            );
+            return Ok(());
+        }
         let field = self
             .fields
             .iter()
@@ -349,11 +362,12 @@ impl Setup {
                    targets:\n",
                 topics.results
             )?;
-            for field in (0..load.fields).map(field_name) {
+            for (number, field) in (0..load.fields).map(|number| (number, field_name(number))) {
                 writeln!(
                     yaml,
                     "  - {{ field: {field}, extract: {{ mode: json_root, rule: $.payload.{field} }}, \
-                     checks: [{{ kind: null_ratio, config: {{ max_null_ratio: 0.1 }} }}] }}"
+                     checks: {} }}",
+                    self.checks.yaml(number)
                 )?;
             }
         }

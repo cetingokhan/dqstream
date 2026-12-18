@@ -206,6 +206,15 @@ scenario; it takes hours.
 ./dqdev bench -- scenario sustainable windows --runs 5 --report target/results.json
 ```
 
+The checks on each field are `null_ratio` unless `--checks` says otherwise. `core` measures
+`null_ratio` alone, then with each other check added, then with all of them; the end to end
+scenarios take `--checks all` (or one check) to put the others on every field they read:
+
+```bash
+./dqdev bench -- core
+./dqdev bench -- scenario reference --checks all --runs 5 --report target/checks-all.json
+```
+
 Memory is the peak resident set of the `dqstream` process (`VmHWM`). The scenarios are listed in
 the [design](design/benchmarking.md#scenarios).
 

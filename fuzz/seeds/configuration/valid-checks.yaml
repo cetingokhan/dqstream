@@ -1,0 +1,15 @@
+version: 1
+pipelines:
+  - name: texts
+    source: { kind: file, path: orders.ndjson }
+    sinks: [{ kind: file, path: results.ndjson }]
+    processing: { window_size: 100 }
+    targets:
+      - field: code
+        extract: { mode: json_root, rule: $.code }
+        checks:
+          - { kind: text_pattern, config: { pattern: "[A-Z]{2}-[0-9]{4}", min_length: 7, max_length: 7, max_invalid_ratio: 0.01 } }
+      - field: amount
+        extract: { mode: json_root, rule: $.amount }
+        checks:
+          - { kind: numeric_statistics, config: { minimum_lower: 0, mean_upper: 100, standard_deviation_upper: 50 } }
