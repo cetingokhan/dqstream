@@ -449,10 +449,18 @@ mod tests {
         client.set("topic.metadata.propagation.max.ms", "0");
         let output = output(&cluster, client);
         let message = [("k".to_string(), b"v".to_vec())];
-        // Until the client has learned that the topic is not there.
         output.send(&message).await.expect_err("no such topic");
-        let record = FutureRecord::to("results").key("k").payload("v");
-        assert!(output.producer.send_result(record).is_err(), "no receipt");
+        // Until the client has learned that the topic is not there, which it does in its own
+        // time: it queues the message and a receipt will come.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let record = FutureRecord::to("results").key("k").payload("v");
+            if output.producer.send_result(record).is_err() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "the client never gave up");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
         output.absence.clear();
 
         output.send(&message).await.expect_err("no such topic");

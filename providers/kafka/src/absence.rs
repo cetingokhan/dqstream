@@ -6,7 +6,9 @@
 //! Brokers can say that they do not know a topic although it is there: it was just created, or
 //! its metadata has not reached every broker yet. One such report is only noted. The brokers are
 //! asked [`ASK_AGAIN_AFTER`] later, and the topic is gone if they do not know it then and still
-//! do not [`CONFIRM_AFTER`] after that.
+//! do not [`CONFIRM_AFTER`] after that. Answers that are further apart than
+//! [`CONFIRM_AFTER`] plus [`ASK_AGAIN_AFTER`] do not confirm each other: the asking in between
+//! failed, and nothing is known about what the brokers said meanwhile.
 
 use std::{
     sync::{
@@ -75,8 +77,11 @@ pub(crate) fn ask<C: ClientContext>(client: &Client<C>, topic: &str) -> KafkaRes
 struct Doubt {
     /// When to ask them next.
     ask_at: Instant,
-    /// When they first answered that they do not know it.
+    /// When they first answered that they do not know it, in the run of answers that confirm each
+    /// other.
     unknown_since: Option<Instant>,
+    /// When they last answered that they do not know it.
+    unknown_last: Option<Instant>,
 }
 
 impl Doubt {
@@ -89,6 +94,7 @@ impl Doubt {
         Self {
             ask_at,
             unknown_since: None,
+            unknown_last: None,
         }
     }
 }
@@ -112,17 +118,22 @@ impl Absence {
     /// * `error` - what the Kafka client reported.
     pub(crate) fn note(&self, error: &KafkaError) {
         if error.rdkafka_error_code().is_some_and(is_unknown) {
-            self.doubt()
-                .get_or_insert_with(|| Doubt::new(Instant::now() + ASK_AGAIN_AFTER));
+            let mut doubt = self.doubt();
+            doubt.get_or_insert_with(|| Doubt::new(Instant::now() + ASK_AGAIN_AFTER));
+            // Stored while the lock is held, so that the flag and the doubt cannot disagree.
             self.doubted.store(true, Ordering::Release);
+            drop(doubt);
         }
     }
 
     /// Forgets the doubt, because the topic was seen to be there.
     pub(crate) fn clear(&self) {
         if self.doubted.load(Ordering::Acquire) {
-            *self.doubt() = None;
+            let mut doubt = self.doubt();
+            *doubt = None;
+            // Stored while the lock is held, so that the flag and the doubt cannot disagree.
             self.doubted.store(false, Ordering::Release);
+            drop(doubt);
         }
     }
 
@@ -204,6 +215,10 @@ impl Absence {
 
     /// Takes an answer that the topic is not known.
     ///
+    /// Two answers confirm each other only if they are at most [`CONFIRM_AFTER`] plus
+    /// [`ASK_AGAIN_AFTER`] apart, which is as long as the asking takes if one asking fails. If the
+    /// last answer is older, the run starts again with this one.
+    ///
     /// # Arguments
     ///
     /// * `topic` - the topic asked about.
@@ -213,9 +228,17 @@ impl Absence {
     ///
     /// Returns [`Error::Permanent`] if they said the same [`CONFIRM_AFTER`] ago or longer.
     fn unknown(&self, topic: &str, now: Instant) -> Result<(), Error> {
-        let mut doubt = self.doubt();
-        let doubt = doubt.get_or_insert_with(|| Doubt::new(now));
+        let mut guard = self.doubt();
+        let doubt = guard.get_or_insert_with(|| Doubt::new(now));
+        // Stored while the lock is held, so that the flag and the doubt cannot disagree.
         self.doubted.store(true, Ordering::Release);
+        if doubt
+            .unknown_last
+            .is_some_and(|last| now.duration_since(last) > CONFIRM_AFTER + ASK_AGAIN_AFTER)
+        {
+            doubt.unknown_since = None;
+        }
+        doubt.unknown_last = Some(now);
         let since = *doubt.unknown_since.get_or_insert(now);
         if now.duration_since(since) >= CONFIRM_AFTER {
             return Err(Error::Permanent(format!(
@@ -282,6 +305,37 @@ mod tests {
             };
             assert!(message.contains("topic 'orders' is gone"), "{message}");
         }
+    }
+
+    #[test]
+    fn an_answer_after_a_failed_asking_does_not_confirm_the_one_before() {
+        let absence = Absence::default();
+        let first = Instant::now();
+        let weigh = |answer: &_, at| absence.weigh("orders", answer, at);
+        let unknown = Ok(Some(Code::UnknownTopic));
+        let silence = Err(KafkaError::MetadataFetch(Code::BrokerTransportFailure));
+
+        weigh(&unknown, first).expect("one answer");
+        // The asking after it fails, and the next one is a whole interval later.
+        weigh(&silence, first + CONFIRM_AFTER).expect("no verdict");
+        let again = first + CONFIRM_AFTER + ASK_AGAIN_AFTER + Duration::from_secs(1);
+        weigh(&unknown, again).expect("the first answer is too old to count");
+
+        let outcome = weigh(&unknown, again + CONFIRM_AFTER);
+        assert!(matches!(outcome, Err(Error::Permanent(_))), "{outcome:?}");
+    }
+
+    #[test]
+    fn answers_within_the_asking_interval_still_confirm_each_other() {
+        let absence = Absence::default();
+        let first = Instant::now();
+        let unknown = Ok(Some(Code::UnknownTopic));
+        absence
+            .weigh("orders", &unknown, first)
+            .expect("one answer");
+        // The longest gap that still counts: one failed asking in between.
+        let outcome = absence.weigh("orders", &unknown, first + CONFIRM_AFTER + ASK_AGAIN_AFTER);
+        assert!(matches!(outcome, Err(Error::Permanent(_))), "{outcome:?}");
     }
 
     #[test]
