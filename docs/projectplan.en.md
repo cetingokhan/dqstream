@@ -2,7 +2,9 @@
 
 ## 1. Vision
 
-DQStream is an open source, memory-efficient data quality and drift monitor that attaches to an existing Kafka topic without any change to producers or consumers.
+DQStream is an open source, memory-efficient data quality and drift monitor that attaches to an existing data stream without any change to producers or consumers.
+
+It is not tied to one broker. The core knows windows, positions and checks, and no external system; every stream system is a provider that is compiled in. Kafka is the first provider, Apache Iggy is planned, and any stream that can be read again from a known position can follow, one provider crate each.
 
 It is written in Rust, and bounded memory use is a feature we **measure and publish**, not a property we assume.
 
@@ -17,7 +19,7 @@ Data and platform engineers whose messages are individually valid but drift over
 1. **Trustworthy results.** The same input gives the same result, including after a restart.
 2. **Bounded memory.** Memory does not grow with window size or throughput.
 3. **First result in 10 minutes.** One binary or container, clear errors, generated configuration.
-4. **Easy to contribute to.** Adding a check touches one crate and needs no knowledge of Kafka.
+4. **Easy to contribute to.** Adding a check touches one crate and needs no knowledge of any broker.
 5. **Exemplary Rust.** The code should be worth reading: no `unsafe`, no `unwrap` outside tests,
    `clippy::pedantic` with warnings as errors, typed errors, borrowing instead of copying,
    backpressure through bounded queues, and claims about speed backed by benchmarks.
@@ -64,9 +66,9 @@ Data and platform engineers whose messages are individually valid but drift over
 |---|---|
 | A check fails | Publish the result, continue |
 | Malformed message | Count and report it, continue |
-| Transient Kafka error | Retry with backoff |
+| Transient source or output error, such as a broker that is down | Retry with backoff |
 | Results cannot be published | Pause consumption, keep retrying, commit nothing |
-| Permanent error (authentication, authorization, a topic that is gone) | Stop that pipeline and log it |
+| Permanent error (authentication, authorization, a topic or stream that is gone) | Stop that pipeline and log it |
 | No pipeline left running | Exit with a non-zero code, so the supervisor can restart or alert |
 | Invalid configuration | Refuse to start |
 
@@ -149,7 +151,8 @@ Measured on 2026-12-17, see [benchmarks](benchmarks.md).
 - [x] Several outputs per pipeline, notifier interface ([#28](https://github.com/cetingokhan/dqstream/issues/28))
 - [ ] HTTP output and notifier, so a separate container can receive results and alerts ([#29](https://github.com/cetingokhan/dqstream/issues/29))
 - [x] Provider conformance tests ([#27](https://github.com/cetingokhan/dqstream/issues/27))
-- [ ] Replace the deprecated `serde_yaml`, now `yaml_serde` until the unsafe-free comparison is done ([#25](https://github.com/cetingokhan/dqstream/issues/25))
+- [x] Replace the deprecated `serde_yaml` with `yaml_serde` ([#25](https://github.com/cetingokhan/dqstream/issues/25))
+- [ ] Read the pipeline file with `oneyaml`, so the YAML path has no `unsafe` code ([#135](https://github.com/cetingokhan/dqstream/issues/135))
 - [ ] A configurable memory budget, and a memory regression check in CI ([#41](https://github.com/cetingokhan/dqstream/issues/41))
 
 ### M3 - Checks and drift
