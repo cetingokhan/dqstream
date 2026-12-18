@@ -309,6 +309,101 @@ mod tests {
         check.finish()
     }
 
+    /// The statistics of `values`, computed naively in two passes.
+    fn naive(values: &[f64]) -> (f64, f64, f64, f64, f64) {
+        let count = f64::from(u32::try_from(values.len()).expect("a short window"));
+        let sum: f64 = values.iter().sum();
+        let mean = sum / count;
+        let variance = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / count;
+        let minimum = values.iter().copied().fold(f64::INFINITY, f64::min);
+        let maximum = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        (minimum, maximum, mean, sum, variance.sqrt())
+    }
+
+    /// Whether a window of `values` passes with these limits.
+    fn passes(settings: &NumericStatisticsSettings, values: &[f64]) -> bool {
+        let mut check = NumericStatistics::new(settings).expect("valid settings");
+        let numbers: Vec<_> = values.iter().map(|v| Value::Number(*v)).collect();
+        window(&mut check, &numbers).status == Status::Passed
+    }
+
+    #[test]
+    fn numeric_statistics_starts_from_the_first_value_not_from_zero() {
+        let mut settings = no_limits();
+        settings.minimum_lower = Some(5.0);
+        settings.maximum_upper = Some(6.0);
+        assert!(passes(&settings, &[5.0, 6.0]));
+        // Only negative values, which a start from zero would hide.
+        settings.minimum_lower = Some(-9.0);
+        settings.maximum_upper = Some(-5.0);
+        assert!(passes(&settings, &[-9.0, -7.0, -5.0]));
+        assert!(!passes(&settings, &[-9.0, -7.0, -4.0]));
+    }
+
+    #[test]
+    fn numeric_statistics_gets_the_mean_and_deviation_of_many_values() {
+        // Mean 5 and population standard deviation 2.
+        let values = [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0];
+        let mut settings = no_limits();
+        settings.mean_lower = Some(5.0);
+        settings.mean_upper = Some(5.0);
+        settings.standard_deviation_lower = Some(2.0);
+        settings.standard_deviation_upper = Some(2.0);
+        settings.sum_lower = Some(40.0);
+        settings.sum_upper = Some(40.0);
+        assert!(passes(&settings, &values));
+        settings.standard_deviation_upper = Some(1.99);
+        settings.standard_deviation_lower = Some(1.0);
+        assert!(!passes(&settings, &values));
+    }
+
+    #[test]
+    fn numeric_statistics_is_clean_again_after_a_window_it_could_not_judge() {
+        let mut settings = no_limits();
+        settings.maximum_upper = Some(10.0);
+        let mut check = NumericStatistics::new(&settings).expect("valid settings");
+
+        let infinite = window(&mut check, &[Value::Number(f64::INFINITY)]);
+        assert_eq!(infinite.status, Status::Error);
+        // Two values whose squared deviation does not fit in a number.
+        let overflow = window(&mut check, &[Value::Number(1e200), Value::Number(-1e200)]);
+        assert_eq!(overflow.status, Status::Error);
+        let next = window(&mut check, &[Value::Number(1.0), Value::Number(2.0)]);
+        assert_eq!(next.status, Status::Passed);
+    }
+
+    #[test]
+    fn numeric_statistics_agrees_with_a_two_pass_computation() {
+        // A fixed pseudo-random sequence around a large offset, where a naive running sum of
+        // squares would lose precision.
+        let mut state = 12_345_u64;
+        let values: Vec<f64> = (0..1000)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                1.0e6 + f64::from(u32::try_from(state >> 40).expect("24 bits")) / 1000.0
+            })
+            .collect();
+        let (minimum, maximum, mean, sum, deviation) = naive(&values);
+        let around = |value: f64| (Some(value - 1.0e-6), Some(value + 1.0e-6));
+        let mut settings = no_limits();
+        (settings.minimum_lower, settings.minimum_upper) = around(minimum);
+        (settings.maximum_lower, settings.maximum_upper) = around(maximum);
+        (settings.mean_lower, settings.mean_upper) = around(mean);
+        (settings.sum_lower, settings.sum_upper) = around(sum);
+        (
+            settings.standard_deviation_lower,
+            settings.standard_deviation_upper,
+        ) = around(deviation);
+        let mut check = NumericStatistics::new(&settings).expect("valid settings");
+        let numbers: Vec<_> = values.iter().map(|v| Value::Number(*v)).collect();
+
+        let outcome = window(&mut check, &numbers);
+
+        assert_eq!(outcome.status, Status::Passed, "{:?}", outcome.details);
+    }
+
     #[test]
     fn numeric_statistics_checks_all_window_statistics_at_inclusive_limits() {
         let settings = NumericStatisticsSettings {

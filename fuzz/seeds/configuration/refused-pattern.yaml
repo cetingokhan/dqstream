@@ -1,0 +1,11 @@
+version: 1
+pipelines:
+  - name: texts
+    source: { kind: file, path: orders.ndjson }
+    sinks: [{ kind: file, path: results.ndjson }]
+    processing: { window_size: 100 }
+    targets:
+      - field: code
+        extract: { mode: json_root, rule: $.code }
+        checks:
+          - { kind: text_pattern, config: { pattern: "a)|(b", max_invalid_ratio: 0.5 } }

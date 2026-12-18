@@ -2,8 +2,8 @@
 
 A memory-efficient **data quality and drift monitor for Kafka**, written in Rust.
 
-> **Status: early development.** Two checks work, `null_ratio` and `duplicate_ratio` on JSON
-> fields, per partition window, with results published to a Kafka topic. The
+> **Status: early development.** Four checks work, `null_ratio`, `duplicate_ratio`,
+> `text_pattern` and `numeric_statistics` on JSON fields, per partition window, with results published to a Kafka topic. The
 > [plan](docs/projectplan.en.md) ([Türkçe](docs/projectplan.tr.md)) describes where it is going.
 
 [Website](https://cetingokhan.github.io/dqstream/) ·
@@ -24,6 +24,8 @@ bounded, [measured and published](docs/benchmarks.md).
 | `json_root` field extraction, without building a document tree | Works |
 | `null_ratio` check over count, time and idle windows per partition | Works |
 | [`duplicate_ratio` check](providers/standard/docs/index.md#check-duplicate_ratio): repeated values within one window, in bounded memory | Works |
+| [`text_pattern` check](providers/standard/docs/index.md#check-text_pattern): text that breaks a regular expression or length bounds | Works |
+| [`numeric_statistics` check](providers/standard/docs/index.md#check-numeric_statistics): limits on the minimum, maximum, mean, sum and standard deviation of a window | Works |
 | Offsets committed only after results are published (at-least-once), tested by killing the process | Works |
 | [Rebalances](providers/kafka/docs/index.md#when-partitions-move): partitions that are taken away are dropped, and their next reader starts from the committed offset | Works, with the `range` and `roundrobin` assignments |
 | [TLS and SASL](providers/kafka/docs/index.md#tls-and-sasl) (PLAIN, SCRAM) for Kafka | Works; no Kerberos or OAuth |

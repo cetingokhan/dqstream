@@ -52,7 +52,9 @@ directory is loaded at start.
 Some checks judge single records: for [`null_ratio`](../providers/standard/docs/index.md#check-null_ratio),
 a record whose field is missing or `null`, and for
 [`duplicate_ratio`](../providers/standard/docs/index.md#check-duplicate_ratio), one whose value
-repeats an earlier one of its window. Their results count those records, as the
+repeats an earlier one of its window, and for
+[`text_pattern`](../providers/standard/docs/index.md#check-text_pattern), a text value that
+breaks the pattern or the length bounds. Their results count those records, as the
 [result contract](contracts.md#violations) describes. They name none of them unless the check is
 given a limit, which lists them by [position](glossary.md):
 

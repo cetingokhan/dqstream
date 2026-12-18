@@ -4,8 +4,20 @@
 //! The share of text values that do not match a pattern or length bounds.
 
 use dqstream_sdk::{Check, Error, Observation, Outcome, RecordVerdict, Severity, Status, Value};
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
 use serde::Deserialize;
+
+/// Largest compiled program of the expression, in bytes. A pattern that needs more is refused.
+const PROGRAM_LIMIT: usize = 2 * 1024 * 1024;
+
+/// Largest cache the matcher may grow while it scans values, in bytes.
+const CACHE_LIMIT: usize = 2 * 1024 * 1024;
+
+/// Deepest nesting of groups a pattern may have.
+const NESTING_LIMIT: u32 = 100;
+
+/// The most bytes one Unicode scalar value takes in UTF-8.
+const MOST_BYTES_PER_CHARACTER: usize = 4;
 
 /// Settings of a `kind: text_pattern` check.
 #[derive(Debug, Clone, Deserialize)]
@@ -66,12 +78,17 @@ impl TextPattern {
             ));
         }
 
+        let compile = |expression: &str| {
+            RegexBuilder::new(expression)
+                .size_limit(PROGRAM_LIMIT)
+                .dfa_size_limit(CACHE_LIMIT)
+                .nest_limit(NESTING_LIMIT)
+                .build()
+                .map_err(|error| Error::Config(format!("pattern could not be compiled: {error}")))
+        };
         // Alone first: a pattern such as `a)|(b` is only valid once it is wrapped in a group.
-        Regex::new(&settings.pattern)
-            .map_err(|error| Error::Config(format!("pattern could not be compiled: {error}")))?;
-        let expression = format!(r"\A(?:{})\z", settings.pattern);
-        let pattern = Regex::new(&expression)
-            .map_err(|error| Error::Config(format!("pattern could not be compiled: {error}")))?;
+        compile(&settings.pattern)?;
+        let pattern = compile(&format!(r"\A(?:{})\z", settings.pattern))?;
 
         Ok(Self {
             pattern,
@@ -84,6 +101,28 @@ impl TextPattern {
     }
 }
 
+impl TextPattern {
+    /// Whether the number of characters of `text` is outside the bounds. Characters are counted
+    /// only where the number of bytes does not decide it.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - the value.
+    fn length_out_of_bounds(&self, text: &str) -> bool {
+        let bytes = text.len();
+        // Every character takes from one to four bytes.
+        let too_short = |min: usize| {
+            bytes < min
+                || (bytes <= min.saturating_mul(MOST_BYTES_PER_CHARACTER)
+                    && text.chars().count() < min)
+        };
+        let too_long = |max: usize| {
+            bytes / MOST_BYTES_PER_CHARACTER > max || (bytes > max && text.chars().count() > max)
+        };
+        self.min_length.is_some_and(too_short) || self.max_length.is_some_and(too_long)
+    }
+}
+
 impl Check for TextPattern {
     fn observe(&mut self, observation: Observation<'_>) -> RecordVerdict {
         let Value::Text(text) = observation.value else {
@@ -91,13 +130,7 @@ impl Check for TextPattern {
         };
         self.seen += 1;
 
-        let length_out_of_bounds = if self.min_length.is_some() || self.max_length.is_some() {
-            let length = text.chars().count();
-            self.min_length.is_some_and(|min| length < min)
-                || self.max_length.is_some_and(|max| length > max)
-        } else {
-            false
-        };
+        let length_out_of_bounds = self.length_out_of_bounds(text);
         if length_out_of_bounds || !self.pattern.is_match(text) {
             self.invalid += 1;
             RecordVerdict::Violation
@@ -238,6 +271,90 @@ mod tests {
             (second.status, second.observed),
             (Status::Failed, Some(0.75))
         );
+    }
+
+    #[test]
+    fn text_pattern_decides_length_from_bytes_only_where_they_say_enough() {
+        // Two bytes a character: the byte length alone is neither too short nor too long.
+        let mut check = check(".*", Some(3), Some(4), 1.0);
+        let values = [
+            "éé",
+            "ééé",
+            "éééé",
+            "ééééé",
+            "",
+            "abc",
+            "abcde",
+            "日日日日日日日日日日",
+        ];
+        let values: Vec<_> = values.iter().map(|text| Value::Text(text)).collect();
+        let (_, violations) = window(&mut check, &values);
+        // Too short: "éé", "" ; too long: "ééééé", "abcde", the ten characters.
+        assert_eq!(violations, [0, 3, 4, 6, 7]);
+    }
+
+    #[test]
+    fn text_pattern_matches_the_whole_value_whatever_the_alternatives() {
+        let mut check = check("ab|cd", None, None, 1.0);
+        let values = ["ab", "cd", "abx", "xcd", "abcd", ""];
+        let values: Vec<_> = values.into_iter().map(Value::Text).collect();
+        let (_, violations) = window(&mut check, &values);
+        assert_eq!(violations, [2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn text_pattern_takes_one_length_bound_alone_and_the_flags_of_the_expression() {
+        let texts = |check: &mut TextPattern, texts: &[&'static str]| {
+            let values: Vec<_> = texts.iter().copied().map(Value::Text).collect();
+            window(check, &values).1
+        };
+        assert_eq!(
+            texts(&mut check(".*", Some(2), None, 1.0), &["a", "ab", "abc"]),
+            [0]
+        );
+        assert_eq!(
+            texts(&mut check(".*", None, Some(2), 1.0), &["a", "ab", "abc"]),
+            [2]
+        );
+        // A line break needs `(?s)`, and `(?i)` ignores case.
+        assert_eq!(texts(&mut check(".*", None, None, 1.0), &["a\nb"]), [0]);
+        assert_eq!(
+            texts(&mut check("(?s).*", None, None, 1.0), &["a\nb"]),
+            [] as [u128; 0]
+        );
+        assert_eq!(
+            texts(&mut check("(?i)ok", None, None, 1.0), &["OK", "oK", "no"]),
+            [2]
+        );
+    }
+
+    #[test]
+    fn text_pattern_does_not_depend_on_the_order_of_values() {
+        let values = ["AB-12", "AB-1", "ab-12", "CD-34", "x", "AB-123456"];
+        let ratio = |texts: Vec<&str>| {
+            let mut check = check("[A-Z]{2}-[0-9]{2}", Some(5), Some(5), 1.0);
+            let values: Vec<_> = texts.into_iter().map(Value::Text).collect();
+            window(&mut check, &values).0.observed
+        };
+        let mut reversed = values.to_vec();
+        reversed.reverse();
+        assert_eq!(ratio(values.to_vec()), ratio(reversed));
+    }
+
+    #[test]
+    fn text_pattern_refuses_a_pattern_that_needs_too_much_memory() {
+        for pattern in [r"\w{1000}", r"(\p{L}{100}){100}", &"(".repeat(200)] {
+            let settings = TextPatternSettings {
+                pattern: pattern.to_string(),
+                min_length: None,
+                max_length: None,
+                max_invalid_ratio: 0.5,
+            };
+            assert!(
+                matches!(TextPattern::new(&settings), Err(Error::Config(_))),
+                "{pattern}"
+            );
+        }
     }
 
     #[test]

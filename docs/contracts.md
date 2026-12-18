@@ -41,8 +41,9 @@ A result never contains record payloads, and contains field values only if the p
 ### Violations
 
 Some checks judge single records as well as the window: for `null_ratio`, a record whose field is
-missing or `null` breaks the rule, and for `duplicate_ratio` one whose value repeats an earlier
-one of its window. Their results say how many records did, whatever the `status`
+missing or `null` breaks the rule, for `duplicate_ratio` one whose value repeats an earlier
+one of its window, and for `text_pattern` a text value that breaks the pattern or the length
+bounds. Their results say how many records did, whatever the `status`
 of the window, and name them if the pipeline file
 [sets a limit](running.md#records-that-break-a-rule).
 

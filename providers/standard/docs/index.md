@@ -173,7 +173,7 @@ checks:
 
 | Key | Required | Meaning |
 |---|---|---|
-| `pattern` | yes | A Rust regular expression that must match the whole text value. It is compiled once when the check is built |
+| `pattern` | yes | A Rust regular expression that must match the whole text value. It is compiled once when the check is built. `.` does not match a line break unless the expression says `(?s)`; with `(?x)`, end a comment with a line break, or the group that holds the expression is not closed |
 | `min_length` | no | The inclusive minimum length in Unicode scalar values |
 | `max_length` | no | The inclusive maximum length in Unicode scalar values |
 | `max_invalid_ratio` | yes | The largest share of checked text values that may violate the pattern or length bounds, from 0 to 1 |
@@ -185,10 +185,12 @@ invalid text values divided by all text values. If the window has no text value,
 status. The engine counts those records and names them only if `violations.max_records` is set;
 see [records that break a rule](../../../docs/running.md#records-that-break-a-rule).
 
-Length is counted in Unicode scalar values, not UTF-8 bytes or grapheme clusters. The compiled
-regular expression does not use backtracking, so matching and optional length counting take time
-linear in the text length for a fixed expression. The check borrows the text and keeps only two
-counters for the window.
+Length is counted in Unicode scalar values, not UTF-8 bytes or grapheme clusters. The expression
+is matched without backtracking, so matching takes time linear in the length of the value for a
+fixed expression. The check borrows the text and keeps two counters for the window, and the
+matcher a cache of at most 2 MiB. An expression that needs a compiled program of more than
+2 MiB, or groups nested deeper than 100 levels, is refused when the check is built. Only the
+regular expression's own guarantee is claimed here; no benchmark of this check exists yet.
 
 | Status | Severity | When |
 |---|---|---|
@@ -229,14 +231,18 @@ checks:
 At least one limit must be set. Each lower and upper limit must be finite, and a lower limit must
 not exceed its corresponding upper limit. Standard deviation limits cannot be negative. Missing,
 null, non-numeric and composite values are ignored; malformed records never reach the check and
-remain counted in `records.malformed`. A window with no numeric value, or statistics that cannot
-be represented as finite numbers, has status `error`.
+remain counted in `records.malformed`. A window with no numeric value has status `error`. So has
+a window in which a value, or a sum or deviation computed from values, is too large to be a finite
+number, even if no limit is set for that statistic: one such value leaves no statistic of that window to judge, and nothing is reported for
+the other records of it.
 
-The result's `details` contains `count` and `outside_limits`, the names of statistics outside
-their configured limits; it does not include calculated field values. `observed` and `threshold`
+The result of a `passed` or `failed` window has `details` with `count` and `outside_limits`, the
+names of statistics outside their configured limits; it does not include calculated field values,
+so it says which limit is crossed and not by how much. An `error` result has no details. `observed` and `threshold`
 are null because there is more than one statistic and limit. Every configured limit is inclusive.
-Mean and population standard deviation are updated with Welford's method; the check keeps a
-constant amount of memory per window.
+Mean and population standard deviation are updated with Welford's method, and the mean is
+compared as it is kept, so it can differ from the sum divided by the count in its last digit; the check keeps a
+fixed number of counters per window, whatever its size.
 
 | Status | Severity | When |
 |---|---|---|

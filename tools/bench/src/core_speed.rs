@@ -11,7 +11,10 @@ use dqstream_provider_standard::StandardProvider;
 use dqstream_sdk::{Provider, Record, RecordHandler, Registry, Settings};
 use serde_json::{Value, json};
 
-use crate::records::{RECORD_BYTES, Records, field_name};
+use crate::{
+    checks::{Checks, EXTRA},
+    records::{RECORD_BYTES, Records, field_name},
+};
 
 /// Checked fields of each record.
 const FIELDS: usize = 5;
@@ -21,12 +24,55 @@ const RECORDS: u32 = 3_000_000;
 /// Runs, of which the median is reported.
 const RUNS: usize = 5;
 
-/// Measures extraction and checks, and prints the time per record.
+/// Measures extraction and checks, and prints the time per record: with `null_ratio` alone,
+/// with each other check added to it, and with all of them.
 pub(crate) fn run() -> Result<Value> {
+    println!(
+        "core: {RECORD_BYTES} B records, {FIELDS} fields, window 1000, one thread, median of {RUNS} runs"
+    );
+    let baseline = measure(Checks::NULL_RATIO)?;
+    let mut with = serde_json::Map::new();
+    for set in EXTRA
+        .iter()
+        .filter_map(|kind| Checks::with(kind))
+        .chain([Checks::ALL])
+    {
+        let nanos = measure(set)?;
+        println!(
+            "    {:+.0} ns per record more than null_ratio alone",
+            nanos[RUNS / 2] - baseline[RUNS / 2]
+        );
+        with.insert(set.name(), figures(&nanos));
+    }
+    Ok(json!({
+        "nanoseconds_per_record": figures(&baseline),
+        "with": with,
+    }))
+}
+
+/// The median and the range of the sorted times of the runs.
+///
+/// # Arguments
+///
+/// * `nanos` - nanoseconds per record of each run, sorted.
+fn figures(nanos: &[f64]) -> Value {
+    json!({ "median": nanos[RUNS / 2], "low": nanos[0], "high": nanos[RUNS - 1] })
+}
+
+/// Runs the records through a processor with these checks, several times.
+///
+/// # Arguments
+///
+/// * `checks` - the checks of every field.
+///
+/// # Returns
+///
+/// The nanoseconds per record of each run, sorted.
+fn measure(checks: Checks) -> Result<Vec<f64>> {
     let records = Records::new(FIELDS);
     let mut nanos = Vec::with_capacity(RUNS);
     for _ in 0..RUNS {
-        let mut processor = processor()?;
+        let mut processor = processor(checks)?;
         let mut windows = 0;
         let start = Instant::now();
         for number in 0..RECORDS {
@@ -47,43 +93,49 @@ pub(crate) fn run() -> Result<Value> {
         );
     }
     nanos.sort_by(f64::total_cmp);
-    let median = nanos[RUNS / 2];
     println!(
-        "core: {RECORD_BYTES} B records, {FIELDS} fields, window 1000, one thread, median of {RUNS} runs"
-    );
-    println!(
-        "  {median:.0} ns per record, {:.0} records per second (runs: {:.0} to {:.0} ns)",
-        1e9 / median,
+        "  {}: {:.0} ns per record, {:.0} records per second (runs: {:.0} to {:.0} ns)",
+        checks.name(),
+        nanos[RUNS / 2],
+        1e9 / nanos[RUNS / 2],
         nanos[0],
         nanos[RUNS - 1]
     );
-    Ok(json!({
-        "nanoseconds_per_record": { "median": median, "low": nanos[0], "high": nanos[RUNS - 1] },
-    }))
+    Ok(nanos)
 }
 
-/// A processor with a `null_ratio` check on each field, as the engine would build it.
-fn processor() -> Result<Processor> {
+/// A processor with the checks of `checks` on each field, as the engine would build it.
+///
+/// # Arguments
+///
+/// * `checks` - the checks of every field.
+fn processor(checks: Checks) -> Result<Processor> {
     let mut registry = Registry::default();
     StandardProvider.register(&mut registry)?;
     let registry = Arc::new(registry);
     let targets = (0..FIELDS)
-        .map(field_name)
-        .map(|field| {
-            let registry = Arc::clone(&registry);
+        .map(|number| {
+            let field = field_name(number);
+            let specs = checks
+                .of(number)
+                .into_iter()
+                .map(|(kind, config)| {
+                    let registry = Arc::clone(&registry);
+                    CheckSpec {
+                        name: kind.into(),
+                        kind: kind.into(),
+                        violations: ViolationSettings::default(),
+                        alert_after: None,
+                        build: Box::new(move || {
+                            registry.create_check(kind, &Settings::new(config.clone()))
+                        }),
+                    }
+                })
+                .collect();
             TargetSpec {
                 path: format!("$.payload.{field}"),
                 field,
-                checks: vec![CheckSpec {
-                    name: "null_ratio".into(),
-                    kind: "null_ratio".into(),
-                    violations: ViolationSettings::default(),
-                    alert_after: None,
-                    build: Box::new(move || {
-                        let settings = serde_json::json!({ "max_null_ratio": 0.1 });
-                        registry.create_check("null_ratio", &Settings::new(settings))
-                    }),
-                }],
+                checks: specs,
             }
         })
         .collect();

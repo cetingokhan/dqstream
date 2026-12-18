@@ -4,6 +4,7 @@
 //! Benchmarks of `dqstream`: a driver that generates records, checks every result and measures
 //! from outside. Run with `cargo xtask bench`; see `docs/benchmarks.md`.
 
+mod checks;
 mod core_speed;
 mod engine;
 mod expect;
@@ -25,17 +26,21 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
-use crate::{kafka::Broker, run::Setup, scenario::Options};
+use crate::{checks::Checks, kafka::Broker, run::Setup, scenario::Options};
 
 /// Printed for arguments that are not understood.
 const USAGE: &str = "usage: cargo xtask bench [-- <command>]
 
   (none)     core, then the reference and catch-up scenarios
-  core       time per record of extraction and checks, without Kafka
-  scenario <name>... [--runs <n>] [--rate <records/s>] [--report <file>] [--commit <hash>]
+  core       time per record of extraction and checks, without Kafka: null_ratio alone, with
+             each other check added to it, and with all of them
+  scenario <name>... [--runs <n>] [--rate <records/s>] [--checks <set>] [--report <file>]
+             [--commit <hash>]
              measure the dqstream binary against the Kafka at KAFKA_BOOTSTRAP_SERVERS
              (default localhost:9092); names: core, all, smoke, reference, soak, catch-up,
-             sustainable, windows, skew, fluctuating, overload, dense, scaling";
+             sustainable, windows, skew, fluctuating, overload, dense, scaling
+             --checks: null_ratio (default), all, or null_ratio plus one of duplicate_ratio,
+             text_pattern, numeric_statistics, on every field the check reads";
 
 /// What the command line asks for.
 #[derive(Debug, Default)]
@@ -44,6 +49,8 @@ struct Request {
     scenarios: Vec<String>,
     /// How they run.
     options: Options,
+    /// The checks of every field in the scenarios.
+    checks: Checks,
     /// Where the figures are written as JSON.
     report: Option<PathBuf>,
     /// Commit that is measured, noted in the report.
@@ -72,6 +79,7 @@ fn parse(args: &[String]) -> Option<Request> {
         match arg.as_str() {
             "--runs" => request.options.runs = args.next()?.parse().ok()?,
             "--rate" => request.options.rate = Some(args.next()?.parse().ok()?),
+            "--checks" => request.checks = Checks::parse(args.next()?)?,
             "--report" => request.report = Some(args.next()?.into()),
             "--commit" => request.commit = Some(args.next()?.clone()),
             "all" => {
@@ -120,7 +128,11 @@ fn machine() -> Value {
 }
 
 /// The broker, the engine next to this program and a folder to run it in.
-fn setup() -> Result<Setup> {
+///
+/// # Arguments
+///
+/// * `checks` - the checks of every field.
+fn setup(checks: Checks) -> Result<Setup> {
     let address =
         std::env::var("KAFKA_BOOTSTRAP_SERVERS").unwrap_or_else(|_| "localhost:9092".into());
     let engine = std::env::current_exe()?.with_file_name("dqstream");
@@ -138,6 +150,7 @@ fn setup() -> Result<Setup> {
         directory,
         name: format!("bench-{stamp}"),
         runs: Cell::new(0),
+        checks,
     })
 }
 
@@ -151,6 +164,7 @@ fn measure(request: Request) -> Result<()> {
     let Request {
         scenarios,
         mut options,
+        checks,
         report,
         commit,
     } = request;
@@ -159,6 +173,7 @@ fn measure(request: Request) -> Result<()> {
         "commit": commit,
         "machine": machine(),
         "runs_per_headline_figure": options.runs,
+        "checks": checks.name(),
         "scenarios": {},
     });
     let mut started = None;
@@ -169,7 +184,7 @@ fn measure(request: Request) -> Result<()> {
             core_speed::run()
         } else {
             if started.is_none() {
-                started = Some(setup()?);
+                started = Some(setup(checks)?);
             }
             let setup = started.as_ref().context("no setup")?;
             scenario::run(setup, &name, &mut options)
@@ -211,7 +226,7 @@ fn write(file: &Path, document: &Value) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use super::{Checks, parse};
 
     fn line(text: &str) -> Vec<String> {
         text.split_whitespace().map(String::from).collect()
@@ -232,6 +247,15 @@ mod tests {
             (request.options.runs, request.options.rate),
             (5, Some(9000))
         );
+    }
+
+    #[test]
+    fn takes_the_checks_of_the_fields() {
+        let request = parse(&line("scenario reference --checks all")).expect("valid");
+        assert_eq!(request.checks, Checks::ALL);
+        let request = parse(&line("scenario reference")).expect("valid");
+        assert_eq!(request.checks, Checks::NULL_RATIO);
+        assert!(parse(&line("scenario reference --checks magic")).is_none());
     }
 
     #[test]
