@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, fmt};
 
 use serde::de::DeserializeOwned;
 
-use crate::{Check, Error, Notifier, Output, Source, Telemetry};
+use crate::{Check, Error, Output, Source};
 
 /// The settings of one configured component, as written by the user.
 #[derive(Clone, Default)]
@@ -46,7 +46,7 @@ impl Settings {
 /// Builds a component from its settings.
 pub type Factory<T> = Box<dyn Fn(&Settings) -> Result<Box<T>, Error> + Send + Sync>;
 
-/// A crate that adds sources, checks, outputs, notifiers or telemetry.
+/// A crate that adds sources, checks or outputs.
 pub trait Provider {
     /// Name shown in logs and errors.
     fn name(&self) -> &'static str;
@@ -182,8 +182,6 @@ extension_points! {
     sources: Source, add_source, create_source, "source";
     checks: Check, add_check, create_check, "check";
     outputs: Output, add_output, create_output, "output";
-    notifiers: Notifier, add_notifier, create_notifier, "notifier";
-    telemetry: Telemetry, add_telemetry, create_telemetry, "telemetry";
 }
 
 #[cfg(test)]

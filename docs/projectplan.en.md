@@ -25,7 +25,7 @@ Data and platform engineers whose messages are individually valid but drift over
 ## 4. Scope
 
 ### In v0.1
-- A provider SDK, so sources, checks, outputs, notifiers and telemetry can be added without changing the core ([design](design/providers.md)); providers are compiled in, never loaded at run time ([rule](standards.md#extension-model))
+- A provider SDK, so sources, checks and outputs can be added without changing the core; notifiers and telemetry join it when the engine uses them ([design](design/providers.md)); providers are compiled in, never loaded at run time ([rule](standards.md#extension-model))
 - Kafka provider: source and result output, JSON messages
 - Standard provider: built-in checks, file source and file output
 - TLS and SASL (PLAIN, SCRAM) for Kafka

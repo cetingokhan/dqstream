@@ -56,8 +56,8 @@ Positions of different lanes cannot be compared with each other.
 | Term | Meaning |
 |---|---|
 | Provider | A crate that adds components. It is compiled into the binary, never loaded at run time ([why](standards.md#extension-model)) |
-| Component | Something a provider adds: a source, a check, an output, a notifier or telemetry |
+| Component | Something a provider adds: a source, a check or an output |
 | Engine | The part that runs pipelines. It knows the interfaces, not the providers |
 | Stand by | What a source does while results cannot be published: stay connected without handing out records |
-| Notifier | An interface for sending alerts to people. **The engine does not use it yet** |
-| Telemetry, engine event | An interface for metrics about the engine. **The engine does not use it yet** |
+| Notifier | Planned: a way to send alerts to people. **Not in the SDK yet**; it arrives with [#28](https://github.com/cetingokhan/dqstream/issues/28) |
+| Telemetry, engine event | Planned: a way to observe the engine with metrics. **Not in the SDK yet**; it arrives with a later issue |

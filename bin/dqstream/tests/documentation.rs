@@ -144,8 +144,6 @@ fn accepted_keys(registry: &Registry, what: &str, kind: &str) -> Result<Vec<Stri
         "source" => registry.create_source(kind, &settings).err(),
         "check" => registry.create_check(kind, &settings).err(),
         "output" => registry.create_output(kind, &settings).err(),
-        "notifier" => registry.create_notifier(kind, &settings).err(),
-        "telemetry" => registry.create_telemetry(kind, &settings).err(),
         other => {
             return Err(format!(
                 "this test does not know the extension point {other}"

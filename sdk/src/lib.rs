@@ -16,7 +16,7 @@ mod source;
 
 pub use check::{Check, Observation, Outcome, RecordVerdict, Value};
 pub use error::Error;
-pub use output::{Alert, EngineEvent, Notifier, Output, Telemetry};
+pub use output::Output;
 pub use registry::{Factory, Provider, Registry, Settings};
 pub use result::{
     AlertState, CheckId, CheckResult, CloseReason, RESULT_SCHEMA_VERSION, Records, Severity,
