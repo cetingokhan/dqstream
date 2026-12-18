@@ -60,7 +60,12 @@ impl Engine {
 
     /// Waits for a line that contains `needle`, and returns it.
     fn wait_for(&self, needle: &str) -> String {
-        let deadline = Instant::now() + PATIENCE;
+        self.wait_up_to(PATIENCE, needle)
+    }
+
+    /// The same, for what takes its own time.
+    fn wait_up_to(&self, patience: Duration, needle: &str) -> String {
+        let deadline = Instant::now() + patience;
         let mut seen = Vec::new();
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -70,6 +75,24 @@ impl Engine {
                 Err(error) => panic!("no '{needle}' in the log ({error}):\n{}", seen.join("\n")),
             }
         }
+    }
+
+    /// Waits for the engine to give up on its own, and returns everything it logged.
+    fn failure(mut self, patience: Duration) -> String {
+        let deadline = Instant::now() + patience;
+        let mut seen = Vec::new();
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.log.recv_timeout(left) {
+                Ok(line) => seen.push(line),
+                // The output is closed, so the process has ended.
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(error) => panic!("still running ({error}):\n{}", seen.join("\n")),
+            }
+        }
+        let status = self.process.wait().expect("the engine exits");
+        assert!(!status.success(), "{status}");
+        seen.join("\n")
     }
 
     /// Sends `SIGTERM` and expects a clean exit.
@@ -475,5 +498,90 @@ fn the_open_window_of_a_partition_taken_away_is_not_closed_as_idle() {
         ],
         "{published:?}"
     );
+    let _ = fs::remove_dir_all(directory);
+}
+
+/// A pipeline that reads without authentication and writes to `results_topic` through `sink`,
+/// and the folder it is in.
+fn pipeline_into(topic: &str, sink: &str) -> std::path::PathBuf {
+    let brokers = brokers();
+    let pipelines = format!(
+        r#"
+version: 1
+pipelines:
+  - name: "sink"
+    source: {{ kind: kafka, connection: "{brokers}", topic: "{topic}", group_id: "{topic}" }}
+    sink: {sink}
+    processing: {{ window_size: 10 }}
+    targets:
+      - field: amount
+        extract: {{ mode: json_root, rule: $.payload.amount }}
+        checks:
+          - kind: null_ratio
+            config: {{ max_null_ratio: 0.5 }}
+"#
+    );
+    let directory = env::temp_dir().join(topic);
+    fs::create_dir_all(&directory).expect("a temporary directory");
+    fs::write(directory.join("pipelines.yaml"), pipelines).expect("the pipeline file");
+    directory
+}
+
+#[test]
+#[ignore = "needs Kafka: run with ./dqdev it"]
+fn stops_when_only_the_sink_cannot_authenticate() {
+    let topic = unique("it-sink-password");
+    produce(&topic, 0..10);
+    let secured = env::var("KAFKA_SECURE_BOOTSTRAP_SERVERS").expect("set by ./dqdev");
+    let ca_file = env::var("KAFKA_CA_FILE").expect("set by ./dqdev");
+    let directory = pipeline_into(
+        &topic,
+        &format!(
+            "{{ kind: kafka, connection: \"{secured}\", topic: \"{topic}-results\", security: \
+             {{ protocol: sasl_ssl, ca_file: {ca_file}, mechanism: SCRAM-SHA-512, \
+             username: dqstream, password: \"${{TEST_KAFKA_PASSWORD}}\" }} }}"
+        ),
+    );
+    let password = "not-the-password-4711";
+
+    let engine = Engine::start_with(&directory, &[("TEST_KAFKA_PASSWORD", password)]);
+    // Not at the first refusal: the client has to report it again, which takes about a minute.
+    let log = engine.failure(Duration::from_secs(300));
+
+    // The source read its records; the sink is what gave up, and says why.
+    assert!(log.contains("Window complete"), "{log}");
+    let stopping = log
+        .lines()
+        .find(|line| line.contains("Pipeline stopping"))
+        .expect("the pipeline says that it stops");
+    let expected = format!("cannot publish to topic '{topic}-results'");
+    assert!(stopping.contains(&expected), "{stopping}");
+    assert!(stopping.contains("Authentication"), "{stopping}");
+    assert!(!log.contains(password), "{log}");
+    let _ = fs::remove_dir_all(directory);
+}
+
+/// The result topic is made to be missing for good: Kafka refuses to create a topic whose name
+/// differs from another's only in `.` and `_`, so the producer keeps hearing that it does not
+/// know it.
+#[test]
+#[ignore = "needs Kafka: run with ./dqdev it"]
+fn stops_when_the_result_topic_is_not_there() {
+    let topic = unique("it-no-results");
+    produce(&topic, 0..10);
+    let results_topic = format!("{topic}_results");
+    two_partitions(&format!("{topic}.results"));
+    let brokers = brokers();
+    let directory = pipeline_into(
+        &topic,
+        &format!("{{ kind: kafka, connection: \"{brokers}\", topic: \"{results_topic}\" }}"),
+    );
+
+    let engine = Engine::start(&directory);
+    // The client gives a new topic half a minute, and the engine takes longer to be sure.
+    let line = engine.wait_up_to(Duration::from_secs(300), "Pipeline stopping");
+    let expected = format!("topic '{results_topic}' is gone");
+    assert!(line.contains(&expected), "{line}");
+    let _ = engine.failure(PATIENCE);
     let _ = fs::remove_dir_all(directory);
 }

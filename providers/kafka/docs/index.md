@@ -90,6 +90,30 @@ once for several sources and sinks, declare a
 The brokers' certificate has to name the host that is connected to. Use `PLAIN` only with
 `sasl_ssl`: otherwise the password crosses the network as it is.
 
+## When the pipeline stops
+
+Most errors are tried again. These stop the pipeline, with a message that names the topic:
+
+- **The source or the sink is refused:** authentication or authorization fails. The source stops
+  at the first failed authentication. The sink stops when authentication is refused twice, some
+  seconds apart, with no result delivered in between, so that one failure during a rolling restart
+  or a change of password does not stop it. The Kafka client reports a refusal that goes on only
+  about every 30 seconds: a wrong password stops the pipeline after one to two minutes of trying
+  to publish. A sink publishes nothing before its first window completes, so the pipeline runs
+  until then. A TLS connection that cannot be set up, for example because the brokers'
+  certificate is not trusted, is tried again. A client certificate that the brokers reject arrives
+  as a TLS error and is tried again too.
+- **The topic of the source or the sink is gone:** the brokers say that they do not know it. They
+  are asked again 30 seconds later, and once more 10 seconds after that, and both times still do
+  not. A topic that was just created, or whose leader is changing, is therefore not given up. The
+  Kafka client itself reports a deletion only after about 30 seconds, so a deleted topic stops the
+  pipeline about a minute and a half after it is deleted.
+
+A topic has to exist, then, within 40 seconds of the pipeline first needing it: a source needs
+its topic at the start, a sink when it has its first results. A broker that creates topics
+automatically (`auto.create.topics.enable`) creates a missing or deleted result topic again, with
+its default settings, and the pipeline goes on. It does not create a source topic for DQStream.
+
 ## Guarantees and limits
 
 - Offsets are committed only after their results are published, so delivery is at-least-once.
@@ -104,7 +128,8 @@ The brokers' certificate has to name the host that is connected to. Use `PLAIN` 
   the same `id`, or, for an `idle` window, two results whose offsets overlap. The same happens
   when an instance learns only afterwards that it had dropped out of the group.
 - The cooperative assignment and static membership are not supported.
-- An authorization or authentication failure stops the pipeline. Other errors are tried again.
+- A failed authentication or authorization, and a topic that is gone, [stop the
+  pipeline](#when-the-pipeline-stops).
 - Connections are plaintext unless `security` says otherwise. Kerberos and OAuth are not
   supported.
 - The source reads ahead at most 16 MiB.

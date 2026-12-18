@@ -10,7 +10,12 @@ use std::{sync::Arc, time::Duration};
 
 use dqstream_sdk::{BoxFuture, Error, Provider, Record, RecordHandler, Registry, Source};
 
-use crate::{KafkaOutput, Security, errors::classify, rebalance::Rebalances};
+use crate::{
+    KafkaOutput, Security,
+    absence::{Absence, ask},
+    errors::classify,
+    rebalance::Rebalances,
+};
 use rdkafka::{
     ClientConfig, Message, Offset, TopicPartitionList,
     consumer::{CommitMode, Consumer, StreamConsumer},
@@ -77,6 +82,8 @@ pub struct KafkaSource {
     subscribed: bool,
     /// Partitions were paused by [`Source::stand_by`] and have to be resumed.
     paused: bool,
+    /// Whether the brokers have said that they do not know the topic.
+    absence: Absence,
 }
 
 impl std::fmt::Debug for KafkaSource {
@@ -134,16 +141,34 @@ impl KafkaSource {
             topic: config.topic,
             subscribed: false,
             paused: false,
+            absence: Absence::default(),
         })
     }
 
-    /// An error of the consumer, saying whether it may pass.
+    /// An error of the consumer, saying whether it may pass. One about an unknown topic is
+    /// also noted, for [`KafkaSource::check_topic`].
     ///
     /// # Arguments
     ///
     /// * `error` - what the Kafka client reported.
     fn consume_error(&self, error: &rdkafka::error::KafkaError) -> Error {
+        self.absence.note(error);
         classify(&format!("Kafka error on topic '{}'", self.topic), error)
+    }
+
+    /// Asks the brokers whether the topic is still there, if there is a doubt and it is time.
+    /// The consumer reports a topic that was never there only once, so waiting for further
+    /// errors would not do.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Permanent`] if the topic is gone.
+    async fn check_topic(&self) -> Result<(), Error> {
+        let consumer = Arc::clone(&self.consumer);
+        let topic = self.topic.clone();
+        self.absence
+            .settle(&self.topic, move || ask(consumer.client(), &topic))
+            .await
     }
 
     /// Stops or restarts fetching on every partition this consumer has now.
@@ -234,6 +259,8 @@ impl KafkaSource {
     ) -> Result<(), Error> {
         self.report_revoked(|lanes| handler.revoked(lanes));
         let message = received.map_err(|e| self.consume_error(&e))?;
+        // A record arrived, so the topic is there.
+        self.absence.clear();
         let (Ok(lane), Ok(position)) = (
             u32::try_from(message.partition()),
             u128::try_from(message.offset()),
@@ -283,6 +310,7 @@ impl Source for KafkaSource {
             if self.paused {
                 self.set_paused(false)?;
             }
+            self.check_topic().await?;
             let mut count = 0;
             if let Ok(received) = tokio::time::timeout(POLL_TIMEOUT, self.consumer.recv()).await {
                 self.hand_over(received, handler)?;
@@ -340,12 +368,16 @@ impl Source for KafkaSource {
                     warn!(topic = %self.topic, error = %e, "Cannot pause");
                     self.paused = true;
                 }
+                if let Err(e) = self.check_topic().await {
+                    return e;
+                }
                 // Polling keeps the consumer in its group; paused partitions hand out nothing.
                 let received = tokio::time::timeout(STAND_BY_POLL, self.consumer.recv()).await;
                 self.report_revoked(&mut *revoked);
                 match received {
                     Err(_quiet) => {}
                     Ok(Ok(message)) => {
+                        self.absence.clear();
                         if let Err(e) = self.give_back(&message) {
                             return e;
                         }
@@ -365,13 +397,59 @@ impl Source for KafkaSource {
 
 #[cfg(test)]
 mod tests {
-    use dqstream_sdk::Source;
+    use std::time::{Duration, Instant};
+
+    use dqstream_sdk::{Record, RecordHandler, Source};
     use rdkafka::{
-        TopicPartitionList,
+        ClientConfig, TopicPartitionList,
         consumer::{Consumer, ConsumerContext, Rebalance},
+        error::KafkaError,
+        mocking::MockCluster,
+        producer::{BaseProducer, BaseRecord, Producer},
+        types::RDKafkaErrorCode,
     };
 
     use super::{KafkaSource, KafkaSourceConfig, Security};
+
+    /// Ignores what it is shown.
+    struct Ignore;
+
+    impl RecordHandler for Ignore {
+        fn record(&mut self, _: Record<'_>) {}
+
+        fn revoked(&mut self, _: &[u32]) {}
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_record_that_arrives_ends_the_doubt_about_the_topic() {
+        let cluster = MockCluster::new(1).expect("a mock broker");
+        cluster.create_topic("t", 1, 1).expect("a topic");
+        let producer: BaseProducer = ClientConfig::new()
+            .set("bootstrap.servers", cluster.bootstrap_servers())
+            .create()
+            .expect("a producer");
+        producer
+            .send(BaseRecord::<(), str>::to("t").payload("v"))
+            .expect("queued");
+        producer.flush(Duration::from_secs(30)).expect("delivered");
+        let mut source = KafkaSource::new(KafkaSourceConfig {
+            connection: cluster.bootstrap_servers(),
+            topic: "t".into(),
+            group_id: "g".into(),
+            security: Security::default(),
+        })
+        .expect("a consumer");
+        source.absence.note(&KafkaError::MessageConsumption(
+            RDKafkaErrorCode::UnknownTopicOrPartition,
+        ));
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while source.poll(1, &mut Ignore).await.expect("no error") == 0 {
+            assert!(Instant::now() < deadline, "no record");
+        }
+
+        assert!(!source.absence.is_doubted());
+    }
 
     #[tokio::test]
     async fn commits_nothing_of_a_partition_lost_and_not_yet_reported() {

@@ -66,7 +66,7 @@ Data and platform engineers whose messages are individually valid but drift over
 | Malformed message | Count and report it, continue |
 | Transient Kafka error | Retry with backoff |
 | Results cannot be published | Pause consumption, keep retrying, commit nothing |
-| Permanent error (authorization, deleted topic) | Stop that pipeline and log it |
+| Permanent error (authentication, authorization, a topic that is gone) | Stop that pipeline and log it |
 | No pipeline left running | Exit with a non-zero code, so the supervisor can restart or alert |
 | Invalid configuration | Refuse to start |
 

@@ -66,7 +66,7 @@ Mesajları tek tek geçerli olduğu halde zamanla bozulan (null oranı artan, da
 | Bozuk mesaj | Say ve raporla, devam et |
 | Geçici Kafka hatası | Bekleyerek yeniden dene |
 | Sonuçlar yayınlanamıyor | Okumayı duraklat, yeniden dene, hiçbir şey commit etme |
-| Kalıcı hata (yetki, silinmiş topic) | O pipeline'ı durdur ve logla |
+| Kalıcı hata (kimlik doğrulama, yetki, yok olan topic) | O pipeline'ı durdur ve logla |
 | Çalışan pipeline kalmadı | Sıfırdan farklı kodla çık; böylece süreci yöneten araç yeniden başlatır ya da uyarır |
 | Geçersiz konfigürasyon | Başlamayı reddet |
 
