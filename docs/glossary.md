@@ -6,10 +6,10 @@ Words that DQStream uses in a particular sense, in its configuration, its result
 
 | Term | Meaning |
 |---|---|
-| Pipeline | One configured route: a source, the fields to check, the window and a sink. Pipelines run independently of each other |
+| Pipeline | One configured route: a source, the fields to check, the window, one or more sinks and, if wanted, notifiers. Pipelines run independently of each other |
 | Source | Reads records from a stream, such as a Kafka topic or a file |
-| Connection | Settings declared once under `connections` and shared by the sources and sinks that name it with `connection_ref`. The Kafka setting `connection` is something else: the list of brokers |
-| Sink, output | Where results go. The pipeline file says `sink`; the code and the provider documentation call the component an output |
+| Connection | Settings declared once under `connections` and shared by the sources, sinks and notifiers that name it with `connection_ref`. The Kafka setting `connection` is something else: the list of brokers |
+| Sink, output | Where results go. The pipeline file lists them under `sinks`; the code and the provider documentation call the component an output |
 | Record | One message of the stream: its bytes, its lane, its position and, if the source has one, its time |
 | Stream | What a source reads, as results report it: the topic, or the file |
 | Lane | An ordered part of a stream that is read and checked on its own. In Kafka it is a **partition**; a file is a single lane |
@@ -59,5 +59,6 @@ Positions of different lanes cannot be compared with each other.
 | Component | Something a provider adds: a source, a check or an output |
 | Engine | The part that runs pipelines. It knows the interfaces, not the providers |
 | Stand by | What a source does while results cannot be published: stay connected without handing out records |
-| Notifier | Planned: a way to send alerts to people. **Not in the SDK yet**; it arrives with [#28](https://github.com/cetingokhan/dqstream/issues/28) |
+| Notifier | A way to send alerts to people: it is given the results of checks that alert, and is never waited for. Listed under `notifiers` in a pipeline |
+| Required sink | A sink the pipeline waits for. Listed under `sinks`; one that says `required: false` is optional and is fed from a queue, like a notifier |
 | Telemetry, engine event | Planned: a way to observe the engine with metrics. **Not in the SDK yet**; it arrives with a later issue |

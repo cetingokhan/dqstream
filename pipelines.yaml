@@ -6,10 +6,10 @@ pipelines:
       connection: "localhost:9092"
       topic: "orders"
       group_id: "dqstream-orders"
-    sink:
-      kind: kafka
-      connection: "localhost:9092"
-      topic: "dqstream-orders-results"
+    sinks:
+      - kind: kafka
+        connection: "localhost:9092"
+        topic: "dqstream-orders-results"
     processing:
       window_size: 1000
     targets:

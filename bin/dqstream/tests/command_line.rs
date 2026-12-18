@@ -37,7 +37,7 @@ version: 1
 pipelines:
   - name: "cli"
     source: {{ kind: file, path: orders.ndjson }}
-    sink: {sink}
+    sinks: [{sink}]
     processing: {{ window_size: 1 }}
     targets:
       - field: amount
@@ -117,7 +117,7 @@ fn says_which_variable_is_not_set() {
     assert!(!output.status.success());
     let error = text(&output.stderr);
     assert!(
-        error.contains("MISSING_VARIABLE is not set") && error.contains("Pipeline 'cli': sink"),
+        error.contains("MISSING_VARIABLE is not set") && error.contains("Pipeline 'cli': sinks[0]"),
         "{error}"
     );
 }

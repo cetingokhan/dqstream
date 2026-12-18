@@ -137,10 +137,41 @@ waits and commits nothing, as when results cannot be published.
 - It assumes a single instance. A second one reading the same consumer group counts only the
   partitions it reads.
 
+## Several sinks and notifiers
+
+`sinks` is a list, and a pipeline writes every result to each of its sinks. A sink is
+**required** unless it says `required: false`:
+
+```yaml
+sinks:
+  - { kind: file, path: results.ndjson }
+  - { kind: file, path: archive.ndjson, required: false }
+```
+
+Notifiers are listed the same way, under `notifiers`; no provider offers one yet.
+
+- A pipeline waits for its required sinks, and needs at least one. While one of them cannot store
+  the results, nothing is read and nothing is committed; only the sinks that have not stored them
+  yet are tried again, after a growing wait. Reading goes on when all have.
+- An optional sink and a notifier are never waited for. Each has a queue of 8 batches of
+  results, which hold violation records and their values if the file asks for them. One that
+  cannot keep up loses what does not fit, and one that fails loses what it was given. The
+  pipeline logs it, at most once in 30 seconds for a queue that is full. Nothing is tried again,
+  and a restart does not give them what they missed.
+- When the pipeline stops, they get 5 seconds to take what is queued and to finish the call they
+  are in. What is left after that is lost.
+- They are given the results after the required sinks have stored them. After a crash a window is
+  read again, so the same result, with the same `id`, may reach them twice.
+- A **notifier** is given only the results of checks that alert, that is, those whose `alert`
+  says `firing: true` (see
+  [alerts after several failing windows](#alerts-after-several-failing-windows)), and is not
+  called for the rest.
+- The old `sink:` key is gone: write a list, with one entry, under `sinks:`.
+
 ## Named connections
 
-Settings that several sources and sinks share can be declared once, under `connections` at the top
-of the pipeline file, and referred to by name with `connection_ref`:
+Settings that several sources, sinks and notifiers share can be declared once, under
+`connections` at the top of the pipeline file, and referred to by name with `connection_ref`:
 
 ```yaml
 version: 1
@@ -155,7 +186,7 @@ connections:
 pipelines:
   - name: orders-quality
     source: { kind: kafka, connection_ref: main, topic: orders, group_id: dqstream-orders }
-    sink: { kind: kafka, connection_ref: main, topic: dqstream-orders-results }
+    sinks: [{ kind: kafka, connection_ref: main, topic: dqstream-orders-results }]
     processing: { window_size: 1000 }
     targets:
       - field: amount
@@ -164,14 +195,15 @@ pipelines:
           - { kind: null_ratio, config: { max_null_ratio: 0.05 } }
 ```
 
-A connection is a map of settings of a `source` or a `sink`. `connection_ref` adds them to the
+A connection is a map of settings of a `source`, a sink or a notifier. `connection_ref` adds them to the
 settings written next to it, and the provider validates the whole as if it had been written in one
 place. In the example, `connection` is the Kafka setting for the brokers and `main` is the name of
 the connection.
 
-- `kind` stays with the source or sink, and a connection cannot refer to another: DQStream
-  refuses `kind` and `connection_ref` inside a connection.
-- `connection_ref` is a reserved setting name in every `source` and `sink`: it is read by the
+- `kind` stays with the source, sink or notifier, and a connection cannot refer to another:
+  DQStream refuses `kind` and `connection_ref` inside a connection. `required` stays with the
+  sink in the same way.
+- `connection_ref` and, in a sink, `required` are reserved setting names: they are read by the
   engine, so no provider has a setting of that name.
 - A key is written in one place: DQStream refuses one that is both in the connection and next to
   `connection_ref`. Nothing is merged below that, so `security` is written whole in one of the two.
@@ -182,7 +214,7 @@ the connection.
 
 ## Secrets and variables
 
-In the settings of a `source` or a `sink`, and so also in a [connection](#named-connections),
+In the settings of a `source`, a sink or a notifier, and so also in a [connection](#named-connections),
 `${NAME}` stands for the environment variable `NAME`:
 
 ```yaml ignore
@@ -194,7 +226,7 @@ DQStream refuses to start if a variable is not set. Write `$${` for a literal `$
 
 What a variable held is kept out of messages like this:
 
-- When settings are refused, or a source or sink cannot be created, and the message quotes a value
+- When settings are refused, or a source, sink or notifier cannot be created, and the message quotes a value
   as it was given, it shows `${NAME}` there instead. A value that is shortened, split or otherwise
   changed before it is quoted is not recognized. With a very short value, other parts of the
   message that happen to read the same are replaced too.

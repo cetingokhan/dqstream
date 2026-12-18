@@ -2,7 +2,7 @@ version: 1
 pipelines:
   - name: secured
     source: &broker { kind: kafka, connection: "${BROKER}", topic: orders, group_id: "a-$${literal}" }
-    sink: *broker
+    sinks: [*broker]
     processing: { window_size: 500, window_duration: 1h 30m }
     targets:
       - field: id

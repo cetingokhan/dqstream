@@ -20,6 +20,7 @@ use crate::{
     cli::{self, Arguments, Command},
     config::{AppConfig, ExtractMode, PipelineConfig, PipelinesFile},
     connections,
+    extras::{Extra, Receiver},
     health::Health,
     pipeline::PipelineRunner,
     state::FileStateStore,
@@ -31,7 +32,7 @@ use crate::{
 pub struct EngineBuilder {
     /// What the providers added so far offer.
     registry: Registry,
-    /// Where `${NAME}` in the settings of a source or sink is looked up.
+    /// Where `${NAME}` in the settings of a source, sink or notifier is looked up.
     variables: Variables,
     /// The first registration that failed; reported when the engine is built.
     error: Option<Error>,
@@ -54,8 +55,8 @@ impl EngineBuilder {
         self
     }
 
-    /// Looks up `${NAME}` in the settings of sources and sinks with `lookup` instead of in the
-    /// environment, for example to read a secret store.
+    /// Looks up `${NAME}` in the settings of sources, sinks and notifiers with `lookup` instead of
+    /// in the environment, for example to read a secret store.
     ///
     /// # Arguments
     ///
@@ -133,7 +134,7 @@ impl EngineBuilder {
 pub struct Engine {
     /// What the compiled-in providers offer.
     registry: Arc<Registry>,
-    /// Where `${NAME}` in the settings of a source or sink is looked up.
+    /// Where `${NAME}` in the settings of a source, sink or notifier is looked up.
     variables: Variables,
 }
 
@@ -143,8 +144,10 @@ struct Parts {
     name: String,
     /// Where the records come from.
     source: Box<dyn Source>,
-    /// Where the results go.
-    output: Box<dyn Output>,
+    /// The sinks the pipeline waits for, by the name logs call them.
+    outputs: Vec<(String, Box<dyn Output>)>,
+    /// The optional sinks and the notifiers.
+    extras: Vec<Extra>,
     /// Windows and checks of the pipeline.
     processor: Processor,
     /// Keeps what has to survive a restart, if a check needs that.
@@ -223,10 +226,11 @@ impl Engine {
                 let mut runner = PipelineRunner::new(
                     parts.name,
                     parts.source,
-                    parts.output,
+                    parts.outputs,
                     parts.processor,
                     cancel.child_token(),
                 )
+                .also_feeding(parts.extras)
                 .reporting(health.reporter(&name));
                 if let Some(state) = parts.state {
                     runner = runner.keeping(Box::new(state));
@@ -248,11 +252,42 @@ impl Engine {
                 self.registry.create_source(&config.source.kind, own)
             })
             .map_err(|e| within("source", e))?;
-        let output = self
-            .component(connections, &config.sink.settings, |own| {
-                self.registry.create_output(&config.sink.kind, own)
-            })
-            .map_err(|e| within("sink", e))?;
+        let mut outputs = Vec::new();
+        let mut extras = Vec::new();
+        for (at, sink) in config.sinks.iter().enumerate() {
+            let place = format!("sinks[{at}] ({})", sink.kind);
+            let output = self
+                .component(connections, &sink.settings, |own| {
+                    self.registry.create_output(&sink.kind, own)
+                })
+                .map_err(|e| within(&place, e))?;
+            if sink.required {
+                outputs.push((place, output));
+            } else {
+                extras.push(Extra {
+                    label: place,
+                    receiver: Receiver::Output(output),
+                });
+            }
+        }
+        // Else nothing would be stored before positions are committed.
+        if outputs.is_empty() {
+            return Err(Error::Config(
+                "sinks: at least one has to be required".to_string(),
+            ));
+        }
+        for (at, notifier) in config.notifiers.iter().enumerate() {
+            let place = format!("notifiers[{at}] ({})", notifier.kind);
+            let built = self
+                .component(connections, &notifier.settings, |own| {
+                    self.registry.create_notifier(&notifier.kind, own)
+                })
+                .map_err(|e| within(&place, e))?;
+            extras.push(Extra {
+                label: place,
+                receiver: Receiver::Notifier(built),
+            });
+        }
 
         let mut targets = Vec::new();
         for target in &config.targets {
@@ -304,13 +339,14 @@ impl Engine {
         Ok(Parts {
             name: config.name.clone(),
             source,
-            output,
+            outputs,
+            extras,
             processor,
             state: state_store(config)?,
         })
     }
 
-    /// Builds a source or sink from its settings and those of its connection, with `${NAME}`
+    /// Builds a source, sink or notifier from its settings and those of its connection, with `${NAME}`
     /// replaced.
     ///
     /// Where an error quotes a value of a variable as it was given, plainly or as `{:?}` writes

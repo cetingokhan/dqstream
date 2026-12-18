@@ -2,7 +2,7 @@ version: 1
 pipelines:
   - name: orders
     source: { kind: file, path: orders.ndjson, position_file: orders.position }
-    sink: { kind: file, path: results.ndjson }
+    sinks: [{ kind: file, path: results.ndjson }]
     processing: { window_size: 100, window_duration: 5m, idle_timeout: 30s }
     targets:
       - field: amount

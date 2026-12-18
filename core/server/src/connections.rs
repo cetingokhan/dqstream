@@ -4,22 +4,22 @@
 //! Connections declared once in the pipeline file and referred to by sources and sinks.
 //!
 //! A connection is a named set of settings. The engine does not know what they mean: it adds
-//! them to those of the source or sink that names it, and the provider validates the whole.
+//! them to those of the source, sink or notifier that names it, and the provider validates the whole.
 
 use dqstream_sdk::Error;
 use yaml_serde::Mapping;
 
-use crate::config::PipelinesFile;
+use crate::config::{PipelineConfig, PipelinesFile};
 
-/// The setting of a source or sink that names a connection.
+/// The setting of a source, sink or notifier that names a connection.
 const REFERENCE: &str = "connection_ref";
 
-/// The settings of a source or sink, with those of the connection it refers to, if any.
+/// The settings of a source, sink or notifier, with those of the connection it refers to, if any.
 ///
 /// # Arguments
 ///
 /// * `connections` - the `connections` of the pipeline file.
-/// * `written` - the settings of the source or sink as the file has them.
+/// * `written` - the settings of the source, sink or notifier as the file has them.
 ///
 /// # Errors
 ///
@@ -43,12 +43,12 @@ pub(crate) fn resolve(connections: &Mapping, written: &Mapping) -> Result<Mappin
         })?
         .as_mapping()
         .ok_or_else(|| Error::Config(format!("connection '{name}' has to be a map of settings")))?;
-    if let Some(key) = ["kind", REFERENCE]
+    if let Some(key) = ["kind", "required", REFERENCE]
         .into_iter()
         .find(|key| shared.contains_key(key))
     {
         return Err(Error::Config(format!(
-            "connection '{name}' cannot hold `{key}`, which belongs to a source or sink"
+            "connection '{name}' cannot hold `{key}`, which belongs to a source, sink or notifier"
         )));
     }
     for (key, value) in shared {
@@ -62,6 +62,28 @@ pub(crate) fn resolve(connections: &Mapping, written: &Mapping) -> Result<Mappin
     Ok(settings)
 }
 
+/// The settings of the source, the sinks and the notifiers of a pipeline, each with the name an
+/// error calls it by.
+///
+/// # Arguments
+///
+/// * `pipeline` - one pipeline of the file.
+fn parts(pipeline: &PipelineConfig) -> impl Iterator<Item = (String, &Mapping)> {
+    let sinks = pipeline
+        .sinks
+        .iter()
+        .enumerate()
+        .map(|(at, sink)| (format!("sinks[{at}]"), &sink.settings));
+    let notifiers = pipeline
+        .notifiers
+        .iter()
+        .enumerate()
+        .map(|(at, notifier)| (format!("notifiers[{at}]"), &notifier.settings));
+    std::iter::once(("source".to_string(), &pipeline.source.settings))
+        .chain(sinks)
+        .chain(notifiers)
+}
+
 /// Looks at every reference of a file before anything is built: first that each one can be
 /// followed, then that no connection is left over. Nothing would look at the settings of an unused
 /// one, so a mistake in them would go unnoticed.
@@ -72,15 +94,12 @@ pub(crate) fn resolve(connections: &Mapping, written: &Mapping) -> Result<Mappin
 ///
 /// # Errors
 ///
-/// Returns [`Error::Config`] for the first source or sink whose reference [`resolve`] refuses,
+/// Returns [`Error::Config`] for the first source, sink or notifier whose reference [`resolve`] refuses,
 /// naming its pipeline, and otherwise for the first unused connection. A mistyped name is so
 /// reported as such, not as the connection it leaves unused.
 pub(crate) fn check(file: &PipelinesFile) -> Result<(), Error> {
     for pipeline in &file.pipelines {
-        for (part, settings) in [
-            ("source", &pipeline.source.settings),
-            ("sink", &pipeline.sink.settings),
-        ] {
+        for (part, settings) in parts(pipeline) {
             resolve(&file.connections, settings).map_err(|e| {
                 Error::Config(match e {
                     Error::Config(why) => format!("Pipeline '{}': {part}: {why}", pipeline.name),
@@ -92,8 +111,8 @@ pub(crate) fn check(file: &PipelinesFile) -> Result<(), Error> {
     let used: Vec<&str> = file
         .pipelines
         .iter()
-        .flat_map(|pipeline| [&pipeline.source.settings, &pipeline.sink.settings])
-        .filter_map(|settings| settings.get(REFERENCE)?.as_str())
+        .flat_map(parts)
+        .filter_map(|(_, settings)| settings.get(REFERENCE)?.as_str())
         .collect();
     let unused = file
         .connections
@@ -102,7 +121,7 @@ pub(crate) fn check(file: &PipelinesFile) -> Result<(), Error> {
         .find(|name| !used.contains(name));
     match unused {
         Some(name) => Err(Error::Config(format!(
-            "connection '{name}' is not used by any source or sink"
+            "connection '{name}' is not used by any source, sink or notifier"
         ))),
         None => Ok(()),
     }
@@ -143,7 +162,7 @@ mod tests {
     #[test]
     fn refuses_what_it_cannot_put_together() {
         let connections = mapping(
-            "{ main: { url: u }, text: hello, typed: { kind: k }, \
+            "{ main: { url: u }, text: hello, typed: { kind: k }, optional: { required: false }, \
              chained: { connection_ref: main } }",
         );
         for (written, expected) in [
@@ -157,6 +176,10 @@ mod tests {
             ),
             ("{ connection_ref: text }", "'text' has to be a map"),
             ("{ connection_ref: typed }", "'typed' cannot hold `kind`"),
+            (
+                "{ connection_ref: optional }",
+                "'optional' cannot hold `required`",
+            ),
             (
                 "{ connection_ref: chained }",
                 "'chained' cannot hold `connection_ref`",

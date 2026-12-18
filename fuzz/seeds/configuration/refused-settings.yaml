@@ -2,7 +2,7 @@ version: 1
 pipelines:
   - name: ""
     source: { kind: file, path: "${UNSET}" }
-    sink: { kind: nowhere }
+    sinks: [{ kind: nowhere }]
     processing: { window_size: 0, window_duration: -5s }
     targets:
       - field: amount

@@ -20,6 +20,7 @@ mod cli;
 pub mod config;
 mod connections;
 mod engine;
+pub mod extras;
 pub mod health;
 pub mod pipeline;
 pub mod state;

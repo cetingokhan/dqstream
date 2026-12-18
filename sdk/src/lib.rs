@@ -11,6 +11,7 @@ mod check;
 #[cfg(feature = "conformance")]
 pub mod conformance;
 mod error;
+mod notifier;
 mod output;
 mod registry;
 mod result;
@@ -18,6 +19,7 @@ mod source;
 
 pub use check::{Check, Observation, Outcome, RecordVerdict, Value};
 pub use error::Error;
+pub use notifier::Notifier;
 pub use output::Output;
 pub use registry::{Factory, Provider, Registry, Settings};
 pub use result::{

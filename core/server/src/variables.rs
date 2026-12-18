@@ -1,7 +1,8 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
-//! `${NAME}` in the settings of a source or a sink, so that a pipeline file holds no secrets.
+//! `${NAME}` in the settings of a source, a sink or a notifier, so that a pipeline file holds no
+//! secrets.
 
 use dqstream_sdk::Error;
 use serde_json::Value;

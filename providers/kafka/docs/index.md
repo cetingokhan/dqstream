@@ -45,10 +45,10 @@ Writes one message per result, in the format of the
 of a partition stay in order.
 
 ```yaml
-sink:
-  kind: kafka
-  connection: "localhost:9092"
-  topic: dqstream-orders-results
+sinks:
+  - kind: kafka
+    connection: "localhost:9092"
+    topic: dqstream-orders-results
 ```
 
 | Key | Required | Meaning |
@@ -59,18 +59,18 @@ sink:
 
 ## TLS and SASL
 
-The source and the sink each take a `security` key:
+The source and each sink take a `security` key:
 
 ```yaml
-sink:
-  kind: kafka
-  connection: "broker.example.com:9093"
-  topic: dqstream-orders-results
-  security:
-    protocol: sasl_ssl
-    mechanism: SCRAM-SHA-512
-    username: dqstream
-    password: ${KAFKA_PASSWORD}
+sinks:
+  - kind: kafka
+    connection: "broker.example.com:9093"
+    topic: dqstream-orders-results
+    security:
+      protocol: sasl_ssl
+      mechanism: SCRAM-SHA-512
+      username: dqstream
+      password: ${KAFKA_PASSWORD}
 ```
 
 `${KAFKA_PASSWORD}` is taken from the environment, so the file holds no secret; see

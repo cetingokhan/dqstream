@@ -132,6 +132,13 @@ fn parse_pipelines(content: &str) -> Result<PipelinesFile, Error> {
         if !seen.insert(name) {
             return Err(Error::Config(format!("Duplicate pipeline name: '{name}'")));
         }
+        // Else nothing would hold the pipeline back when results cannot be stored.
+        if !pipeline.sinks.iter().any(|sink| sink.required) {
+            return Err(Error::Config(format!(
+                "Pipeline '{name}': at least one of `sinks` has to be required, which is what \
+                 a sink is unless it says `required: false`"
+            )));
+        }
         // One would overwrite what the other saved.
         if let Some(path) = &pipeline.state_file
             && !state_files.insert(resolved(path))
@@ -243,7 +250,7 @@ mod tests {
             r#"
   - name: "{name}"
     source: {{ kind: {source_kind}, connection: "c", topic: "t", group_id: "g" }}
-    sink: {{ kind: kafka, connection: "c", topic: "r" }}
+    sinks: [{{ kind: kafka, connection: "c", topic: "r" }}]
     processing: {{ window_size: {window_size} }}
     targets: []"#
         )
@@ -276,6 +283,56 @@ mod tests {
                 "{error:?}"
             );
         }
+    }
+
+    #[test]
+    fn needs_a_sink_that_is_required() {
+        let entry = pipeline("a", "kafka", 1);
+        for (from, to) in [
+            (
+                "sinks: [{ kind: kafka,",
+                "sinks: [{ kind: kafka, required: false,",
+            ),
+            (
+                "sinks: [{ kind: kafka, connection: \"c\", topic: \"r\" }]",
+                "sinks: []",
+            ),
+        ] {
+            let error = error_of(&[entry.replace(from, to)]);
+            assert!(error.contains("at least one of `sinks`"), "{to}: {error}");
+        }
+    }
+
+    #[test]
+    fn reads_optional_sinks_and_notifiers() {
+        let entry = pipeline("a", "kafka", 1).replace(
+            "sinks: [{ kind: kafka, connection: \"c\", topic: \"r\" }]",
+            "sinks: [{ kind: kafka, connection: \"c\", topic: \"r\" }, \
+             { kind: file, path: p, required: false }]\n    notifiers: [{ kind: hook, url: u }]",
+        );
+        let file = parse_pipelines(&format!("version: 1\npipelines:{entry}")).expect("valid");
+        let pipeline = &file.pipelines[0];
+        assert_eq!(
+            pipeline
+                .sinks
+                .iter()
+                .map(|s| s.required)
+                .collect::<Vec<_>>(),
+            [true, false]
+        );
+        // `required` is read by the engine, not handed to the provider.
+        assert!(!pipeline.sinks[1].settings.contains_key("required"));
+        assert_eq!(pipeline.notifiers[0].kind, "hook");
+    }
+
+    #[test]
+    fn names_the_sinks_key_to_whoever_still_writes_sink() {
+        let entry = pipeline("a", "kafka", 1).replace("sinks: [", "sink: [");
+        let error = error_of(&[entry]);
+        assert!(
+            error.contains("unknown field `sink`") && error.contains("`sinks`"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -347,14 +404,24 @@ mod tests {
             );
             refused_as_plugin(&yaml);
         }
-        for part in ["source: ", "sink: "] {
-            let entry = pipeline("a", "kafka", 1)
-                .replace(&format!("{part}{{"), &format!("{part}!t {{ plugin: x, "));
+        for (from, to) in [
+            ("source: {", "source: !t { plugin: x, "),
+            ("sinks: [{", "sinks: [!t { plugin: x, "),
+            (
+                "processing:",
+                "notifiers: [!t { plugin: x }]\n    processing:",
+            ),
+            (
+                "processing:",
+                "notifiers: [{ library: libcustom.so }]\n    processing:",
+            ),
+        ] {
+            let entry = pipeline("a", "kafka", 1).replace(from, to);
             refused_as_plugin(&format!("version: 1\npipelines:{entry}"));
         }
         // Only a check's own `config` is left alone.
         let entry = pipeline("a", "kafka", 1)
-            .replace("sink: {", "sink: { config: { library: libcustom.so }, ");
+            .replace("sinks: [{", "sinks: [{ config: { library: libcustom.so }, ");
         refused_as_plugin(&format!("version: 1\npipelines:{entry}"));
     }
 

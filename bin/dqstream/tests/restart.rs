@@ -51,7 +51,7 @@ pipelines:
   - name: restart
 {state_file}
     source: {{ kind: file, path: '{input}', position_file: '{position}' }}
-    sink: {{ kind: file, path: '{output}' }}
+    sinks: [{{ kind: file, path: '{output}' }}]
     processing: {{ window_size: 10 }}
     targets:
       - field: amount

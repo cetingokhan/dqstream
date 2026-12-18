@@ -114,7 +114,7 @@ it is left running. The targets are in `fuzz/`, outside the workspace:
 | Target | Input |
 |---|---|
 | `extraction` | The payload of a record |
-| `configuration` | A pipeline file; sources and sinks open nothing |
+| `configuration` | A pipeline file; sources, sinks and notifiers open nothing |
 
 ```bash
 fuzz/run.sh extraction -max_total_time=300

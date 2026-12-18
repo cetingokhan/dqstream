@@ -17,7 +17,7 @@ version: 1
 pipelines:
   - name: orders
     source: {{ kind: file, path: '{input}' }}
-    sink: {{ kind: file, path: '{output}' }}
+    sinks: [{{ kind: file, path: '{output}' }}]
     processing: {{ window_size: 10 }}
     targets:
       - field: amount
@@ -54,7 +54,26 @@ fn says_which_pipeline_and_part_is_wrong() {
     let checks = "[{ kind: null_ratio, config: { max_null_ratio: 0.1 } }]";
     let cases = [
         (checks, "[]", "field 'amount' has no checks"),
-        ("sink: { kind: file", "sink: { kind: nowhere", "sink"),
+        (
+            "sinks: [{ kind: file",
+            "sinks: [{ kind: nowhere",
+            "sinks[0]",
+        ),
+        (
+            "sinks: [{ kind: file",
+            "sinks: [{ kind: nowhere, required: false }, { kind: file",
+            "sinks[0] (nowhere)",
+        ),
+        (
+            "sinks: [{ kind: file",
+            "sinks: [{ required: false, kind: file",
+            "at least one has to be required",
+        ),
+        (
+            "    processing:",
+            "    notifiers: [{ kind: nowhere }]\n    processing:",
+            "notifiers[0] (nowhere)",
+        ),
         ("source: { kind: file", "source: { kind: nowhere", "source"),
         ("$.amount", "amount", "field 'amount'"),
         ("kind: null_ratio", "kind: magic", "check 'magic'"),
