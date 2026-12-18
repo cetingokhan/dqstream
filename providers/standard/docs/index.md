@@ -164,6 +164,11 @@ negligible: below one in a billion for a window of 100,000 different values.
   removed before the next one is written. A file that does not end with a newline and is not a
   results file is refused at start.
 - A line may be at most 16 MiB.
+- The position file is replaced in one step, and on Unix its folder is synced too, so that a power
+  loss does not leave an empty one. Elsewhere the folder is not synced.
+- An input with fewer lines than the position file says were committed stops the pipeline at
+  start, since it is not the file that was read before. This is checked only when the pipeline
+  starts: an input that is cut short while it runs is not noticed.
 - A check keeps no records and no values. `null_ratio` keeps two counters per window, and
   `duplicate_ratio` a [bounded](#memory-limit) set of hashes.
 - The engine counts the records that broke the rule of a check. It keeps their positions only for

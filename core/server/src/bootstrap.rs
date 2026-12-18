@@ -236,6 +236,7 @@ mod tests {
     use figment::Jail;
 
     use super::{load_config, parse_pipelines};
+    use crate::config::AppConfig;
 
     fn pipeline(name: &str, source_kind: &str, window_size: usize) -> String {
         format!(
@@ -393,6 +394,16 @@ mod tests {
             matches!(&error, Err(e) if e.contains("shared_object")),
             "{error:?}"
         );
+    }
+
+    #[test]
+    fn the_environment_may_set_every_setting() {
+        let value = serde_json::to_value(AppConfig::default()).expect("a value");
+        let mut keys: Vec<_> = value.as_object().expect("an object").keys().collect();
+        keys.sort();
+        let mut allowed: Vec<_> = super::ENV_KEYS.iter().collect();
+        allowed.sort();
+        assert_eq!(keys, allowed);
     }
 
     #[test]

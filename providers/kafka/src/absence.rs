@@ -6,9 +6,8 @@
 //! Brokers can say that they do not know a topic although it is there: it was just created, or
 //! its metadata has not reached every broker yet. One such report is only noted. The brokers are
 //! asked [`ASK_AGAIN_AFTER`] later, and the topic is gone if they do not know it then and still
-//! do not [`CONFIRM_AFTER`] after that. Answers that are further apart than
-//! [`CONFIRM_AFTER`] plus [`ASK_AGAIN_AFTER`] do not confirm each other: the asking in between
-//! failed, and nothing is known about what the brokers said meanwhile.
+//! do not [`CONFIRM_AFTER`] after that. Answers that are further apart than [`STALE_AFTER`] do
+//! not confirm each other: nothing is known about what the brokers said meanwhile.
 
 use std::{
     sync::{
@@ -32,6 +31,12 @@ const ASK_AGAIN_AFTER: Duration = Duration::from_secs(30);
 
 /// How long after they answer that they do not know it they have to say so once more.
 const CONFIRM_AFTER: Duration = Duration::from_secs(10);
+
+/// How far apart two answers may be and still confirm each other. A sink asks only after a
+/// failed send, so its answers can be a minute apart (the longest wait between retries plus the
+/// time a send takes to fail); this leaves room for that, and still keeps an answer from long ago
+/// from confirming one that comes after a long stretch of failures.
+const STALE_AFTER: Duration = Duration::from_mins(5);
 
 /// How long the brokers may take to answer that question.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -215,9 +220,8 @@ impl Absence {
 
     /// Takes an answer that the topic is not known.
     ///
-    /// Two answers confirm each other only if they are at most [`CONFIRM_AFTER`] plus
-    /// [`ASK_AGAIN_AFTER`] apart, which is as long as the asking takes if one asking fails. If the
-    /// last answer is older, the run starts again with this one.
+    /// Two answers confirm each other only if they are at most [`STALE_AFTER`] apart. If the last
+    /// answer is older, the run starts again with this one.
     ///
     /// # Arguments
     ///
@@ -234,7 +238,7 @@ impl Absence {
         self.doubted.store(true, Ordering::Release);
         if doubt
             .unknown_last
-            .is_some_and(|last| now.duration_since(last) > CONFIRM_AFTER + ASK_AGAIN_AFTER)
+            .is_some_and(|last| now.duration_since(last) > STALE_AFTER)
         {
             doubt.unknown_since = None;
         }
@@ -262,7 +266,7 @@ mod tests {
     use dqstream_sdk::Error;
     use rdkafka::{error::KafkaError, types::RDKafkaErrorCode as Code};
 
-    use super::{ASK_AGAIN_AFTER, Absence, CONFIRM_AFTER};
+    use super::{ASK_AGAIN_AFTER, Absence, CONFIRM_AFTER, STALE_AFTER};
 
     fn report(code: Code) -> KafkaError {
         KafkaError::MessageConsumption(code)
@@ -316,9 +320,9 @@ mod tests {
         let silence = Err(KafkaError::MetadataFetch(Code::BrokerTransportFailure));
 
         weigh(&unknown, first).expect("one answer");
-        // The asking after it fails, and the next one is a whole interval later.
+        // The asking after it fails, and the next answer comes much later.
         weigh(&silence, first + CONFIRM_AFTER).expect("no verdict");
-        let again = first + CONFIRM_AFTER + ASK_AGAIN_AFTER + Duration::from_secs(1);
+        let again = first + STALE_AFTER + Duration::from_secs(1);
         weigh(&unknown, again).expect("the first answer is too old to count");
 
         let outcome = weigh(&unknown, again + CONFIRM_AFTER);
@@ -326,15 +330,15 @@ mod tests {
     }
 
     #[test]
-    fn answers_within_the_asking_interval_still_confirm_each_other() {
+    fn answers_a_few_minutes_apart_still_confirm_each_other() {
         let absence = Absence::default();
         let first = Instant::now();
         let unknown = Ok(Some(Code::UnknownTopic));
         absence
             .weigh("orders", &unknown, first)
             .expect("one answer");
-        // The longest gap that still counts: one failed asking in between.
-        let outcome = absence.weigh("orders", &unknown, first + CONFIRM_AFTER + ASK_AGAIN_AFTER);
+        // The longest gap that still counts.
+        let outcome = absence.weigh("orders", &unknown, first + STALE_AFTER);
         assert!(matches!(outcome, Err(Error::Permanent(_))), "{outcome:?}");
     }
 

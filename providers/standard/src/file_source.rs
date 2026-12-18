@@ -288,9 +288,7 @@ impl Source for FileSource {
 mod tests {
     use std::io::Write as _;
 
-    use dqstream_sdk::{Record, RecordHandler, Source};
-
-    use dqstream_sdk::Error;
+    use dqstream_sdk::{Error, Record, RecordHandler, Source};
 
     use super::{FileSource, FileSourceConfig};
     use crate::test_dir::TestDir;
