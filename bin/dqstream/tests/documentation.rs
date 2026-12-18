@@ -221,7 +221,7 @@ fn pipeline_file(example: &str) -> Result<Value, String> {
     let mut pipeline: Value = serde_yaml::from_str(BASE).expect("the base pipeline");
     for (key, part) in fragment {
         let place = match key.as_str() {
-            Some("source" | "sink" | "processing" | "targets") => &mut pipeline,
+            Some("source" | "sink" | "processing" | "targets" | "state_file") => &mut pipeline,
             Some("checks") => &mut pipeline["targets"][0],
             _ => return Err(format!("unknown part of a pipeline: {key:?}")),
         };

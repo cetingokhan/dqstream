@@ -47,6 +47,8 @@ Positions of different lanes cannot be compared with each other.
 | Severity | How much the result matters: `info`, `warning` or `critical` |
 | Observed, threshold | The measured value, and the limit it was compared with |
 | Result ID | The same for the same window and check, so that a result delivered twice can be [recognized](contracts.md#result-id) |
+| Alert | A result of a check with `alert_after` once at least that many windows in a row have failed ([contract](contracts.md#alerts)) |
+| State file | Where a pipeline keeps what has to survive a restart, such as [how many windows in a row have failed](running.md#the-state-file) |
 | At-least-once | After a crash or restart a result can be written again, but none is left out |
 
 ## Extending
@@ -57,5 +59,5 @@ Positions of different lanes cannot be compared with each other.
 | Component | Something a provider adds: a source, a check, an output, a notifier or telemetry |
 | Engine | The part that runs pipelines. It knows the interfaces, not the providers |
 | Stand by | What a source does while results cannot be published: stay connected without handing out records |
-| Notifier, alert | An interface for telling people about repeated failures. **The engine does not use it yet** |
+| Notifier | An interface for sending alerts to people. **The engine does not use it yet** |
 | Telemetry, engine event | An interface for metrics about the engine. **The engine does not use it yet** |

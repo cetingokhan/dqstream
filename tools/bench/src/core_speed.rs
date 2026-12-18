@@ -78,6 +78,7 @@ fn processor() -> Result<Processor> {
                     name: "null_ratio".into(),
                     kind: "null_ratio".into(),
                     violations: ViolationSettings::default(),
+                    alert_after: None,
                     build: Box::new(move || {
                         let settings = serde_json::json!({ "max_null_ratio": 0.1 });
                         registry.create_check("null_ratio", &Settings::new(settings))

@@ -121,3 +121,51 @@ fn says_which_variable_is_not_set() {
         "{error}"
     );
 }
+
+/// A pipeline whose check alerts after two failing windows, with `state` as further keys.
+fn write_alerting_pipeline(directory: &Path, state: &str) {
+    write_pipeline(directory, "{ kind: file, path: results.ndjson }");
+    let pipelines = fs::read_to_string(directory.join("pipelines.yaml"))
+        .expect("written before")
+        .replace(
+            "kind: null_ratio",
+            "kind: null_ratio\n            alert_after: 2",
+        )
+        .replace("    source:", &format!("{state}    source:"));
+    fs::write(directory.join("pipelines.yaml"), pipelines).expect("the pipeline file");
+}
+
+#[test]
+fn wants_a_state_file_for_alerting_after_several_windows() {
+    let directory = folder("no-state");
+    write_alerting_pipeline(&directory, "");
+
+    let output = run(&directory, &["check"]);
+
+    assert!(!output.status.success());
+    let error = text(&output.stderr);
+    assert!(
+        error.contains("field 'amount', check 'null_ratio'") && error.contains("state_file"),
+        "{error}"
+    );
+
+    write_alerting_pipeline(&directory, "    state_file: state.json\n");
+    let output = run(&directory, &["check"]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert!(!directory.join("state.json").exists());
+}
+
+#[test]
+fn stops_at_a_corrupt_state_file_and_says_so() {
+    let directory = folder("corrupt-state");
+    write_alerting_pipeline(&directory, "    state_file: state.json\n");
+    fs::write(directory.join("state.json"), "{\"version\":1,").expect("written");
+
+    let output = run(&directory, &[]);
+
+    // The only pipeline cannot run, so the program ends.
+    assert_eq!(output.status.code(), Some(1));
+    let log = text(&output.stdout);
+    assert!(log.contains("state file 'state.json' is corrupt"), "{log}");
+    assert!(!directory.join("results.ndjson").exists());
+}

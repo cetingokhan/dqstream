@@ -1,7 +1,7 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
-//! The per-pipeline loop: read, check, publish, then commit.
+//! The per-pipeline loop: read, check, publish, save the state, then commit.
 
 use std::{
     collections::BTreeMap,
@@ -14,7 +14,10 @@ use dqstream_sdk::{CheckResult, Error, Output, RecordHandler, Source};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
-use crate::health::{Health, Reporter};
+use crate::{
+    health::{Health, Reporter},
+    state::{Snapshot, StateStore},
+};
 
 /// Most records taken from the source before results are published.
 const MAX_BATCH: usize = 10_000;
@@ -43,6 +46,8 @@ pub struct PipelineRunner {
     cancel_token: CancellationToken,
     /// Says what the pipeline is doing.
     reporter: Reporter,
+    /// Keeps what has to survive a restart, if anything has to.
+    state: Option<Box<dyn StateStore>>,
 }
 
 impl std::fmt::Debug for PipelineRunner {
@@ -79,6 +84,7 @@ impl PipelineRunner {
             processor,
             cancel_token,
             reporter,
+            state: None,
         }
     }
 
@@ -93,6 +99,18 @@ impl PipelineRunner {
         self
     }
 
+    /// Keeps the failing windows in a row in `state`; without this, they are counted from zero
+    /// after a restart.
+    ///
+    /// # Arguments
+    ///
+    /// * `state` - loaded when the pipeline starts, and saved before positions are committed.
+    #[must_use]
+    pub fn keeping(mut self, state: Box<dyn StateStore>) -> Self {
+        self.state = Some(state);
+        self
+    }
+
     /// Runs until cancelled.
     ///
     /// # Errors
@@ -101,7 +119,10 @@ impl PipelineRunner {
     /// whose results were published.
     pub async fn run(&mut self) -> Result<(), Error> {
         info!(pipeline = %self.name, "Pipeline started");
-        let outcome = self.consume().await;
+        let outcome = match self.restore().await {
+            Ok(()) => self.consume().await,
+            Err(e) => Err(e),
+        };
         if let Err(e) = &outcome {
             error!(pipeline = %self.name, error = %e, "Pipeline stopping");
         }
@@ -111,6 +132,26 @@ impl PipelineRunner {
         }
         info!(pipeline = %self.name, "Pipeline stopped");
         outcome
+    }
+
+    /// Takes over the state an earlier run saved.
+    async fn restore(&mut self) -> Result<(), Error> {
+        let Some(state) = &mut self.state else {
+            return Ok(());
+        };
+        let Some(saved) = state.load().await? else {
+            return Ok(());
+        };
+        if saved.pipeline != self.name || saved.stream != self.source.stream() {
+            return Err(Error::Permanent(format!(
+                "{} was saved by pipeline '{}' reading '{}'; move it away to count from zero",
+                state.location(),
+                saved.pipeline,
+                saved.stream
+            )));
+        }
+        self.processor.restore_alert_counters(saved.alerts);
+        Ok(())
     }
 
     /// Reads and delivers until cancelled or failed, waiting longer after each source error in a row.
@@ -163,7 +204,7 @@ impl PipelineRunner {
         self.deliver().await
     }
 
-    /// Publishes the completed windows and only then commits their positions.
+    /// Publishes the completed windows, saves the state and only then commits their positions.
     async fn deliver(&mut self) -> Result<(), Error> {
         let windows = self.processor.take_closed();
         if windows.is_empty() {
@@ -190,12 +231,20 @@ impl PipelineRunner {
             results.extend(window_results);
         }
 
-        if !results.is_empty() && !self.publish(results, &mut positions).await? {
+        // Taken now, so that it matches the results.
+        let snapshot = self.state.is_some().then(|| {
+            Snapshot::new(
+                self.name.clone(),
+                self.source.stream(),
+                self.processor.alert_counters(),
+            )
+        });
+        if !results.is_empty() && !self.publish(results, snapshot, &mut positions).await? {
             return Ok(());
         }
         for (lane, position) in positions {
             match self.source.commit(lane, position).await {
-                Ok(()) => {}
+                Ok(()) => self.processor.committed(lane, position),
                 // The next commit covers this one; at worst the window is read again.
                 Err(Error::Transient(e)) => {
                     warn!(pipeline = %self.name, lane, error = %e, "Commit failed");
@@ -206,7 +255,8 @@ impl PipelineRunner {
         Ok(())
     }
 
-    /// Tries until the results are stored. Returns `false` if cancelled first.
+    /// Tries until the results are stored, and then the state. Returns `false` if cancelled
+    /// first.
     ///
     /// Nothing is read meanwhile, so memory stays as it is; a source that is kept waiting is
     /// told to stand by. A lane that is taken away meanwhile loses its windows: once the source
@@ -215,10 +265,12 @@ impl PipelineRunner {
     /// # Arguments
     ///
     /// * `results` - the results of the completed windows.
+    /// * `snapshot` - the state after those windows, if it is kept.
     /// * `positions` - what to commit after them, by lane.
     async fn publish(
         &mut self,
         results: Vec<CheckResult>,
+        snapshot: Option<Snapshot>,
         positions: &mut BTreeMap<u32, u128>,
     ) -> Result<bool, Error> {
         let started = Instant::now();
@@ -230,6 +282,7 @@ impl PipelineRunner {
             output,
             cancel_token,
             reporter,
+            state,
             ..
         } = self;
         let mut note = |lanes: &[u32]| {
@@ -242,9 +295,21 @@ impl PipelineRunner {
             tokio::time::sleep(STAND_BY_AFTER).await;
             source.stand_by(&mut note).await
         };
+        let storing = async {
+            let output = output.as_mut();
+            if !store(name, output, cancel_token, reporter, results, &revoked).await? {
+                return Ok(false);
+            }
+            match (state, &snapshot) {
+                (Some(state), Some(snapshot)) => {
+                    save(name, state.as_mut(), cancel_token, reporter, snapshot).await
+                }
+                _ => Ok(true),
+            }
+        };
         let stored = tokio::select! {
             biased;
-            stored = store(name, output.as_mut(), cancel_token, reporter, results, &revoked) => stored,
+            stored = storing => stored,
             error = stand_by => Err(error),
         };
         if started.elapsed() >= STAND_BY_AFTER {
@@ -305,6 +370,42 @@ async fn store(
     }
 }
 
+/// Saves the state, trying again after passing errors. Returns `false` if cancelled first.
+///
+/// # Arguments
+///
+/// * `pipeline` - name of the pipeline, for logs.
+/// * `state` - where the state goes.
+/// * `cancel_token` - cancel it to give up.
+/// * `reporter` - told when saving fails and when it works again; it counts as publishing.
+/// * `snapshot` - the whole state.
+async fn save(
+    pipeline: &str,
+    state: &mut dyn StateStore,
+    cancel_token: &CancellationToken,
+    reporter: &mut Reporter,
+    snapshot: &Snapshot,
+) -> Result<bool, Error> {
+    let mut wait = RETRY.0;
+    loop {
+        match state.save(snapshot).await {
+            Ok(()) => {
+                reporter.publishing(false);
+                return Ok(true);
+            }
+            Err(Error::Transient(e)) => {
+                warn!(pipeline, error = %e, "Cannot save the state, trying again");
+                reporter.publishing(true);
+            }
+            Err(e) => return Err(e),
+        }
+        tokio::select! {
+            () = cancel_token.cancelled() => return Ok(false),
+            () = tokio::time::sleep(wait) => wait = (wait * 2).min(RETRY.1),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -317,6 +418,7 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     use super::PipelineRunner;
+    use crate::state::{Snapshot, StateStore};
 
     /// What the source and the output were asked to do, in order.
     type Calls = Arc<Mutex<Vec<String>>>;
@@ -460,6 +562,7 @@ mod tests {
                 name: "nothing".into(),
                 kind: "nothing".into(),
                 violations: ViolationSettings::default(),
+                alert_after: None,
                 build: Box::new(|| Ok(Box::new(Nothing))),
             }
         }
@@ -614,6 +717,344 @@ mod tests {
             ]
         );
         assert_eq!(lose(vec![3, 4]).await, ["publish [3, 4]", "publish [3, 4]"]);
+    }
+
+    /// What a source does at its next poll.
+    enum Step {
+        /// Hands over the records at these positions of lane 0.
+        Read(std::ops::Range<u128>),
+        /// Loses lane 0.
+        Lose,
+    }
+
+    /// Follows its steps, then ends the run.
+    struct Scripted {
+        steps: std::collections::VecDeque<Step>,
+        commit_error: Option<Error>,
+        calls: Calls,
+        stop: CancellationToken,
+    }
+
+    impl Source for Scripted {
+        fn stream(&self) -> &'static str {
+            "s"
+        }
+
+        fn poll<'a>(
+            &'a mut self,
+            _: usize,
+            handler: &'a mut dyn RecordHandler,
+        ) -> BoxFuture<'a, Result<usize, Error>> {
+            Box::pin(async move {
+                match self.steps.pop_front() {
+                    Some(Step::Read(positions)) => {
+                        for position in positions.clone() {
+                            handler.record(Record {
+                                lane: 0,
+                                position,
+                                timestamp_ms: None,
+                                payload: b"{}",
+                            });
+                        }
+                        Ok(positions.count())
+                    }
+                    Some(Step::Lose) => {
+                        handler.revoked(&[0]);
+                        Ok(0)
+                    }
+                    None => {
+                        self.stop.cancel();
+                        Ok(0)
+                    }
+                }
+            })
+        }
+
+        fn commit(&mut self, lane: u32, position: u128) -> BoxFuture<'_, Result<(), Error>> {
+            note(&self.calls, format!("commit {lane} {position}"));
+            let outcome = match &self.commit_error {
+                Some(_) => Err(Error::Transient("no broker".into())),
+                None => Ok(()),
+            };
+            Box::pin(async { outcome })
+        }
+    }
+
+    /// Notes the first position, the failing windows in a row and whether it alerts, of every
+    /// result.
+    struct Noted(Calls);
+
+    impl Output for Noted {
+        fn publish<'a>(
+            &'a mut self,
+            results: &'a [CheckResult],
+        ) -> BoxFuture<'a, Result<(), Error>> {
+            for result in results {
+                let alert = result.alert.expect("a counted check");
+                note(
+                    &self.0,
+                    format!(
+                        "window {}: {} {}",
+                        result.window.first_position, alert.consecutive_failures, alert.firing
+                    ),
+                );
+            }
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    /// A state that survives the runner, and fails to be saved with each of the given errors.
+    #[derive(Clone, Default)]
+    struct Memory {
+        saved: Arc<Mutex<Option<Snapshot>>>,
+        errors: Arc<Mutex<Vec<Error>>>,
+        calls: Calls,
+    }
+
+    impl StateStore for Memory {
+        fn location(&self) -> String {
+            "state in memory".into()
+        }
+
+        fn load(&mut self) -> BoxFuture<'_, Result<Option<Snapshot>, Error>> {
+            let saved = self.saved.lock().expect("no poisoned lock").clone();
+            Box::pin(async { Ok(saved) })
+        }
+
+        fn save<'a>(&'a mut self, snapshot: &'a Snapshot) -> BoxFuture<'a, Result<(), Error>> {
+            let error = self.errors.lock().expect("no poisoned lock").pop();
+            Box::pin(async move {
+                if let Some(error) = error {
+                    note(&self.calls, "not saved");
+                    return Err(error);
+                }
+                note(&self.calls, "saved");
+                *self.saved.lock().expect("no poisoned lock") = Some(snapshot.clone());
+                Ok(())
+            })
+        }
+    }
+
+    /// Runs a pipeline named `name` whose check always fails, on windows of two records, and
+    /// alerts after three.
+    async fn alerting(
+        name: &str,
+        state: &Memory,
+        commit_error: Option<Error>,
+        steps: Vec<Step>,
+    ) -> (Result<(), Error>, Vec<String>) {
+        let calls = Calls::clone(&state.calls);
+        calls.lock().expect("no poisoned lock").clear();
+        let stop = CancellationToken::new();
+        let mut check = failing::spec();
+        check.alert_after = std::num::NonZeroU32::new(3);
+        let targets = vec![TargetSpec {
+            field: "a".into(),
+            path: "$.a".into(),
+            checks: vec![check],
+        }];
+        let limits = WindowLimits {
+            records: Some(2),
+            ..WindowLimits::default()
+        };
+        let mut runner = PipelineRunner::new(
+            name.into(),
+            Box::new(Scripted {
+                steps: steps.into(),
+                commit_error,
+                calls: Arc::clone(&calls),
+                stop: stop.clone(),
+            }),
+            Box::new(Noted(Arc::clone(&calls))),
+            Processor::new(name, "s", limits, targets).expect("a valid configuration"),
+            stop,
+        )
+        .keeping(Box::new(state.clone()));
+        let outcome = runner.run().await;
+        let calls = calls.lock().expect("no poisoned lock").clone();
+        (outcome, calls)
+    }
+
+    mod failing {
+        use dqstream_processor::{CheckSpec, ViolationSettings};
+        use dqstream_sdk::{Check, Observation, Outcome, RecordVerdict, Severity, Status};
+
+        struct Always;
+
+        impl Check for Always {
+            fn observe(&mut self, _: Observation<'_>) -> RecordVerdict {
+                RecordVerdict::Pass
+            }
+
+            fn finish(&mut self) -> Outcome {
+                Outcome {
+                    status: Status::Failed,
+                    severity: Severity::Warning,
+                    observed: None,
+                    threshold: None,
+                    message: String::new(),
+                    details: serde_json::Map::new(),
+                }
+            }
+        }
+
+        pub(super) fn spec() -> CheckSpec {
+            CheckSpec {
+                name: "always".into(),
+                kind: "always".into(),
+                violations: ViolationSettings::default(),
+                alert_after: None,
+                build: Box::new(|| Ok(Box::new(Always))),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn saves_the_count_between_publishing_and_committing_and_goes_on_with_it() {
+        let state = Memory::default();
+        let (outcome, calls) =
+            alerting("p", &state, None, vec![Step::Read(0..2), Step::Read(2..4)]).await;
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert_eq!(
+            calls,
+            [
+                "window 0: 1 false",
+                "saved",
+                "commit 0 1",
+                "window 2: 2 false",
+                "saved",
+                "commit 0 3",
+            ]
+        );
+
+        let (_, calls) = alerting("p", &state, None, vec![Step::Read(4..6)]).await;
+        assert_eq!(calls, ["window 4: 3 true", "saved", "commit 0 5"]);
+    }
+
+    #[tokio::test]
+    async fn does_not_count_twice_what_is_published_again() {
+        let state = Memory::default();
+        let down = Some(Error::Transient("down".into()));
+        let steps = vec![Step::Read(0..2), Step::Read(2..4)];
+        let (_, first) = alerting("p", &state, down, steps).await;
+
+        // Nothing was committed, so a restart reads everything again, and one window more.
+        let (_, again) = alerting("p", &state, None, vec![Step::Read(0..6)]).await;
+
+        let windows = |calls: &[String]| -> Vec<String> {
+            calls
+                .iter()
+                .filter(|call| call.starts_with("window"))
+                .cloned()
+                .collect()
+        };
+        assert_eq!(
+            windows(&again),
+            ["window 0: 1 false", "window 2: 2 false", "window 4: 3 true"]
+        );
+        assert_eq!(windows(&first), windows(&again)[..2]);
+    }
+
+    #[tokio::test]
+    async fn does_not_count_twice_what_a_taken_away_lane_reads_again() {
+        let state = Memory::default();
+        let steps = vec![
+            Step::Read(0..2),
+            Step::Read(2..4),
+            Step::Lose,
+            // The commit of the second window is taken not to have happened.
+            Step::Read(2..6),
+        ];
+        let (_, calls) = alerting("p", &state, None, steps).await;
+        let windows: Vec<_> = calls.iter().filter(|c| c.starts_with("window")).collect();
+        assert_eq!(
+            windows,
+            [
+                "window 0: 1 false",
+                "window 2: 2 false",
+                "window 2: 2 false",
+                "window 4: 3 true",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn counts_from_zero_where_reading_does_not_resume_behind_a_counted_window() {
+        let windows = |calls: Vec<String>| -> Vec<String> {
+            calls
+                .into_iter()
+                .filter(|call| call.starts_with("window"))
+                .collect()
+        };
+        // The lane goes away after two windows and comes back further on.
+        let state = Memory::default();
+        let steps = vec![
+            Step::Read(0..2),
+            Step::Read(2..4),
+            Step::Lose,
+            Step::Read(10..12),
+        ];
+        let (_, calls) = alerting("p", &state, None, steps).await;
+        assert_eq!(
+            windows(calls),
+            [
+                "window 0: 1 false",
+                "window 2: 2 false",
+                "window 10: 1 false"
+            ]
+        );
+
+        // So does a restart after somebody moved the position on.
+        let (_, calls) = alerting("p", &state, None, vec![Step::Read(20..22)]).await;
+        assert_eq!(windows(calls), ["window 20: 1 false"]);
+        let (_, calls) = alerting("p", &state, None, vec![Step::Read(22..24)]).await;
+        assert_eq!(windows(calls), ["window 22: 2 false"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn commits_nothing_before_the_state_is_saved() {
+        let state = Memory::default();
+        state.errors.lock().expect("no poisoned lock").extend([
+            Error::Transient("disk full".into()),
+            Error::Transient("disk full".into()),
+        ]);
+        let (outcome, calls) = alerting("p", &state, None, vec![Step::Read(0..2)]).await;
+        assert!(outcome.is_ok(), "{outcome:?}");
+        // The results are published once, however long saving takes.
+        assert_eq!(
+            calls,
+            [
+                "window 0: 1 false",
+                "not saved",
+                "not saved",
+                "saved",
+                "commit 0 1",
+            ]
+        );
+
+        state
+            .errors
+            .lock()
+            .expect("no poisoned lock")
+            .push(Error::Permanent("not allowed".into()));
+        let (outcome, calls) = alerting("p", &state, None, vec![Step::Read(2..4)]).await;
+        assert!(matches!(outcome, Err(Error::Permanent(_))), "{outcome:?}");
+        assert_eq!(calls, ["window 2: 2 false", "not saved"]);
+    }
+
+    #[tokio::test]
+    async fn refuses_the_state_of_another_pipeline_before_reading_anything() {
+        let state = Memory::default();
+        let _ = alerting("p", &state, None, vec![Step::Read(0..2)]).await;
+
+        let (outcome, calls) = alerting("q", &state, None, vec![Step::Read(0..2)]).await;
+
+        assert!(
+            matches!(&outcome, Err(Error::Permanent(e))
+                if e.contains("state in memory") && e.contains("pipeline 'p'")),
+            "{outcome:?}"
+        );
+        assert_eq!(calls, [""; 0]);
     }
 
     /// Fails to read with each of the given errors, then ends the run.
