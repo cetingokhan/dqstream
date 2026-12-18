@@ -7,7 +7,8 @@ use dqstream_sdk::Error;
 use rdkafka::{error::KafkaError, types::RDKafkaErrorCode as Code};
 
 /// Sorts a Kafka error. Anything not known to be hopeless is tried again, because brokers come
-/// back and topics get created.
+/// back and topics get created. A single report of an unknown topic is one of those; whether the
+/// topic is gone is decided by [`crate::absence`].
 ///
 /// # Arguments
 ///
