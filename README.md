@@ -61,12 +61,13 @@ docker compose down -v
 
 ## Configuration
 
-`config.toml` holds global settings. Environment variables with the `DQSTREAM_` prefix override
-it; nested keys are separated by `__`.
+`config.toml` holds global settings; a setting it does not know is refused. The variables below
+override it.
 
 | Variable | Description |
 |---|---|
 | `DQSTREAM_PIPELINES_PATH` | Path of the pipeline definitions file (default `pipelines.yaml`) |
+| `DQSTREAM_HEALTH_ADDRESS` | Where to answer health probes, such as `0.0.0.0:9000` |
 | `RUST_LOG` | Log filter, for example `info` or `debug` |
 
 `pipelines.yaml` defines the pipelines:

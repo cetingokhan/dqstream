@@ -42,8 +42,9 @@ Two files: the settings of the process, and the pipelines.
 | `health_address` | `DQSTREAM_HEALTH_ADDRESS` | not set | Where to answer [health probes](#health) |
 
 `config.toml` is read from the working directory if it is there; a file named with `--config` has
-to exist. Relative paths are relative to the working directory. Environment variables override the
-file. `RUST_LOG` sets what is logged (`info` by default), and a `.env` file in the working
+to exist. Relative paths are relative to the working directory. A setting in the file that is not in the
+table is refused. Environment variables override the file; others with the `DQSTREAM_` prefix are
+left alone, since they may be variables of the pipeline file. `RUST_LOG` sets what is logged (`info` by default), and a `.env` file in the working
 directory is loaded at start.
 
 ## Records that break a rule

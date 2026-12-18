@@ -20,7 +20,10 @@ source:
 | `position_file` | no | Where the last processed line number is kept. The folder must exist and be writable. Two pipelines must not share one. Without it, a restart reads the file from its beginning |
 
 The file is one lane, and the position of a record is its line number, counted from 0. A line
-counts once it ends with a newline. Blank lines are skipped. Records have no timestamp, so
+counts once it ends with a newline. Blank lines are skipped. If the file has fewer lines than the
+position file says were committed, for example because it was replaced by a shorter one, the
+pipeline stops with an error instead of skipping what is there; move the position file away to
+read the file from its start. A line that is still being written does not count. Records have no timestamp, so
 `window_duration` never closes a window of this source.
 
 ## Output: `file`
@@ -161,6 +164,11 @@ negligible: below one in a billion for a window of 100,000 different values.
   removed before the next one is written. A file that does not end with a newline and is not a
   results file is refused at start.
 - A line may be at most 16 MiB.
+- The position file is replaced in one step, and on Unix its folder is synced too, so that a power
+  loss does not leave an empty one. Elsewhere the folder is not synced.
+- An input with fewer lines than the position file says were committed stops the pipeline at
+  start, since it is not the file that was read before. This is checked only when the pipeline
+  starts: an input that is cut short while it runs is not noticed.
 - A check keeps no records and no values. `null_ratio` keeps two counters per window, and
   `duplicate_ratio` a [bounded](#memory-limit) set of hashes.
 - The engine counts the records that broke the rule of a check. It keeps their positions only for

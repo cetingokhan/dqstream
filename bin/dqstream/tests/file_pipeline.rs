@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 /// `violations` is the setting of that name of the check, as YAML.
 async fn run(directory: &Path, count: usize, violations: &str) -> Vec<serde_json::Value> {
     let path = |name: &str| directory.join(name).display().to_string();
-    let file: PipelinesFile = serde_yaml::from_str(&format!(
+    let file: PipelinesFile = yaml_serde::from_str(&format!(
         r"
 version: 1
 pipelines:

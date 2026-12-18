@@ -5,7 +5,7 @@
 //!
 //! The file is one lane, and the position of a record is its line number, counted from 0, so it
 //! can be read again. A line counts once it ends with a newline. The file is expected to only
-//! grow.
+//! grow; one that turns out shorter than the saved position is refused.
 
 use std::{
     path::{Path, PathBuf},
@@ -100,7 +100,19 @@ impl FileSource {
 
     /// Reads on until a whole line is in `self.line`; `false` at the end of the file.
     ///
+    /// The end of the file is also where a shortened input shows. Every line below `resume_at`
+    /// was complete when an earlier run committed it, and a file that is only appended to keeps
+    /// them, so a file that ends before them, counting only lines that end with a newline, is not
+    /// the file that was read before. A line that is still being written is not complete and
+    /// does not count. The rule can only fire at the first end of the file, as `next` is at
+    /// `resume_at` or beyond from then on, so a file that grows later is never refused.
+    ///
     /// May be cancelled at any time: what was read stays in `self.line`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Transient`] if the file cannot be read, and [`Error::Permanent`] if a
+    /// line is too long or the file has fewer lines than the position file says were committed.
     async fn read_line(&mut self) -> Result<bool, Error> {
         loop {
             let available = self
@@ -109,6 +121,9 @@ impl FileSource {
                 .await
                 .map_err(|e| Error::Transient(format!("cannot read '{}': {e}", self.stream)))?;
             if available.is_empty() {
+                if self.next < self.resume_at {
+                    return Err(self.shortened());
+                }
                 return Ok(false);
             }
             let newline = available.iter().position(|byte| *byte == b'\n');
@@ -126,6 +141,19 @@ impl FileSource {
             }
         }
     }
+
+    /// The refusal for an input that ends before the saved position.
+    fn shortened(&self) -> Error {
+        let position = self
+            .position_file
+            .as_ref()
+            .map_or_else(String::new, |path| format!(" in '{}'", path.display()));
+        Error::Permanent(format!(
+            "'{}' has {} lines, but {} were committed{position}; the file was probably replaced \
+             by a shorter one. To read it from the start, move the position file away",
+            self.stream, self.next, self.resume_at
+        ))
+    }
 }
 
 /// The temporary file that a new position is written to before it replaces the old one.
@@ -137,6 +165,18 @@ fn temporary(path: &Path) -> PathBuf {
     let mut temporary = path.to_path_buf().into_os_string();
     temporary.push(".tmp");
     temporary.into()
+}
+
+/// The folder that a file is in.
+///
+/// # Arguments
+///
+/// * `path` - the file; a bare name is in the working directory.
+#[cfg(unix)]
+fn folder(path: &Path) -> &Path {
+    path.parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
 }
 
 /// A new, empty file at `path`. What is there is removed, not written to, so that a link left
@@ -230,7 +270,16 @@ impl Source for FileSource {
                 .map_err(failed)?;
             file.sync_all().await.map_err(failed)?;
             drop(file);
-            fs::rename(&temporary, path).await.map_err(failed)
+            fs::rename(&temporary, path).await.map_err(failed)?;
+            // The rename is on disk only once the folder is.
+            #[cfg(unix)]
+            fs::File::open(folder(path))
+                .await
+                .map_err(failed)?
+                .sync_all()
+                .await
+                .map_err(failed)?;
+            Ok(())
         })
     }
 }
@@ -239,7 +288,7 @@ impl Source for FileSource {
 mod tests {
     use std::io::Write as _;
 
-    use dqstream_sdk::{Record, RecordHandler, Source};
+    use dqstream_sdk::{Error, Record, RecordHandler, Source};
 
     use super::{FileSource, FileSourceConfig};
     use crate::test_dir::TestDir;
@@ -306,6 +355,56 @@ mod tests {
         );
         // Without a position file the whole file is read again.
         assert_eq!(poll(&mut open(&directory, false), 10).await.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn refuses_an_input_that_ends_before_the_committed_line() {
+        let directory = TestDir::new("shortened");
+        std::fs::write(directory.path("in.ndjson"), "a\nb\nc\nd\n").expect("written");
+        let mut source = open(&directory, true);
+        assert_eq!(poll(&mut source, 10).await.len(), 4);
+        source.commit(0, 3).await.expect("committed");
+
+        // The file is replaced by one with two lines and a third that is not finished.
+        std::fs::write(directory.path("in.ndjson"), "a\nb\nc").expect("written");
+        let mut source = open(&directory, true);
+        let refused = source
+            .poll(10, &mut Seen::default())
+            .await
+            .expect_err("a refusal");
+        assert!(matches!(refused, Error::Permanent(_)), "{refused}");
+        let text = refused.to_string();
+        assert!(text.contains("in.ndjson"), "{text}");
+        assert!(text.contains("has 2 lines"), "{text}");
+        assert!(text.contains("4 were committed"), "{text}");
+        assert!(text.contains("move the position file away"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn accepts_an_input_that_ends_at_the_committed_line_and_grows_on() {
+        let directory = TestDir::new("grows");
+        std::fs::write(directory.path("in.ndjson"), "a\nb\n").expect("written");
+        let mut source = open(&directory, true);
+        assert_eq!(poll(&mut source, 10).await.len(), 2);
+        source.commit(0, 1).await.expect("committed");
+
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(directory.path("in.ndjson"))
+            .expect("opened");
+        let mut source = open(&directory, true);
+        assert_eq!(poll(&mut source, 10).await, []);
+        writeln!(file, "c").expect("written");
+        assert_eq!(poll(&mut source, 10).await, records(&[(2, "c")]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn finds_the_folder_of_a_file() {
+        use std::path::Path;
+
+        assert_eq!(super::folder(Path::new("a/position")), Path::new("a"));
+        assert_eq!(super::folder(Path::new("position")), Path::new("."));
     }
 
     #[test]
