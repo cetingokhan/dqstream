@@ -136,39 +136,49 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 - [x] Rebalance yönetimi
 - [x] Bekleyerek yeniden deneme, yayın başarısızken duraklatma, kalıcı hatada durdurma, pipeline kalmayınca hata koduyla çıkış
 - [x] Kafka için TLS ve SASL (PLAIN, SCRAM)
-- [ ] Bağlantı tanımları, pipeline başına birden fazla çıkış, bildirim arayüzü
-- [ ] HTTP çıkışı ve bildirimi: sonuçları ve alarmları ayrı bir container alabilsin
-- [ ] Provider uyumluluk testleri
-- [ ] Kullanımdan kaldırılmış `serde_yaml` yerine başka kütüphane
+- [x] Adlandırılmış bağlantılar
 - [x] İstatistikler için property testleri, ayrıştırıcılar için fuzzing
 - [x] `StateStore` ve art arda pencere alarmı
 - [x] Yeniden başlatma ve yeniden okuma testleri
-- [ ] Ayarlanabilir bellek bütçesi ve CI'da bellek regresyon kontrolü
+- [x] Kimlik doğrulayamayan Kafka çıkışı ve silinmiş topic yeniden denenmek yerine pipeline'ı durdursun ([#102](https://github.com/cetingokhan/dqstream/issues/102), [#104](https://github.com/cetingokhan/dqstream/issues/104))
+- [ ] Kafka yokluk kontrolünü sağlamlaştır ([#117](https://github.com/cetingokhan/dqstream/issues/117))
+- [ ] Pipeline dosyasındaki bilinmeyen üst düzey ayarlar reddedilsin ([#106](https://github.com/cetingokhan/dqstream/issues/106))
+- [ ] Dosya kaynağı: kısalan girdiyi bildir, konum dosyasını eşitle ([#107](https://github.com/cetingokhan/dqstream/issues/107))
+- [ ] Kafka çıkışı: büyük bir toplu işte gruplar arasında kapanma ve kaybedilen partition'lar ([#109](https://github.com/cetingokhan/dqstream/issues/109))
+- [ ] SDK yayınlanmadan önce oturtulsun: tüm partition'lar tek seferde commit edilsin, bildirim ve telemetri uzantı noktaları kullanılsın ya da kaldırılsın ([#103](https://github.com/cetingokhan/dqstream/issues/103), [#110](https://github.com/cetingokhan/dqstream/issues/110))
+- [ ] Pipeline başına birden fazla çıkış, bildirim arayüzü ([#28](https://github.com/cetingokhan/dqstream/issues/28))
+- [ ] HTTP çıkışı ve bildirimi: sonuçları ve alarmları ayrı bir container alabilsin ([#29](https://github.com/cetingokhan/dqstream/issues/29))
+- [ ] Provider uyumluluk testleri ([#27](https://github.com/cetingokhan/dqstream/issues/27))
+- [ ] Kullanımdan kaldırılmış `serde_yaml` yerine başka kütüphane ([#25](https://github.com/cetingokhan/dqstream/issues/25))
+- [ ] Ayarlanabilir bellek bütçesi ve CI'da bellek regresyon kontrolü ([#41](https://github.com/cetingokhan/dqstream/issues/41))
 
 ### M3 - Kontroller ve drift
-- [ ] Tip/şema, aralık ve küme, hacim ve tazelik kontrolleri
-- [ ] Bir kaydın alanları arasındaki kurallar; koşul ve karşılaştırma için yerleşik kontrol
 - [x] Tekrar eden kayıt kontrolü (`duplicate_ratio`)
-- [ ] Okunamayan kayıt ve metin deseni kontrolleri
 - [x] Kurallar için temel: kurala uymayan kayıtlar raporlanır
-- [ ] Kurallar için temel: motor referans penceresi üzerinden toplamları tutar
-- [ ] Referans penceresinin ortalamasından sapma kontrolü
-- [ ] `profile` komutu
-- [ ] Baseline formatı ve PSI
+- [ ] Tip/şema, aralık, küme, hacim ve tazelik kontrolleri ([#30](https://github.com/cetingokhan/dqstream/issues/30), [#31](https://github.com/cetingokhan/dqstream/issues/31), [#32](https://github.com/cetingokhan/dqstream/issues/32), [#33](https://github.com/cetingokhan/dqstream/issues/33), [#34](https://github.com/cetingokhan/dqstream/issues/34))
+- [ ] Bir kaydın alanları arasındaki kurallar; koşul ve karşılaştırma için yerleşik kontrol ([#81](https://github.com/cetingokhan/dqstream/issues/81), [#82](https://github.com/cetingokhan/dqstream/issues/82))
+- [ ] Okunamayan kayıt ve metin deseni kontrolleri ([#84](https://github.com/cetingokhan/dqstream/issues/84), [#85](https://github.com/cetingokhan/dqstream/issues/85))
+- [ ] Kurallar için temel: motor referans penceresi üzerinden toplamları tutar ([#93](https://github.com/cetingokhan/dqstream/issues/93))
+- [ ] Referans penceresinin ortalamasından sapma kontrolü ([#91](https://github.com/cetingokhan/dqstream/issues/91))
+- [ ] Sayısal ve kategorik alanlar için baseline formatı ve PSI ([#35](https://github.com/cetingokhan/dqstream/issues/35), [#37](https://github.com/cetingokhan/dqstream/issues/37), [#38](https://github.com/cetingokhan/dqstream/issues/38))
+- [ ] `profile` komutu ([#36](https://github.com/cetingokhan/dqstream/issues/36))
 
 ### M4 - v0.1.0 sürümü
-- [ ] SDK'yı yayınla ve özel derlemeyi belgele
-- [ ] Builder imajı: provider listesi girer, onları içeren imaj çıkar
-- [ ] Yayınlanmış container imajı ve binary'ler
-- [ ] 10 dakikalık başlangıç rehberi
 - [x] Yayınlanmış benchmark sonuçları
 - [x] Yazılı sürüm çıkarma süreci
+- [ ] Sürüm süreci: isim kontrolü ([#42](https://github.com/cetingokhan/dqstream/issues/42))
+- [ ] SDK'yı yayınla ve özel derlemeyi belgele ([#43](https://github.com/cetingokhan/dqstream/issues/43))
+- [ ] Builder imajı: provider listesi girer, onları içeren imaj çıkar ([#44](https://github.com/cetingokhan/dqstream/issues/44))
+- [ ] Yayınlanmış container imajı ve binary'ler, temel imajlar digest ile sabitlenir ([#39](https://github.com/cetingokhan/dqstream/issues/39), [#108](https://github.com/cetingokhan/dqstream/issues/108))
+- [ ] 10 dakikalık başlangıç rehberi ([#40](https://github.com/cetingokhan/dqstream/issues/40))
+- [ ] Dokümantasyon sitesi ve uçtan uca doküman yönetimi ([#60](https://github.com/cetingokhan/dqstream/issues/60))
+- [ ] Benchmark'lar: doğrudan mod, sonlu akışların yeniden oynatılması ve enjekte edilen hatalar ([#73](https://github.com/cetingokhan/dqstream/issues/73), [#74](https://github.com/cetingokhan/dqstream/issues/74))
 
 ### v0.1 sonrası
-`regex` ile çıkarma, Avro ve Protobuf, Apache Iggy, webhook bildirimi ve Prometheus provider'ları, diğer kaynaklar, birden fazla kopya; pencere istatistiği, farklı değer sayısı, sıra ve yüzdelik kontrolleri, ifade olarak yazılan kurallar için bir provider.
+`regex` ile çıkarma, Avro ve Protobuf, Apache Iggy ([#45](https://github.com/cetingokhan/dqstream/issues/45), [#46](https://github.com/cetingokhan/dqstream/issues/46), [#47](https://github.com/cetingokhan/dqstream/issues/47), [#48](https://github.com/cetingokhan/dqstream/issues/48)), webhook bildirimi ([#49](https://github.com/cetingokhan/dqstream/issues/49)) ve Prometheus ([#50](https://github.com/cetingokhan/dqstream/issues/50)) provider'ları, diğer kaynaklar, birden fazla kopya; pencere istatistiği, farklı değer sayısı, sıra ve yüzdelik kontrolleri ([#86](https://github.com/cetingokhan/dqstream/issues/86), [#87](https://github.com/cetingokhan/dqstream/issues/87), [#88](https://github.com/cetingokhan/dqstream/issues/88), [#89](https://github.com/cetingokhan/dqstream/issues/89)), ifade olarak yazılan kurallar için bir provider ([#94](https://github.com/cetingokhan/dqstream/issues/94), [#95](https://github.com/cetingokhan/dqstream/issues/95)). Yüksek hacimli kurulumlar için mimari bir öneri olarak açık ([#90](https://github.com/cetingokhan/dqstream/issues/90)); Deequ ve Stream DaQ için benchmark adaptörleri de bu listede ([#75](https://github.com/cetingokhan/dqstream/issues/75)).
 
-İleride ekleyeceğimiz kalite kuralları için planda tutulanlar: **kayan pencereler**, **akışlar
-arası join** ve **çok düğümlü küme** olarak çalışma. Her biri önce kendi tasarımını gerektirir:
+İleride ekleyeceğimiz kalite kuralları için planda tutulanlar: **kayan pencereler** ([#76](https://github.com/cetingokhan/dqstream/issues/76)), **akışlar
+arası join** ([#77](https://github.com/cetingokhan/dqstream/issues/77)) ve **çok düğümlü küme** ([#78](https://github.com/cetingokhan/dqstream/issues/78)) olarak çalışma. Her biri önce kendi tasarımını gerektirir:
 join, anahtarları ya da kayıtları tutmak zorundadır; [davranış sözleşmesindeki](#5-davranış-sözleşmesi)
 "ham veri biriktirilmez" kuralı bugün buna izin vermiyor. Nasıl ölçülecekleri
 [benchmark tasarımında](design/benchmarking.md#later-joins-sliding-windows-and-clusters) yazılı.
