@@ -64,7 +64,7 @@ request. CI lints it and installs it into a throwaway cluster.
 | Need | Now |
 |---|---|
 | Secured Kafka clusters | [TLS and SASL](../../providers/kafka/docs/index.md#tls-and-sasl) |
-| No passwords in a `ConfigMap` | [`${NAME}`](../running.md#secrets-and-variables) in source and sink settings |
+| No passwords in a `ConfigMap` | [`${NAME}`](../running.md#secrets-and-variables) in source, sink and notifier settings |
 | Probes | [`/livez` and `/readyz`](../running.md#health) |
 | Validating before a rollout | [`dqstream check`](../running.md#command-line) |
 

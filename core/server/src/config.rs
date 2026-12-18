@@ -39,7 +39,7 @@ impl Default for AppConfig {
 pub struct PipelinesFile {
     /// Version of the file format, see `docs/contracts.md`.
     pub version: u32,
-    /// Settings declared once, by name: a source or sink that names one with `connection_ref`
+    /// Settings declared once, by name: a source, sink or notifier that names one with `connection_ref`
     /// gets them as its own. Each is a map of settings, which its provider validates there.
     #[serde(default)]
     pub connections: yaml_serde::Mapping,
@@ -47,7 +47,7 @@ pub struct PipelinesFile {
     pub pipelines: Vec<PipelineConfig>,
 }
 
-/// A single pipeline: source → processing → targets (field + checks) → sink.
+/// A single pipeline: source → processing → targets (field + checks) → sinks and notifiers.
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct PipelineConfig {
@@ -55,8 +55,11 @@ pub struct PipelineConfig {
     pub name: String,
     /// Where records come from.
     pub source: SourceConfig,
-    /// Where results go.
-    pub sink: SinkConfig,
+    /// Where results go. At least one must be required, which is the default.
+    pub sinks: Vec<SinkConfig>,
+    /// Who is told about alerts. Optional: a notifier never holds the pipeline back.
+    #[serde(default)]
+    pub notifiers: Vec<NotifierConfig>,
     /// When windows close.
     pub processing: ProcessingConfig,
     /// One or more target fields, each with its own set of quality checks.
@@ -86,7 +89,29 @@ pub struct SourceConfig {
 pub struct SinkConfig {
     /// Sink type offered by a provider, for example `"kafka"`.
     pub kind: String,
-    /// The other keys of `sink`.
+    /// Whether the pipeline waits for this sink. A required sink that fails pauses reading until
+    /// it works again; an optional one is fed from a bounded queue, and what it cannot take is
+    /// dropped and logged.
+    #[serde(default = "required_by_default")]
+    pub required: bool,
+    /// The other keys of the sink.
+    #[serde(flatten)]
+    pub settings: yaml_serde::Mapping,
+}
+
+/// A sink is required unless the file says otherwise.
+const fn required_by_default() -> bool {
+    true
+}
+
+/// Who is told about alerts: the results of checks that fire, and nothing else.
+///
+/// Like a source, the settings belong to the provider of `kind`.
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct NotifierConfig {
+    /// Notifier type offered by a provider.
+    pub kind: String,
+    /// The other keys of the notifier.
     #[serde(flatten)]
     pub settings: yaml_serde::Mapping,
 }

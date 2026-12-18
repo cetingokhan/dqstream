@@ -81,10 +81,10 @@ pipelines:
       connection: "localhost:9092"
       topic: "orders"
       group_id: "dqstream-orders"
-    sink:
-      kind: kafka
-      connection: "localhost:9092"
-      topic: "dqstream-orders-results"
+    sinks:
+      - kind: kafka
+        connection: "localhost:9092"
+        topic: "dqstream-orders-results"
     processing:
       window_size: 1000        # records per partition
     targets:
@@ -98,7 +98,7 @@ pipelines:
               max_null_ratio: 0.05
 ```
 
-Each completed window produces one result per check on the sink topic, in the format of the
+Each completed window produces one result per check, written to every sink, in the format of the
 [result contract](docs/contracts.md). A result also counts the records that broke the rule of its
 check, and [names them](docs/running.md#records-that-break-a-rule), with their values if wanted,
 only when the file asks for it.
@@ -152,9 +152,9 @@ The standard provider reads newline delimited JSON and appends results to a file
       kind: file
       path: orders.ndjson
       position_file: orders.position   # optional: a restart continues instead of starting over
-    sink:
-      kind: file
-      path: results.ndjson
+    sinks:
+      - kind: file
+        path: results.ndjson
 ```
 
 A line counts once it ends with a newline, and the file is followed as it grows. A last result

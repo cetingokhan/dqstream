@@ -31,9 +31,9 @@ read the file from its start. A line that is still being written does not count.
 Appends one result per line, in the format of the [result contract](../../../docs/contracts.md).
 
 ```yaml
-sink:
-  kind: file
-  path: results.ndjson
+sinks:
+  - kind: file
+    path: results.ndjson
 ```
 
 | Key | Required | Meaning |

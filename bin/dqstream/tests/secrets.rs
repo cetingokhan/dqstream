@@ -25,7 +25,7 @@ connections: {connections}
 pipelines:
   - name: orders
     source: {source}
-    sink: {sink}
+    sinks: [{sink}]
     processing: {{ window_size: 10 }}
     targets:
       - field: amount
@@ -100,7 +100,7 @@ async fn a_setting_of_a_connection_is_shown_as_its_variable_too() {
 
     assert!(!message.contains(MARK), "{message}");
     assert!(
-        message.contains("Pipeline 'orders': sink:") && message.contains("`${PROTOCOL}`"),
+        message.contains("Pipeline 'orders': sinks[0]") && message.contains("`${PROTOCOL}`"),
         "{message}"
     );
 }

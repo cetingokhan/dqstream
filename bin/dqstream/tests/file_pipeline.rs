@@ -19,7 +19,7 @@ version: 1
 pipelines:
   - name: files
     source: {{ kind: file, path: '{input}', position_file: '{position}' }}
-    sink: {{ kind: file, path: '{output}' }}
+    sinks: [{{ kind: file, path: '{output}' }}]
     processing: {{ window_size: 10 }}
     targets:
       - field: amount
@@ -129,5 +129,56 @@ async fn lists_as_many_records_and_values_as_the_file_asks_for() {
         serde_json::json!({ "count": 2, "records": [{ "position": "10", "value": null }] })
     );
 
+    fs::remove_dir_all(&directory).expect("cleanup");
+}
+
+#[tokio::test]
+async fn writes_every_result_to_each_sink() {
+    let directory = std::env::temp_dir().join(format!("dqstream-sinks-{}", std::process::id()));
+    fs::create_dir_all(&directory).expect("a temporary directory");
+    append(&directory, 0..10);
+    let path = |name: &str| directory.join(name).display().to_string();
+    let file: PipelinesFile = yaml_serde::from_str(&format!(
+        r"
+version: 1
+pipelines:
+  - name: files
+    source: {{ kind: file, path: '{input}' }}
+    sinks:
+      - {{ kind: file, path: '{required}' }}
+      - {{ kind: file, path: '{optional}', required: false }}
+    processing: {{ window_size: 10 }}
+    targets:
+      - field: amount
+        extract: {{ mode: json_root, rule: $.amount }}
+        checks: [{{ kind: null_ratio, config: {{ max_null_ratio: 0.1 }} }}]
+",
+        input = path("in.ndjson"),
+        required = path("required.ndjson"),
+        optional = path("optional.ndjson"),
+    ))
+    .expect("a pipeline file");
+    let engine = Engine::builder()
+        .provider(&StandardProvider)
+        .build()
+        .expect("an engine");
+    let cancel = CancellationToken::new();
+    let running = engine.start(&file, &cancel).expect("the pipeline starts");
+
+    let read = |name: &str| fs::read_to_string(directory.join(name)).unwrap_or_default();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !(read("required.ndjson").ends_with('\n') && read("optional.ndjson").ends_with('\n'))
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("both sinks get the result");
+    cancel.cancel();
+    for (name, handle) in running {
+        assert!(handle.await.expect("no panic").is_ok(), "{name}");
+    }
+
+    assert_eq!(read("required.ndjson"), read("optional.ndjson"));
     fs::remove_dir_all(&directory).expect("cleanup");
 }

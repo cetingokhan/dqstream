@@ -204,7 +204,7 @@ version: 1
 pipelines:
   - name: "it"
     source: {{ kind: kafka, connection: "{brokers}", topic: "{topic}", group_id: "{topic}" }}
-    sink: {{ kind: kafka, connection: "{brokers}", topic: "{results_topic}" }}
+    sinks: [{{ kind: kafka, connection: "{brokers}", topic: "{results_topic}" }}]
     processing: {{ window_size: 10 }}
     targets:
       - field: amount
@@ -257,7 +257,7 @@ version: 1
 pipelines:
   - name: "secured"
     source: {{ kind: kafka, connection: "{brokers}", topic: "{topic}", group_id: "{topic}", security: {security} }}
-    sink: {{ kind: kafka, connection: "{brokers}", topic: "{topic}-results", security: {security} }}
+    sinks: [{{ kind: kafka, connection: "{brokers}", topic: "{topic}-results", security: {security} }}]
     processing: {{ window_size: 10 }}
     targets:
       - field: amount
@@ -400,7 +400,7 @@ version: 1
 pipelines:
   - name: "moving"
     source: {{ kind: kafka, connection: "{brokers}", topic: "{topic}", group_id: "{topic}" }}
-    sink: {{ kind: kafka, connection: "{brokers}", topic: "{topic}-results" }}
+    sinks: [{{ kind: kafka, connection: "{brokers}", topic: "{topic}-results" }}]
     processing: {processing}
     targets:
       - field: amount
@@ -511,7 +511,7 @@ version: 1
 pipelines:
   - name: "sink"
     source: {{ kind: kafka, connection: "{brokers}", topic: "{topic}", group_id: "{topic}" }}
-    sink: {sink}
+    sinks: [{sink}]
     processing: {{ window_size: 10 }}
     targets:
       - field: amount

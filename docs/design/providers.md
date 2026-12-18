@@ -4,10 +4,9 @@ Status: 2026-12-17. The extension model (compiled in) is **accepted** and
 [enforced](../standards.md#extension-model). The interfaces now live in [`sdk/`](../../sdk/src/lib.rs),
 which replaces the sketch below wherever they differ.
 
-**Notifiers and telemetry are planned and are not part of the SDK yet.** The engine
-does not create or call them, so providers cannot register them until it does. The notifier arrives with
-[#28](https://github.com/cetingokhan/dqstream/issues/28), telemetry with a later issue; the
-sketches below show what is intended.
+**Telemetry is planned and is not part of the SDK yet.** The engine does not create or call it,
+so providers cannot register it until it does; the sketches below show what is intended. The
+notifier is in the SDK, and the engine feeds it; no provider offers one yet.
 
 ## Goal
 
@@ -24,7 +23,7 @@ system. A provider is a Rust crate that depends on the SDK and registers what it
 | Source | Reads records, commits positions | Kafka, Apache Iggy, Redis Streams |
 | Check | Accumulates values, gives a verdict per window | `null_ratio`, PSI, a company rule |
 | Output | Receives every result | Kafka topic, S3, a database |
-| Notifier (planned, not in the SDK yet) | Receives alerts only | webhook, Slack, PagerDuty |
+| Notifier | Receives alerts only | webhook, Slack, PagerDuty |
 | Telemetry (planned, not in the SDK yet) | Receives engine events and measurements | Prometheus, OpenTelemetry |
 
 Decoders (Avro, Protobuf) and extractors (`regex`) can become extension points later.
@@ -149,9 +148,10 @@ pub trait Provider: Send + Sync {
 }
 ```
 
-Planned, not in the SDK yet: `Notifier`, which receives an alert through
-`notify(&mut self, alert) -> BoxFuture<Result<(), Error>>`, and `Telemetry`, which takes note of an
-engine event through `record(&self, event)`. Their exact shape is for the issues that add them.
+`Notifier` receives the results of the checks that alert through
+`notify(&mut self, alerts: &[CheckResult]) -> BoxFuture<Result<(), Error>>`; the list is never
+empty, and a failure is not tried again. Planned, not in the SDK yet: `Telemetry`, which takes note
+of an engine event through `record(&self, event)`. Its exact shape is for the issue that adds it.
 
 Performance rules built into the interfaces:
 
@@ -181,11 +181,11 @@ pipelines:
         extract: { mode: json_root, rule: "$.payload.amount" }
         checks:
           - { kind: null_ratio, config: { max_null_ratio: 0.05 } }
-    outputs:
-      - { kind: kafka, connection: main, config: { topic: dq-results }, required: true }
-      - { kind: s3, config: { bucket: dq-archive }, required: false }   # a third-party provider
-    notifiers:   # planned, with #28; the pipeline file refuses this key today
-      - { kind: webhook, config: { url_env: ALERT_URL } }
+    sinks:   # the key is `sinks`, and each entry is flat like a source
+      - { kind: kafka, connection: main, topic: dq-results }                 # required by default
+      - { kind: s3, bucket: dq-archive, required: false }                    # a third-party provider
+    notifiers:
+      - { kind: webhook, url: "${ALERT_URL}" }
 ```
 
 ## Failure semantics
@@ -194,8 +194,9 @@ pipelines:
 |---|---|
 | Source | Transient: retry. Permanent: stop the pipeline |
 | Required output | Pause consumption, retry, commit nothing |
-| Optional output | Retry from a bounded queue, then drop and log; never blocks commit |
-| Notifier, telemetry (planned) | Bounded queue; drop and log; never blocks the pipeline |
+| Optional output | Bounded queue, tried once per batch; what does not fit or fails is dropped and logged; never blocks commit. When the pipeline stops it gets a few seconds to finish |
+| Notifier | The same, and it is given only the results of checks that alert |
+| Telemetry (planned) | Bounded queue; drop and log; never blocks the pipeline |
 | Check | Report the error as that check's result; continue |
 
 ## Layout

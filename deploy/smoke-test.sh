@@ -27,7 +27,7 @@ pipelines:
       topic: orders
       group_id: smoke
       security: { protocol: sasl_ssl, mechanism: SCRAM-SHA-512, username: u, password: "${PASSWORD}" }
-    sink: { kind: kafka, connection: "nowhere.invalid:9092", topic: results }
+    sinks: [{ kind: kafka, connection: "nowhere.invalid:9092", topic: results }]
     processing: { window_size: 10 }
     targets:
       - field: amount

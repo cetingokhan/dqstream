@@ -14,7 +14,7 @@ use std::{fs, process, thread};
 
 use dqstream_provider_standard::{DuplicateRatio, FileOutputConfig, FileSourceConfig, NullRatio};
 use dqstream_sdk::{
-    BoxFuture, CheckResult, Error, Output, Provider, RecordHandler, Registry, Source,
+    BoxFuture, CheckResult, Error, Notifier, Output, Provider, RecordHandler, Registry, Source,
 };
 use dqstream_server::{Engine, bootstrap::load_pipelines, config::PipelinesFile};
 
@@ -48,6 +48,12 @@ impl Output for Nowhere {
     }
 }
 
+impl Notifier for Nowhere {
+    fn notify<'a>(&'a mut self, _: &'a [CheckResult]) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
 impl Provider for Offline {
     fn name(&self) -> &'static str {
         "offline"
@@ -64,6 +70,7 @@ impl Provider for Offline {
         })?;
         registry.add_source("kafka", |_| Ok(Box::new(Nowhere)))?;
         registry.add_output("kafka", |_| Ok(Box::new(Nowhere)))?;
+        registry.add_notifier("hook", |_| Ok(Box::new(Nowhere)))?;
         registry.add_check("null_ratio", |settings| {
             Ok(Box::new(NullRatio::new(&settings.parse()?)?))
         })?;

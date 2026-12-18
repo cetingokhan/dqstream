@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
 use crate::{
+    extras::{Extra, Extras},
     health::{Health, Reporter},
     state::{Snapshot, StateStore},
 };
@@ -38,8 +39,10 @@ pub struct PipelineRunner {
     name: String,
     /// Where the records come from.
     source: Box<dyn Source>,
-    /// Where the results go.
-    output: Box<dyn Output>,
+    /// The sinks that have to store the results, by the name logs call them. At least one.
+    outputs: Vec<(String, Box<dyn Output>)>,
+    /// Optional sinks and notifiers, started with the pipeline.
+    extras: Vec<Extra>,
     /// Windows and checks of the pipeline.
     processor: Processor,
     /// Cancelled to stop the pipeline.
@@ -48,6 +51,8 @@ pub struct PipelineRunner {
     reporter: Reporter,
     /// Keeps what has to survive a restart, if anything has to.
     state: Option<Box<dyn StateStore>>,
+    /// The optional sinks and notifiers while the pipeline runs.
+    fed: Option<Extras>,
 }
 
 impl std::fmt::Debug for PipelineRunner {
@@ -65,14 +70,16 @@ impl PipelineRunner {
     ///
     /// * `name` - name of the pipeline, for logs.
     /// * `source` - where records come from.
-    /// * `output` - where results go.
+    /// * `outputs` - the sinks the pipeline waits for, each with the name logs call it by. While
+    ///   one of them fails nothing is read, and nothing is committed until all have stored the
+    ///   results.
     /// * `processor` - the windows and checks of this pipeline.
     /// * `cancel_token` - cancel it to stop the pipeline.
     #[must_use]
     pub fn new(
         name: String,
         source: Box<dyn Source>,
-        output: Box<dyn Output>,
+        outputs: Vec<(String, Box<dyn Output>)>,
         processor: Processor,
         cancel_token: CancellationToken,
     ) -> Self {
@@ -80,11 +87,13 @@ impl PipelineRunner {
         Self {
             name,
             source,
-            output,
+            outputs,
+            extras: Vec::new(),
             processor,
             cancel_token,
             reporter,
             state: None,
+            fed: None,
         }
     }
 
@@ -96,6 +105,18 @@ impl PipelineRunner {
     #[must_use]
     pub fn reporting(mut self, reporter: Reporter) -> Self {
         self.reporter = reporter;
+        self
+    }
+
+    /// Adds optional sinks and notifiers, which are fed after the required sinks have stored the
+    /// results and never waited for.
+    ///
+    /// # Arguments
+    ///
+    /// * `extras` - started when the pipeline runs, and stopped when it ends.
+    #[must_use]
+    pub fn also_feeding(mut self, extras: Vec<Extra>) -> Self {
+        self.extras = extras;
         self
     }
 
@@ -119,10 +140,14 @@ impl PipelineRunner {
     /// whose results were published.
     pub async fn run(&mut self) -> Result<(), Error> {
         info!(pipeline = %self.name, "Pipeline started");
+        self.fed = Some(Extras::start(&self.name, std::mem::take(&mut self.extras)));
         let outcome = match self.restore().await {
             Ok(()) => self.consume().await,
             Err(e) => Err(e),
         };
+        if let Some(extras) = self.fed.take() {
+            extras.finish().await;
+        }
         if let Err(e) = &outcome {
             error!(pipeline = %self.name, error = %e, "Pipeline stopping");
         }
@@ -285,7 +310,7 @@ impl PipelineRunner {
         let Self {
             name,
             source,
-            output,
+            outputs,
             cancel_token,
             reporter,
             state,
@@ -302,15 +327,18 @@ impl PipelineRunner {
             source.stand_by(&mut note).await
         };
         let storing = async {
-            let output = output.as_mut();
-            if !store(name, output, cancel_token, reporter, results, &revoked).await? {
-                return Ok(false);
-            }
+            let Some(stored) =
+                store(name, outputs, cancel_token, reporter, results, &revoked).await?
+            else {
+                return Ok(None);
+            };
             match (state, &snapshot) {
                 (Some(state), Some(snapshot)) => {
-                    save(name, state.as_mut(), cancel_token, reporter, snapshot).await
+                    let saved =
+                        save(name, state.as_mut(), cancel_token, reporter, snapshot).await?;
+                    Ok(saved.then_some(stored))
                 }
-                _ => Ok(true),
+                _ => Ok(Some(stored)),
             }
         };
         let stored = tokio::select! {
@@ -324,16 +352,25 @@ impl PipelineRunner {
         let revoked = revoked.into_inner().unwrap_or_else(PoisonError::into_inner);
         self.processor.revoked(&revoked);
         positions.retain(|lane, _| !revoked.contains(lane));
-        stored
+        let Some(mut stored) = stored? else {
+            return Ok(false);
+        };
+        // A lane may have been taken away during the last attempt.
+        stored.retain(|result| !revoked.contains(&result.window.lane));
+        if let Some(extras) = &mut self.fed {
+            extras.offer(stored);
+        }
+        Ok(true)
     }
 }
 
-/// Publishes the results, trying again after passing errors. Returns `false` if cancelled first.
+/// Publishes the results to every output, trying again after passing errors, and only those that
+/// have not stored them yet. Returns the results that were stored, or `None` if cancelled first.
 ///
 /// # Arguments
 ///
 /// * `pipeline` - name of the pipeline, for logs.
-/// * `output` - where results go.
+/// * `outputs` - where results go, with the names they are logged by.
 /// * `cancel_token` - cancel it to give up.
 /// * `reporter` - told when publishing fails and when it works again.
 /// * `results` - published together.
@@ -341,13 +378,14 @@ impl PipelineRunner {
 ///   with nothing left to publish it is done.
 async fn store(
     pipeline: &str,
-    output: &mut dyn Output,
+    outputs: &mut [(String, Box<dyn Output>)],
     cancel_token: &CancellationToken,
     reporter: &mut Reporter,
     mut results: Vec<CheckResult>,
     revoked: &Mutex<Vec<u32>>,
-) -> Result<bool, Error> {
+) -> Result<Option<Vec<CheckResult>>, Error> {
     let mut wait = RETRY.0;
+    let mut stored = vec![false; outputs.len()];
     loop {
         {
             let revoked = revoked.lock().unwrap_or_else(PoisonError::into_inner);
@@ -356,21 +394,27 @@ async fn store(
         if results.is_empty() {
             // Nothing is being tried again any more.
             reporter.publishing(false);
-            return Ok(true);
+            return Ok(Some(results));
         }
-        match output.publish(&results).await {
-            Ok(()) => {
-                reporter.publishing(false);
-                return Ok(true);
+        for ((name, output), stored) in outputs.iter_mut().zip(&mut stored) {
+            if *stored {
+                continue;
             }
-            Err(Error::Transient(e)) => {
-                warn!(pipeline, error = %e, "Publish failed, trying again");
-                reporter.publishing(true);
+            match output.publish(&results).await {
+                Ok(()) => *stored = true,
+                Err(Error::Transient(e)) => {
+                    warn!(pipeline, sink = %name, error = %e, "Publish failed, trying again");
+                }
+                Err(e) => return Err(e),
             }
-            Err(e) => return Err(e),
+        }
+        let failing = stored.iter().any(|stored| !stored);
+        reporter.publishing(failing);
+        if !failing {
+            return Ok(Some(results));
         }
         tokio::select! {
-            () = cancel_token.cancelled() => return Ok(false),
+            () = cancel_token.cancelled() => return Ok(None),
             () = tokio::time::sleep(wait) => wait = (wait * 2).min(RETRY.1),
         }
     }
@@ -424,7 +468,15 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     use super::PipelineRunner;
-    use crate::state::{Snapshot, StateStore};
+    use crate::{
+        extras::{Extra, Receiver},
+        state::{Snapshot, StateStore},
+    };
+
+    /// The only sink of a pipeline.
+    fn only(output: impl Output + 'static) -> Vec<(String, Box<dyn Output>)> {
+        vec![("sinks[0]".to_string(), Box::new(output))]
+    }
 
     /// What the source and the output were asked to do, in order.
     type Calls = Arc<Mutex<Vec<String>>>;
@@ -511,6 +563,19 @@ mod tests {
     /// Runs two records through a window of two, with a check so that there is a result.
     async fn run(errors: Vec<Error>) -> (Result<(), Error>, Vec<String>) {
         let calls = Calls::default();
+        let output = Flaky {
+            errors,
+            calls: Arc::clone(&calls),
+        };
+        run_into(only(output), Vec::new(), calls).await
+    }
+
+    /// Like [`run`], into the given sinks and extras.
+    async fn run_into(
+        outputs: Vec<(String, Box<dyn Output>)>,
+        extras: Vec<Extra>,
+        calls: Calls,
+    ) -> (Result<(), Error>, Vec<String>) {
         let stop = CancellationToken::new();
         let targets = vec![TargetSpec {
             field: "a".into(),
@@ -524,10 +589,7 @@ mod tests {
                 calls: Arc::clone(&calls),
                 stop: stop.clone(),
             }),
-            Box::new(Flaky {
-                errors,
-                calls: Arc::clone(&calls),
-            }),
+            outputs,
             Processor::new(
                 "p",
                 "s",
@@ -539,7 +601,8 @@ mod tests {
             )
             .expect("a valid configuration"),
             stop,
-        );
+        )
+        .also_feeding(extras);
         let outcome = runner.run().await;
         let calls = calls.lock().expect("no poisoned lock").clone();
         (outcome, calls)
@@ -599,6 +662,106 @@ mod tests {
         let (outcome, calls) = run(vec![Error::Permanent("not allowed".into())]).await;
         assert!(matches!(outcome, Err(Error::Permanent(_))), "{outcome:?}");
         assert_eq!(calls, ["failed"]);
+    }
+
+    /// A sink that notes its name, and fails with each of the given errors before it works.
+    struct Named {
+        name: &'static str,
+        errors: Vec<Error>,
+        calls: Calls,
+    }
+
+    impl Output for Named {
+        fn publish<'a>(&'a mut self, _: &'a [CheckResult]) -> BoxFuture<'a, Result<(), Error>> {
+            let outcome = self.errors.pop().map_or(Ok(()), Err);
+            let what = if outcome.is_ok() { "stored" } else { "failed" };
+            note(&self.calls, format!("{} {what}", self.name));
+            Box::pin(async { outcome })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn commits_after_every_required_sink_and_tries_again_only_the_one_that_failed() {
+        let calls = Calls::default();
+        let sink = |name: &'static str, errors| -> (String, Box<dyn Output>) {
+            (
+                name.to_string(),
+                Box::new(Named {
+                    name,
+                    errors,
+                    calls: Arc::clone(&calls),
+                }),
+            )
+        };
+        let outputs = vec![
+            sink("a", Vec::new()),
+            sink("b", vec![Error::Transient("down".into())]),
+        ];
+
+        let (outcome, calls) = run_into(outputs, Vec::new(), Arc::clone(&calls)).await;
+
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert_eq!(calls, ["a stored", "b failed", "b stored", "commit 3 9"]);
+    }
+
+    #[tokio::test]
+    async fn commits_nothing_when_one_required_sink_cannot_work() {
+        let calls = Calls::default();
+        let outputs: Vec<(String, Box<dyn Output>)> = vec![
+            (
+                "a".into(),
+                Box::new(Named {
+                    name: "a",
+                    errors: Vec::new(),
+                    calls: Arc::clone(&calls),
+                }),
+            ),
+            (
+                "b".into(),
+                Box::new(Named {
+                    name: "b",
+                    errors: vec![Error::Permanent("not allowed".into())],
+                    calls: Arc::clone(&calls),
+                }),
+            ),
+        ];
+
+        let (outcome, calls) = run_into(outputs, Vec::new(), calls).await;
+
+        assert!(matches!(outcome, Err(Error::Permanent(_))), "{outcome:?}");
+        assert_eq!(calls, ["a stored", "b failed"]);
+    }
+
+    /// Takes the results and never answers.
+    struct Hanging;
+
+    impl Output for Hanging {
+        fn publish<'a>(&'a mut self, _: &'a [CheckResult]) -> BoxFuture<'a, Result<(), Error>> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn does_not_wait_for_an_optional_sink() {
+        let calls = Calls::default();
+        let extras = vec![Extra {
+            label: "sinks[1] (hanging)".into(),
+            receiver: Receiver::Output(Box::new(Hanging)),
+        }];
+        let output = Flaky {
+            errors: Vec::new(),
+            calls: Arc::clone(&calls),
+        };
+
+        let (outcome, calls) = tokio::time::timeout(
+            Duration::from_secs(10),
+            run_into(only(output), extras, calls),
+        )
+        .await
+        .expect("the pipeline is not held up");
+
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert_eq!(calls, ["published", "commit 3 9"]);
     }
 
     #[tokio::test]
@@ -693,6 +856,11 @@ mod tests {
     /// Completes a window of one record in lanes 3 and 4, and takes `lost` away while the
     /// results cannot be published.
     async fn lose(lost: Vec<u32>) -> Vec<String> {
+        lose_into(lost, Vec::new()).await
+    }
+
+    /// Like [`lose`], with optional sinks and notifiers.
+    async fn lose_into(lost: Vec<u32>, extras: Vec<Extra>) -> Vec<String> {
         let calls = Calls::default();
         let stop = CancellationToken::new();
         let targets = vec![TargetSpec {
@@ -712,15 +880,35 @@ mod tests {
                 calls: Arc::clone(&calls),
                 stop: stop.clone(),
             }),
-            Box::new(Lanes {
+            only(Lanes {
                 failures: 2,
                 calls: Arc::clone(&calls),
             }),
             Processor::new("p", "s", limits, targets).expect("a valid configuration"),
             stop,
-        );
+        )
+        .also_feeding(extras);
         runner.run().await.expect("a clean end");
         calls.lock().expect("no poisoned lock").clone()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn gives_an_optional_sink_nothing_of_a_lane_that_was_taken_away() {
+        let calls = Calls::default();
+        let extras = vec![Extra {
+            label: "sinks[1] (noting)".into(),
+            receiver: Receiver::Output(Box::new(Lanes {
+                failures: 0,
+                calls: Arc::clone(&calls),
+            })),
+        }];
+
+        let required = lose_into(vec![3], extras).await;
+
+        // Lane 3 is lost while the required sink fails; what is left is lane 4.
+        assert_eq!(required.last().map(String::as_str), Some("commit 4 0"));
+        let extra = calls.lock().expect("no poisoned lock").clone();
+        assert_eq!(extra, ["publish [4]"]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -902,7 +1090,7 @@ mod tests {
                 calls: Arc::clone(&calls),
                 stop: stop.clone(),
             }),
-            Box::new(Noted(Arc::clone(&calls))),
+            only(Noted(Arc::clone(&calls))),
             Processor::new(name, "s", limits, targets).expect("a valid configuration"),
             stop,
         )
@@ -1146,7 +1334,7 @@ mod tests {
                 calls: Arc::clone(&calls),
                 stop: stop.clone(),
             }),
-            Box::new(Flaky {
+            only(Flaky {
                 errors: Vec::new(),
                 calls: Arc::clone(&calls),
             }),

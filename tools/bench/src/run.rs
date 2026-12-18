@@ -344,7 +344,7 @@ impl Setup {
                 yaml,
                 "- name: p{pipeline}\n  \
                    source: {{ kind: kafka, connection: '{address}', topic: '{input}', group_id: '{input}' }}\n  \
-                   sink: {{ kind: kafka, connection: '{address}', topic: '{}' }}\n  \
+                   sinks: [{{ kind: kafka, connection: '{address}', topic: '{}' }}]\n  \
                    processing: {{ {processing} }}\n  \
                    targets:\n",
                 topics.results

@@ -1,0 +1,14 @@
+version: 1
+pipelines:
+  - name: optional
+    source: { kind: file, path: orders.ndjson }
+    sinks:
+      - { kind: file, path: results.ndjson }
+      - { kind: file, path: archive.ndjson, required: false }
+    notifiers: [{ kind: hook }]
+    processing: { window_size: 100 }
+    targets:
+      - field: amount
+        extract: { mode: json_root, rule: $.payload.amount }
+        checks:
+          - { kind: null_ratio, config: { max_null_ratio: 0.05 } }

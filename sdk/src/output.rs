@@ -15,6 +15,9 @@ pub trait Output: Send {
     ///
     /// # Errors
     ///
-    /// Returns an [`Error`] if any result may not have been stored.
+    /// Returns an [`Error`] if any result may not have been stored. The engine logs it, so it
+    /// must not quote settings, such as an address that holds a secret, nor the content of a
+    /// result. The call must be asynchronous: one that blocks its thread keeps the pipeline from
+    /// stopping.
     fn publish<'a>(&'a mut self, results: &'a [CheckResult]) -> BoxFuture<'a, Result<(), Error>>;
 }

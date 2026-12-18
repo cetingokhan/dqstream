@@ -31,7 +31,7 @@ const LIMITS: &str = "## Guarantees and limits";
 const BASE: &str = r#"
 name: example
 source: { kind: file, path: orders.ndjson }
-sink: { kind: file, path: results.ndjson }
+sinks: [{ kind: file, path: results.ndjson }]
 processing: { window_size: 1000 }
 targets:
   - field: amount
@@ -144,6 +144,7 @@ fn accepted_keys(registry: &Registry, what: &str, kind: &str) -> Result<Vec<Stri
         "source" => registry.create_source(kind, &settings).err(),
         "check" => registry.create_check(kind, &settings).err(),
         "output" => registry.create_output(kind, &settings).err(),
+        "notifier" => registry.create_notifier(kind, &settings).err(),
         other => {
             return Err(format!(
                 "this test does not know the extension point {other}"
@@ -219,7 +220,9 @@ fn pipeline_file(example: &str) -> Result<Value, String> {
     let mut pipeline: Value = yaml_serde::from_str(BASE).expect("the base pipeline");
     for (key, part) in fragment {
         let place = match key.as_str() {
-            Some("source" | "sink" | "processing" | "targets" | "state_file") => &mut pipeline,
+            Some("source" | "sinks" | "notifiers" | "processing" | "targets" | "state_file") => {
+                &mut pipeline
+            }
             Some("checks") => &mut pipeline["targets"][0],
             _ => return Err(format!("unknown part of a pipeline: {key:?}")),
         };

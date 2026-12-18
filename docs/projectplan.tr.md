@@ -25,7 +25,7 @@ Mesajları tek tek geçerli olduğu halde zamanla bozulan (null oranı artan, da
 ## 4. Kapsam
 
 ### v0.1 içinde
-- Provider SDK: kaynak, kontrol ve çıkış çekirdek değiştirilmeden eklenebilir; bildirim ve telemetri, motor kullanmaya başlayınca SDK'ya girer ([tasarım](design/providers.md)); provider'lar derlemeye dahil edilir, çalışırken yüklenmez ([kural](standards.md#extension-model))
+- Provider SDK: kaynak, kontrol ve çıkış çekirdek değiştirilmeden eklenebilir; bildirim SDK'da, telemetri ise motor kullanmaya başlayınca girer ([tasarım](design/providers.md)); provider'lar derlemeye dahil edilir, çalışırken yüklenmez ([kural](standards.md#extension-model))
 - Kafka provider'ı: kaynak ve sonuç çıkışı, JSON mesajlar
 - Standart provider: yerleşik kontroller, dosya kaynağı ve dosya çıkışı
 - Kafka için TLS ve SASL (PLAIN, SCRAM)
@@ -146,7 +146,7 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 - [x] Dosya kaynağı: kısalan girdiyi bildir, konum dosyasını eşitle ([#107](https://github.com/cetingokhan/dqstream/issues/107))
 - [x] Kafka çıkışı: büyük bir toplu işte gruplar arasında kapanma ve kaybedilen partition'lar, sınır olarak belgelendi ([#109](https://github.com/cetingokhan/dqstream/issues/109))
 - [x] SDK yayınlanmadan önce oturtulsun: tüm partition'lar tek seferde commit edilsin, bildirim ve telemetri uzantı noktaları kullanılsın ya da kaldırılsın ([#103](https://github.com/cetingokhan/dqstream/issues/103), [#110](https://github.com/cetingokhan/dqstream/issues/110))
-- [ ] Pipeline başına birden fazla çıkış, bildirim arayüzü ([#28](https://github.com/cetingokhan/dqstream/issues/28))
+- [x] Pipeline başına birden fazla çıkış, bildirim arayüzü ([#28](https://github.com/cetingokhan/dqstream/issues/28))
 - [ ] HTTP çıkışı ve bildirimi: sonuçları ve alarmları ayrı bir container alabilsin ([#29](https://github.com/cetingokhan/dqstream/issues/29))
 - [x] Provider uyumluluk testleri ([#27](https://github.com/cetingokhan/dqstream/issues/27))
 - [x] Kullanımdan kaldırılmış `serde_yaml` yerine başka kütüphane ([#25](https://github.com/cetingokhan/dqstream/issues/25))

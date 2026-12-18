@@ -214,9 +214,11 @@ pipelines:
 
 - A file without `version`, or with a version the binary does not support, is refused at start.
 - Unknown keys are refused.
-- In the settings of a `source` or `sink`, `${NAME}` is taken from the environment; see
+- In the settings of a `source`, of a sink under `sinks` or of a notifier under `notifiers`,
+  `${NAME}` is taken from the environment; see
   [secrets and variables](running.md#secrets-and-variables).
-- `connections` is optional. A `source` or `sink` also takes the settings of the one its
-  `connection_ref` names; see [named connections](running.md#named-connections).
+- `connections` is optional. A `source`, sink or notifier also takes the settings of the
+  one its `connection_ref` names; see [named connections](running.md#named-connections).
 - Adding an optional key keeps the version. A change that makes a valid file invalid, or gives it
-  another meaning, needs a new version.
+  another meaning, needs a new version. Before 1.0 a minor release may change the format
+  without one, as the [changelog](../CHANGELOG.md) says; `sinks` replacing `sink` is such a change.
