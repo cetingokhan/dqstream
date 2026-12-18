@@ -13,6 +13,7 @@ serde_json = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util"] }
 
 [dev-dependencies]
+dqstream_sdk = { workspace = true, features = ["conformance"] }
 dqstream_processor = { workspace = true }
 proptest = { workspace = true }
 

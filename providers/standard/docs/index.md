@@ -158,6 +158,11 @@ negligible: below one in a billion for a window of 100,000 different values.
 
 ## Guarantees and limits
 
+- The file source and output pass the SDK's [conformance
+  kit](../../../docs/writing-a-check.md#the-conformance-kit). Its error cases are an input that is
+  missing, a position file that cannot be read or written, an input shorter than the position
+  file says, and, for the output, a file that is not a results file. A read or write that fails
+  half way through is not in the kit: the provider's own tests cover it.
 - The file output returns only after the results are on disk. Positions are committed after
   that, so delivery is at-least-once.
 - The results file is created with the first result. A result that a crash left half written is

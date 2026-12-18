@@ -216,7 +216,8 @@ the source and output interfaces it shows early whether they are really broker i
 
 - The core never depends on a provider; a provider depends only on the SDK.
 - A provider's dependencies stay in that provider.
-- Every source and output passes the conformance tests.
+- Every source and output passes the conformance tests: the kit in `dqstream_sdk::conformance`,
+  described in [writing a provider](../writing-a-check.md#the-conformance-kit).
 - The SDK follows semantic versioning; third-party providers need it published on crates.io.
 
 ## Open questions

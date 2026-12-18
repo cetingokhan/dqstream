@@ -116,6 +116,12 @@ its default settings, and the pipeline goes on. It does not create a source topi
 
 ## Guarantees and limits
 
+- The source and the sink pass the SDK's [conformance
+  kit](../../../docs/writing-a-check.md#the-conformance-kit), on a broker that runs inside the
+  test. Its error cases are settings that are refused when the source or sink is built (a topic
+  that is a pattern, incomplete SASL) and, for the source, a consumer group that the broker
+  refuses. A transient failure, and a sink that cannot publish, are not in the kit: the
+  provider's own tests and `./dqdev it` cover them.
 - Offsets are committed only after their results are published, so delivery is at-least-once.
   Remove duplicates by the result's `id`.
 - The producer is idempotent and waits for all in-sync replicas. A result that is not delivered

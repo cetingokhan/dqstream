@@ -8,6 +8,8 @@
 //! This crate knows no external system.
 
 mod check;
+#[cfg(feature = "conformance")]
+pub mod conformance;
 mod error;
 mod output;
 mod registry;

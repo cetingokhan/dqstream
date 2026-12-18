@@ -4,6 +4,8 @@
 //! The standard provider: the built-in checks, and a file source and output that need no
 //! external system.
 
+#[cfg(test)]
+mod conformance;
 mod duplicate_ratio;
 mod file_output;
 mod file_source;

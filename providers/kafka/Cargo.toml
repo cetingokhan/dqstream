@@ -14,5 +14,8 @@ tokio = { workspace = true, features = ["sync"] }
 tracing = { workspace = true }
 rdkafka = { workspace = true }
 
+[dev-dependencies]
+dqstream_sdk = { workspace = true, features = ["conformance"] }
+
 [lints]
 workspace = true
