@@ -545,7 +545,8 @@ fn stops_when_only_the_sink_cannot_authenticate() {
     let password = "not-the-password-4711";
 
     let engine = Engine::start_with(&directory, &[("TEST_KAFKA_PASSWORD", password)]);
-    let log = engine.failure(PATIENCE);
+    // Not at the first refusal: the client has to report it again, which takes about a minute.
+    let log = engine.failure(Duration::from_secs(300));
 
     // The source read its records; the sink is what gave up, and says why.
     assert!(log.contains("Window complete"), "{log}");
@@ -577,8 +578,8 @@ fn stops_when_the_result_topic_is_not_there() {
     );
 
     let engine = Engine::start(&directory);
-    // The client gives a new topic half a minute, and so does the engine after that.
-    let line = engine.wait_up_to(Duration::from_secs(180), "Pipeline stopping");
+    // The client gives a new topic half a minute, and the engine takes longer to be sure.
+    let line = engine.wait_up_to(Duration::from_secs(300), "Pipeline stopping");
     let expected = format!("topic '{results_topic}' is gone");
     assert!(line.contains(&expected), "{line}");
     let _ = engine.failure(PATIENCE);

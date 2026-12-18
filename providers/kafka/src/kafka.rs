@@ -259,6 +259,8 @@ impl KafkaSource {
     ) -> Result<(), Error> {
         self.report_revoked(|lanes| handler.revoked(lanes));
         let message = received.map_err(|e| self.consume_error(&e))?;
+        // A record arrived, so the topic is there.
+        self.absence.clear();
         let (Ok(lane), Ok(position)) = (
             u32::try_from(message.partition()),
             u128::try_from(message.offset()),
@@ -375,6 +377,7 @@ impl Source for KafkaSource {
                 match received {
                     Err(_quiet) => {}
                     Ok(Ok(message)) => {
+                        self.absence.clear();
                         if let Err(e) = self.give_back(&message) {
                             return e;
                         }
@@ -394,13 +397,59 @@ impl Source for KafkaSource {
 
 #[cfg(test)]
 mod tests {
-    use dqstream_sdk::Source;
+    use std::time::{Duration, Instant};
+
+    use dqstream_sdk::{Record, RecordHandler, Source};
     use rdkafka::{
-        TopicPartitionList,
+        ClientConfig, TopicPartitionList,
         consumer::{Consumer, ConsumerContext, Rebalance},
+        error::KafkaError,
+        mocking::MockCluster,
+        producer::{BaseProducer, BaseRecord, Producer},
+        types::RDKafkaErrorCode,
     };
 
     use super::{KafkaSource, KafkaSourceConfig, Security};
+
+    /// Ignores what it is shown.
+    struct Ignore;
+
+    impl RecordHandler for Ignore {
+        fn record(&mut self, _: Record<'_>) {}
+
+        fn revoked(&mut self, _: &[u32]) {}
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_record_that_arrives_ends_the_doubt_about_the_topic() {
+        let cluster = MockCluster::new(1).expect("a mock broker");
+        cluster.create_topic("t", 1, 1).expect("a topic");
+        let producer: BaseProducer = ClientConfig::new()
+            .set("bootstrap.servers", cluster.bootstrap_servers())
+            .create()
+            .expect("a producer");
+        producer
+            .send(BaseRecord::<(), str>::to("t").payload("v"))
+            .expect("queued");
+        producer.flush(Duration::from_secs(30)).expect("delivered");
+        let mut source = KafkaSource::new(KafkaSourceConfig {
+            connection: cluster.bootstrap_servers(),
+            topic: "t".into(),
+            group_id: "g".into(),
+            security: Security::default(),
+        })
+        .expect("a consumer");
+        source.absence.note(&KafkaError::MessageConsumption(
+            RDKafkaErrorCode::UnknownTopicOrPartition,
+        ));
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while source.poll(1, &mut Ignore).await.expect("no error") == 0 {
+            assert!(Instant::now() < deadline, "no record");
+        }
+
+        assert!(!source.absence.is_doubted());
+    }
 
     #[tokio::test]
     async fn commits_nothing_of_a_partition_lost_and_not_yet_reported() {

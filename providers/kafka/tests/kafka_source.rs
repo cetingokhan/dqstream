@@ -108,11 +108,11 @@ fn source(topic: &str, group: &str) -> KafkaSource {
 }
 
 /// Longer than a source takes to give up on a topic after first hearing that it is unknown.
-const LONG_ENOUGH_TO_GIVE_UP: Duration = Duration::from_secs(45);
+const LONG_ENOUGH_TO_GIVE_UP: Duration = Duration::from_secs(60);
 
 /// Polls until the source gives up, and returns what it says then.
 async fn give_up(source: &mut KafkaSource, seen: &mut Seen) -> String {
-    let deadline = Instant::now() + Duration::from_secs(150);
+    let deadline = Instant::now() + Duration::from_secs(200);
     loop {
         assert!(Instant::now() < deadline, "the source never gave up");
         match source.poll(10, seen).await {
