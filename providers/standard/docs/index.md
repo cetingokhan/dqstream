@@ -20,7 +20,10 @@ source:
 | `position_file` | no | Where the last processed line number is kept. The folder must exist and be writable. Two pipelines must not share one. Without it, a restart reads the file from its beginning |
 
 The file is one lane, and the position of a record is its line number, counted from 0. A line
-counts once it ends with a newline. Blank lines are skipped. Records have no timestamp, so
+counts once it ends with a newline. Blank lines are skipped. If the file has fewer lines than the
+position file says were committed, for example because it was replaced by a shorter one, the
+pipeline stops with an error instead of skipping what is there; move the position file away to
+read the file from its start. A line that is still being written does not count. Records have no timestamp, so
 `window_duration` never closes a window of this source.
 
 ## Output: `file`
