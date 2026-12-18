@@ -141,7 +141,7 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 - [ ] Provider uyumluluk testleri
 - [ ] Kullanımdan kaldırılmış `serde_yaml` yerine başka kütüphane
 - [x] İstatistikler için property testleri, ayrıştırıcılar için fuzzing
-- [ ] `StateStore` ve art arda pencere alarmı
+- [x] `StateStore` ve art arda pencere alarmı
 - [x] Yeniden başlatma ve yeniden okuma testleri
 - [ ] Ayarlanabilir bellek bütçesi ve CI'da bellek regresyon kontrolü
 

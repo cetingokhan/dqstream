@@ -29,9 +29,10 @@ bounded, [measured and published](docs/benchmarks.md).
 | [TLS and SASL](providers/kafka/docs/index.md#tls-and-sasl) (PLAIN, SCRAM) for Kafka | Works; no Kerberos or OAuth |
 | [Records that break a rule](docs/running.md#records-that-break-a-rule): counted in the results, and listed by position, with values if asked for | Works |
 | [Health probes](docs/running.md#health), and `dqstream check` for a configuration | Works |
+| [Alerts only after N failing windows in a row](docs/running.md#alerts-after-several-failing-windows), counted across restarts | Works |
 | Your own sources, checks and outputs, compiled in | Works, interfaces may change |
 | YAML configuration, refused with a message when it cannot work | Works |
-| Other checks, baselines, alerts, metrics | Not implemented |
+| Other checks, baselines, sending alerts to people, metrics | Not implemented |
 
 ## Getting started
 

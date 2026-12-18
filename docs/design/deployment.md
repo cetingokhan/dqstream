@@ -57,7 +57,7 @@ request. CI lints it and installs it into a throwaway cluster.
 | `ConfigMap` | `pipelines.yaml` from the values, with a checksum annotation | a changed pipeline restarts the pod |
 | `Secret` | referred to, never created from plain values | Kafka credentials |
 | Security context | non-root, read-only root file system, no capabilities | |
-| Volume | only for the file source and file output | the Kafka source keeps its position in Kafka |
+| Volume | only for the file source, the file output and the [state file](../running.md#the-state-file) | the Kafka source keeps its position in Kafka |
 
 ## What the program needed first
 

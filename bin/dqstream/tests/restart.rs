@@ -20,6 +20,23 @@ struct Setup(PathBuf);
 
 impl Setup {
     fn new(name: &str) -> Self {
+        Self::with(name, false)
+    }
+
+    /// With `alerting`, the check alerts after two failing windows, and keeps a state file.
+    fn with(name: &str, alerting: bool) -> Self {
+        let (state_file, alert_after) = if alerting {
+            let path = std::env::temp_dir().join(format!(
+                "dqstream-restart-{name}-{}/state.json",
+                std::process::id()
+            ));
+            (
+                format!("    state_file: '{}'", path.display()),
+                ", alert_after: 2",
+            )
+        } else {
+            (String::new(), "")
+        };
         let directory =
             std::env::temp_dir().join(format!("dqstream-restart-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&directory);
@@ -32,13 +49,14 @@ impl Setup {
 version: 1
 pipelines:
   - name: restart
+{state_file}
     source: {{ kind: file, path: '{input}', position_file: '{position}' }}
     sink: {{ kind: file, path: '{output}' }}
     processing: {{ window_size: 10 }}
     targets:
       - field: amount
         extract: {{ mode: json_root, rule: $.amount }}
-        checks: [{{ kind: null_ratio, config: {{ max_null_ratio: 0.2 }} }}]
+        checks: [{{ kind: null_ratio{alert_after}, config: {{ max_null_ratio: 0.2 }} }}]
 ",
                 input = setup.path("in.ndjson").display(),
                 position = setup.path("position").display(),
@@ -88,6 +106,16 @@ pipelines:
         fs::read_to_string(self.path("position")).ok()
     }
 
+    /// The last counted window in the state file, as its last position and the failing windows
+    /// in a row up to it.
+    fn counted(&self) -> Option<(u64, u64)> {
+        let text = fs::read_to_string(self.path("state.json")).ok()?;
+        let state: Value = serde_json::from_str(&text).expect("JSON");
+        let windows = state["state"]["alerts"][0]["windows"].as_array()?;
+        let last = windows.last()?;
+        Some((last[0].as_u64()?, last[1].as_u64()?))
+    }
+
     /// The results of one uninterrupted run over the first `records` records. Leaves the
     /// directory as it was before, so that the interrupted run has the same input path and
     /// with it the same IDs.
@@ -99,7 +127,14 @@ pipelines:
         let results = by_id(&self.results());
         // The kill can come between staging a position and renaming it, which leaves the
         // staged file behind.
-        for file in ["in.ndjson", "out.ndjson", "position", "position.tmp"] {
+        for file in [
+            "in.ndjson",
+            "out.ndjson",
+            "position",
+            "position.tmp",
+            "state.json",
+            "state.json.tmp",
+        ] {
             let _ = fs::remove_file(self.path(file));
         }
         results
@@ -182,4 +217,80 @@ fn killed_during_a_publish() {
     // The first two windows were written again, unchanged.
     assert_eq!(setup.results().len(), 6);
     assert_eq!(by_id(&setup.results()), expected);
+}
+
+/// The failing windows in a row and whether it alerts, by the first position of the window.
+fn alerts(results: &BTreeMap<String, Value>) -> BTreeMap<u64, (u64, bool)> {
+    results
+        .values()
+        .map(|result| {
+            let first = result["window"]["first_position"].as_str().expect("set");
+            let alert = &result["alert"];
+            (
+                first.parse().expect("a number"),
+                (
+                    alert["consecutive_failures"].as_u64().expect("a count"),
+                    alert["firing"].as_bool().expect("set"),
+                ),
+            )
+        })
+        .collect()
+}
+
+/// The windows up to position 49 are done. Then `staged`, where the new content of a file is
+/// written before it replaces the file, is made unwritable while the program runs, the next
+/// window is published and the program is killed.
+fn killed_after_a_publish(name: &str, staged: &str, counted_at_the_kill: (u64, u64)) {
+    let setup = Setup::with(name, true);
+    let expected = setup.uninterrupted(60);
+    // Three windows pass, then every one fails.
+    assert_eq!(
+        alerts(&expected).into_values().collect::<Vec<_>>(),
+        [
+            (0, false),
+            (0, false),
+            (0, false),
+            (1, false),
+            (2, true),
+            (3, true)
+        ]
+    );
+
+    setup.append(0..40);
+    let running = setup.start();
+    wait_for(|| setup.committed().as_deref() == Some("39"));
+    drop(running);
+    assert_eq!(setup.counted(), Some((39, 1)));
+
+    setup.append(40..50);
+    let running = setup.start();
+    wait_for(|| setup.committed().as_deref() == Some("49"));
+    // A folder of that name cannot be written to as a file.
+    fs::create_dir(setup.path(staged)).expect("in the way");
+    setup.append(50..60);
+    wait_for(|| setup.results().len() == 6 && setup.counted() == Some(counted_at_the_kill));
+    drop(running);
+    assert_eq!(setup.counted(), Some(counted_at_the_kill));
+    assert_eq!(setup.committed().as_deref(), Some("49"));
+
+    // What a kill in the middle of that write would have left behind.
+    fs::remove_dir(setup.path(staged)).expect("removed");
+    fs::write(setup.path(staged), r#"{"vers"#).expect("written");
+
+    let _running = setup.start();
+    wait_for(|| setup.results().len() >= 7);
+
+    // The sixth window was published twice, and counted once.
+    assert_eq!(by_id(&setup.results()), expected);
+}
+
+/// The state is saved and the position cannot be, so the window is read and counted again.
+#[test]
+fn counts_a_window_once_when_it_is_published_again() {
+    killed_after_a_publish("counted", "position.tmp", (59, 3));
+}
+
+#[test]
+fn killed_while_the_state_cannot_be_saved() {
+    killed_after_a_publish("unsaved", "state.json.tmp", (49, 2));
 }

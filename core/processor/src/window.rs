@@ -9,16 +9,17 @@
 use std::{
     collections::BTreeMap,
     fmt::{self, Write as _},
+    num::NonZeroU32,
     time::{Duration, Instant},
 };
 
 use dqstream_sdk::{
-    Check, CheckId, CheckResult, CloseReason, Error, Observation, RESULT_SCHEMA_VERSION, Record,
-    RecordHandler, Records, Value, Window,
+    AlertState, Check, CheckId, CheckResult, CloseReason, Error, Observation,
+    RESULT_SCHEMA_VERSION, Record, RecordHandler, Records, Value, Window,
 };
 use sha2::{Digest, Sha256};
 
-use crate::{Extractor, ViolationSettings, violations::Judge};
+use crate::{AlertCounter, Extractor, ViolationSettings, alerts::Alerts, violations::Judge};
 
 /// Makes a fresh instance of a check; each lane needs its own.
 pub type CheckBuilder = Box<dyn Fn() -> Result<Box<dyn Check>, Error> + Send>;
@@ -31,6 +32,9 @@ pub struct CheckSpec {
     pub kind: String,
     /// What the results say about the records that break the rule.
     pub violations: ViolationSettings,
+    /// Failing windows in a row, within a lane, after which the results say that the check
+    /// alerts; `None` counts nothing and says nothing about alerts.
+    pub alert_after: Option<NonZeroU32>,
     /// Makes an instance of the check.
     pub build: CheckBuilder,
 }
@@ -167,6 +171,8 @@ pub struct Processor {
     extractor: Extractor,
     /// The open window of each lane seen so far.
     lanes: BTreeMap<u32, Lane>,
+    /// Failing windows in a row, of the checks that alert only after several.
+    alerts: Alerts,
     /// Completed windows that were not taken yet.
     closed: Vec<ClosedWindow>,
     /// The first error while handling a record; nothing is counted after it.
@@ -264,6 +270,7 @@ impl Processor {
             targets,
             extractor,
             lanes: BTreeMap::new(),
+            alerts: Alerts::default(),
             closed: Vec::new(),
             failure: None,
         })
@@ -272,6 +279,34 @@ impl Processor {
     /// The windows completed since the last call.
     pub fn take_closed(&mut self) -> Vec<ClosedWindow> {
         std::mem::take(&mut self.closed)
+    }
+
+    /// Notes that the records of `lane` up to and including `position` will not be read again
+    /// by a restart, so that less has to be remembered about them.
+    ///
+    /// # Arguments
+    ///
+    /// * `lane` - the lane.
+    /// * `position` - the last committed record.
+    pub fn committed(&mut self, lane: u32, position: u128) {
+        self.alerts.committed(lane, position);
+    }
+
+    /// The failing windows in a row of every check that alerts only after several, to be kept
+    /// across restarts.
+    #[must_use]
+    pub fn alert_counters(&self) -> Vec<AlertCounter> {
+        self.alerts.save(&self.targets)
+    }
+
+    /// Continues counting from what [`Processor::alert_counters`] returned earlier. Call it
+    /// before the first record.
+    ///
+    /// # Arguments
+    ///
+    /// * `saved` - counters of checks that are not configured to count are dropped.
+    pub fn restore_alert_counters(&mut self, saved: Vec<AlertCounter>) {
+        self.alerts.restore(&self.targets, saved);
     }
 
     /// An error that happened while a record was handled.
@@ -310,6 +345,7 @@ impl Processor {
                     number,
                     lane,
                     CloseReason::Idle,
+                    &mut self.alerts,
                 );
                 self.closed.push(closed);
             }
@@ -373,6 +409,7 @@ impl Processor {
                 record.lane,
                 lane,
                 CloseReason::Duration,
+                &mut self.alerts,
             );
             self.closed.push(closed);
         }
@@ -415,6 +452,7 @@ impl Processor {
                 record.lane,
                 lane,
                 CloseReason::Count,
+                &mut self.alerts,
             );
             self.closed.push(closed);
         }
@@ -438,6 +476,7 @@ impl RecordHandler for Processor {
         for lane in lanes {
             self.lanes.remove(lane);
         }
+        self.alerts.revoked(lanes);
         self.closed.retain(|window| !lanes.contains(&window.lane));
     }
 }
@@ -480,6 +519,7 @@ fn build_checks(targets: &[TargetSpec]) -> Result<Vec<Judge>, Error> {
 /// * `lane_number` - which lane the window is of.
 /// * `lane` - the open window; it is empty afterwards.
 /// * `close_reason` - why it ends now.
+/// * `alerts` - counts the window for the checks that alert only after several failing ones.
 fn close(
     pipeline: &str,
     stream: &str,
@@ -487,6 +527,7 @@ fn close(
     lane_number: u32,
     lane: &mut Lane,
     close_reason: CloseReason,
+    alerts: &mut Alerts,
 ) -> ClosedWindow {
     let time = |ms: i64| {
         jiff::Timestamp::from_millisecond(ms)
@@ -521,6 +562,22 @@ fn close(
             outcome
                 .details
                 .insert("extraction".into(), extraction.clone());
+            // One result per check, so their number is the index of this one.
+            let alert = spec.alert_after.map(|after| {
+                let consecutive_failures = alerts.count(
+                    lane_number,
+                    results.len(),
+                    window.first_position,
+                    window.last_position,
+                    outcome.status,
+                );
+                AlertState {
+                    consecutive_failures,
+                    // Not looking at the status: a window the check could not decide leaves
+                    // the row as it is, and so whether it alerts.
+                    firing: consecutive_failures >= after.get(),
+                }
+            });
             results.push(CheckResult {
                 schema_version: RESULT_SCHEMA_VERSION,
                 id: result_id(pipeline, &window, &target.field, &spec.name),
@@ -537,6 +594,7 @@ fn close(
                 threshold: outcome.threshold,
                 records,
                 violations,
+                alert,
                 message: outcome.message,
                 details: outcome.details,
             });
@@ -585,7 +643,10 @@ pub fn result_id(pipeline: &str, window: &Window, target: &str, check: &str) -> 
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::{
+        num::NonZeroU32,
+        time::{Duration, Instant},
+    };
 
     use dqstream_sdk::{
         Check, CheckResult, CloseReason, Observation, Outcome, Record, RecordHandler,
@@ -647,6 +708,7 @@ mod tests {
                     name: (*name).into(),
                     kind: "numbers".into(),
                     violations: lists_records(),
+                    alert_after: None,
                     build: Box::new(|| Ok(Box::new(Numbers::default()))),
                 })
                 .collect(),
@@ -884,6 +946,258 @@ mod tests {
             (7, 2)
         );
         assert_eq!(result.observed, Some(2.0));
+    }
+
+    /// Fails a window with a record that is not a number, and cannot decide one without any
+    /// record it can read.
+    #[derive(Default)]
+    struct Strict {
+        seen: u32,
+        broken: bool,
+    }
+
+    impl Check for Strict {
+        fn observe(&mut self, observation: Observation<'_>) -> RecordVerdict {
+            self.seen += 1;
+            self.broken |= !matches!(observation.value, Value::Number(_));
+            RecordVerdict::Pass
+        }
+
+        fn finish(&mut self) -> Outcome {
+            let Self { seen, broken } = std::mem::take(self);
+            let status = match (seen, broken) {
+                (0, _) => Status::Error,
+                (_, true) => Status::Failed,
+                (_, false) => Status::Passed,
+            };
+            Outcome {
+                status,
+                severity: Severity::Info,
+                observed: None,
+                threshold: None,
+                message: String::new(),
+                details: serde_json::Map::new(),
+            }
+        }
+    }
+
+    /// Windows of two records of the field `a`, with one check for each of the given settings.
+    fn alerting(checks: &[(&str, Option<u32>)], limits: WindowLimits) -> Processor {
+        let mut field = target("a", &[]);
+        field.checks = checks
+            .iter()
+            .map(|&(name, after)| CheckSpec {
+                name: name.into(),
+                kind: "strict".into(),
+                violations: ViolationSettings::default(),
+                alert_after: after.and_then(NonZeroU32::new),
+                build: Box::new(|| Ok(Box::new(Strict::default()))),
+            })
+            .collect();
+        Processor::new("p", "s", limits, vec![field]).expect("a valid configuration")
+    }
+
+    const GOOD: &str = r#"{"a":1}"#;
+    const BAD: &str = "{}";
+
+    /// Feeds a window of two records for each payload, the first one at `from`.
+    fn feed_windows(processor: &mut Processor, lane: u32, from: u128, payloads: &[&str]) {
+        for (position, payload) in (from..).zip(payloads.iter().flat_map(|p| [p, p])) {
+            feed(processor, lane, position, payload);
+        }
+    }
+
+    /// The failing windows in a row and whether it alerts, of the first check of every window
+    /// closed since the last look.
+    fn alerts(processor: &mut Processor) -> Vec<(u32, bool)> {
+        processor
+            .take_closed()
+            .into_iter()
+            .map(|window| {
+                let alert = window.results[0].alert.expect("a counted check");
+                (alert.consecutive_failures, alert.firing)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn alerts_from_the_nth_failing_window_in_a_row_until_one_passes() {
+        let mut processor = alerting(&[("x", Some(3))], counted(2));
+        feed_windows(
+            &mut processor,
+            0,
+            0,
+            &[BAD, BAD, "not json", BAD, "not json", BAD, GOOD, BAD],
+        );
+        assert_eq!(
+            alerts(&mut processor),
+            [
+                (1, false),
+                (2, false),
+                // The check could not decide: the row is as long as before, and alerts or not
+                // as it did.
+                (2, false),
+                (3, true),
+                (3, true),
+                (4, true),
+                (0, false),
+                (1, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn counts_each_lane_and_check_on_its_own_and_only_where_asked() {
+        let mut processor = alerting(&[("x", Some(2)), ("y", None)], counted(2));
+        feed_windows(&mut processor, 0, 0, &[BAD]);
+        feed_windows(&mut processor, 1, 0, &[BAD]);
+        feed_windows(&mut processor, 0, 2, &[BAD]);
+
+        let closed = processor.take_closed();
+        let counted: Vec<_> = closed
+            .iter()
+            .map(|window| {
+                assert_eq!(window.results[1].alert, None);
+                let alert = window.results[0].alert.expect("a counted check");
+                (window.lane, alert.consecutive_failures)
+            })
+            .collect();
+        assert_eq!(counted, [(0, 1), (1, 1), (0, 2)]);
+        let saved: Vec<_> = processor
+            .alert_counters()
+            .into_iter()
+            .map(|counter| (counter.lane, counter.check))
+            .collect();
+        assert_eq!(saved, [(0, "x".to_string()), (1, "x".to_string())]);
+    }
+
+    #[test]
+    fn a_window_that_is_read_again_counts_once() {
+        let mut processor = alerting(&[("x", Some(2))], counted(2));
+        let payloads = [BAD, GOOD, BAD, BAD];
+        feed_windows(&mut processor, 0, 0, &payloads);
+        let first = alerts(&mut processor);
+
+        // The whole lane is rewound.
+        feed_windows(&mut processor, 0, 0, &payloads);
+        assert_eq!(alerts(&mut processor), first);
+
+        // Only the last two windows are.
+        feed_windows(&mut processor, 0, 4, &[BAD, BAD]);
+        assert_eq!(alerts(&mut processor), first[2..]);
+    }
+
+    #[test]
+    fn a_lane_rewound_behind_what_is_committed_starts_from_zero() {
+        let mut processor = alerting(&[("x", Some(2))], counted(2));
+        for from in [0, 2, 4] {
+            feed_windows(&mut processor, 0, from, &[BAD]);
+            processor.committed(0, from + 1);
+        }
+        processor.take_closed();
+
+        feed_windows(&mut processor, 0, 0, &[BAD, BAD]);
+        assert_eq!(alerts(&mut processor), [(1, false), (2, true)]);
+    }
+
+    #[test]
+    fn a_lane_that_was_taken_away_counts_its_windows_once_when_it_comes_back() {
+        let mut processor = alerting(&[("x", Some(2))], counted(2));
+        feed_windows(&mut processor, 0, 0, &[BAD]);
+        processor.take_closed();
+        processor.committed(0, 1);
+        // Counted, but taken away before it could be published, and half of the next one.
+        feed_windows(&mut processor, 0, 2, &[BAD]);
+        feed(&mut processor, 0, 4, BAD);
+        processor.revoked(&[0]);
+        assert_eq!(alerts(&mut processor), []);
+
+        feed_windows(&mut processor, 0, 2, &[BAD]);
+        assert_eq!(alerts(&mut processor), [(2, true)]);
+    }
+
+    #[test]
+    fn a_lane_that_comes_back_further_on_starts_from_zero() {
+        let mut processor = alerting(&[("x", Some(3)), ("y", Some(3))], counted(2));
+        feed_windows(&mut processor, 0, 0, &[BAD, BAD]);
+        feed_windows(&mut processor, 1, 0, &[BAD, BAD]);
+        processor.take_closed();
+        processor.committed(0, 3);
+        processor.revoked(&[0]);
+
+        // Somebody else read on to position 8, whatever was there.
+        feed_windows(&mut processor, 0, 8, &[BAD, BAD]);
+        let closed = processor.take_closed();
+        let counted: Vec<Vec<u32>> = closed
+            .iter()
+            .map(|window| {
+                window
+                    .results
+                    .iter()
+                    .map(|result| result.alert.expect("counted").consecutive_failures)
+                    .collect()
+            })
+            .collect();
+        assert_eq!(counted, [[1, 1], [2, 2]]);
+
+        // The lane that was read all along goes on, also over positions no record has.
+        feed_windows(&mut processor, 1, 7, &[BAD]);
+        assert_eq!(alerts(&mut processor), [(3, true)]);
+    }
+
+    #[test]
+    fn after_a_restart_further_on_the_count_starts_from_zero() {
+        let checks = [("x", Some(2))];
+        let mut before = alerting(&checks, counted(2));
+        feed_windows(&mut before, 0, 0, &[BAD, BAD]);
+
+        // One position further than where the last counted window ended is already too far.
+        for from in [5, 100] {
+            let mut after = alerting(&checks, counted(2));
+            after.restore_alert_counters(before.alert_counters());
+            feed_windows(&mut after, 0, from, &[BAD, BAD]);
+            assert_eq!(alerts(&mut after), [(1, false), (2, true)], "{from}");
+        }
+    }
+
+    #[test]
+    fn a_replay_with_other_idle_windows_does_not_count_records_twice() {
+        let limits = WindowLimits {
+            records: Some(2),
+            duration: None,
+            idle: Some(Duration::from_secs(10)),
+        };
+        let mut processor = alerting(&[("x", Some(2))], limits);
+        // The lane was quiet after one record, which closed it on its own.
+        feed(&mut processor, 0, 0, BAD);
+        let start = Instant::now();
+        for seconds in [0, 1, 20] {
+            processor.close_idle(start + Duration::from_secs(seconds));
+        }
+        assert_eq!(alerts(&mut processor), [(1, false)]);
+
+        // Read again, there is a second record right behind it.
+        feed_windows(&mut processor, 0, 0, &[BAD]);
+        assert_eq!(alerts(&mut processor), [(1, false)]);
+    }
+
+    #[test]
+    fn counting_goes_on_after_a_restart() {
+        let checks = [("x", Some(3)), ("y", Some(3))];
+        let mut before = alerting(&checks, counted(2));
+        feed_windows(&mut before, 0, 0, &[BAD, BAD]);
+        let saved = before.alert_counters();
+
+        let mut after = alerting(&checks, counted(2));
+        after.restore_alert_counters(saved.clone());
+        assert_eq!(after.alert_counters(), saved);
+        feed_windows(&mut after, 0, 4, &[BAD]);
+        assert_eq!(alerts(&mut after), [(3, true)]);
+
+        // A check that is gone, or no longer counts, leaves nothing behind.
+        let mut changed = alerting(&[("x", None), ("z", Some(3))], counted(2));
+        changed.restore_alert_counters(saved);
+        assert_eq!(changed.alert_counters(), []);
     }
 
     #[test]

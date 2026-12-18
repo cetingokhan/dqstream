@@ -101,6 +101,7 @@ impl Setup {
                         name: CHECKS[0].into(),
                         kind: CHECKS[0].into(),
                         violations,
+                        alert_after: None,
                         build: Box::new(|| {
                             let settings = NullRatioSettings {
                                 max_null_ratio: MAX,
@@ -112,6 +113,7 @@ impl Setup {
                         name: CHECKS[1].into(),
                         kind: CHECKS[1].into(),
                         violations,
+                        alert_after: None,
                         build: Box::new(|| {
                             let settings = DuplicateRatioSettings {
                                 max_duplicate_ratio: MAX,

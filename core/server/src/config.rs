@@ -1,7 +1,7 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
-use std::net::SocketAddr;
+use std::{net::SocketAddr, num::NonZeroU32, path::PathBuf};
 
 use dqstream_processor::ViolationSettings;
 use serde::{Deserialize, Serialize};
@@ -60,6 +60,10 @@ pub struct PipelineConfig {
     pub processing: ProcessingConfig,
     /// One or more target fields, each with its own set of quality checks.
     pub targets: Vec<TargetConfig>,
+    /// Where to keep what has to survive a restart. Needed, and only used, if a check sets
+    /// `alert_after`. Each pipeline needs a file of its own.
+    #[serde(default)]
+    pub state_file: Option<PathBuf>,
 }
 
 /// Which source to read, and its settings.
@@ -153,6 +157,10 @@ pub struct CheckEntry {
     /// not by the check.
     #[serde(default)]
     pub violations: ViolationSettings,
+    /// Failing windows in a row, within a partition, after which the results say that the check
+    /// alerts. Also read by the engine, not by the check.
+    #[serde(default)]
+    pub alert_after: Option<NonZeroU32>,
 }
 
 /// A check without `config` has no settings.

@@ -3,7 +3,10 @@
 
 //! Process start-up: logging, global configuration and pipeline definitions.
 
-use std::{collections::HashSet, path::Path};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 use dqstream_sdk::Error;
 use figment::{
@@ -113,16 +116,46 @@ fn parse_pipelines(content: &str) -> Result<PipelinesFile, Error> {
     }
 
     let mut seen = HashSet::new();
+    let mut state_files = HashSet::new();
     for pipeline in &file.pipelines {
         let name = &pipeline.name;
 
         if !seen.insert(name) {
             return Err(Error::Config(format!("Duplicate pipeline name: '{name}'")));
         }
+        // One would overwrite what the other saved.
+        if let Some(path) = &pipeline.state_file
+            && !state_files.insert(resolved(path))
+        {
+            return Err(Error::Config(format!(
+                "Pipeline '{name}': another pipeline has the state_file '{}' already",
+                path.display()
+            )));
+        }
     }
     connections::check(&file)?;
 
     Ok(file)
+}
+
+/// The file a path names, however it is spelled, as far as the file system can tell. A file that
+/// does not exist yet is placed in its folder.
+///
+/// # Arguments
+///
+/// * `path` - relative to the working directory or absolute.
+fn resolved(path: &Path) -> PathBuf {
+    if let Ok(file) = path.canonicalize() {
+        return file;
+    }
+    let folder = path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    match (folder.canonicalize(), path.file_name()) {
+        (Ok(folder), Some(name)) => folder.join(name),
+        _ => path.to_path_buf(),
+    }
 }
 
 /// Fails with an explanation when the file asks to load a plugin.
@@ -225,6 +258,25 @@ mod tests {
     fn rejects_duplicate_names() {
         let entries = [pipeline("a", "kafka", 1), pipeline("a", "kafka", 1)];
         assert!(error_of(&entries).contains("Duplicate pipeline name"));
+    }
+
+    #[test]
+    fn rejects_a_state_file_used_twice_however_it_is_spelled() {
+        // Absolute, so that no other test that changes the working directory matters.
+        let folder = env!("CARGO_MANIFEST_DIR");
+        for other in ["state.json", "./state.json", "src/../state.json"] {
+            let entries = [("a", "state.json"), ("b", other)].map(|(name, file)| {
+                format!(
+                    "{}\n    state_file: '{folder}/{file}'",
+                    pipeline(name, "kafka", 1)
+                )
+            });
+            let error = error_of(&entries);
+            assert!(
+                error.contains("'b'") && error.contains("state_file"),
+                "{error}"
+            );
+        }
     }
 
     #[test]

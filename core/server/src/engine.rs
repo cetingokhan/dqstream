@@ -22,6 +22,7 @@ use crate::{
     connections,
     health::Health,
     pipeline::PipelineRunner,
+    state::FileStateStore,
     variables::Variables,
 };
 
@@ -146,6 +147,8 @@ struct Parts {
     output: Box<dyn Output>,
     /// Windows and checks of the pipeline.
     processor: Processor,
+    /// Keeps what has to survive a restart, if a check needs that.
+    state: Option<FileStateStore>,
 }
 
 /// A started pipeline: its name and the task that runs it.
@@ -225,6 +228,9 @@ impl Engine {
                     cancel.child_token(),
                 )
                 .reporting(health.reporter(&name));
+                if let Some(state) = parts.state {
+                    runner = runner.keeping(Box::new(state));
+                }
                 (name, tokio::spawn(async move { runner.run().await }))
             })
             .collect())
@@ -267,6 +273,7 @@ impl Engine {
                     name,
                     kind: entry.kind.clone(),
                     violations: entry.violations,
+                    alert_after: entry.alert_after,
                     build: Box::new(move || {
                         registry
                             .create_check(&kind, &own)
@@ -299,6 +306,7 @@ impl Engine {
             source,
             output,
             processor,
+            state: state_store(config)?,
         })
     }
 
@@ -436,6 +444,30 @@ async fn supervise(
         }
     }
     Err(Error::Permanent("no pipeline is left running".into()))
+}
+
+/// Where a pipeline keeps its state: nowhere, unless a check needs to remember something.
+///
+/// # Arguments
+///
+/// * `config` - one pipeline of the pipeline file.
+///
+/// # Errors
+///
+/// Returns [`Error::Config`] if a check alerts after several windows and there is no usable
+/// place to remember them.
+fn state_store(config: &PipelineConfig) -> Result<Option<FileStateStore>, Error> {
+    let counting = config.targets.iter().find_map(|target| {
+        let check = target.checks.iter().find(|c| c.alert_after.is_some())?;
+        Some((&target.field, check.name.as_ref().unwrap_or(&check.kind)))
+    });
+    match (counting, &config.state_file) {
+        (None, _) => Ok(None),
+        (Some(_), Some(path)) => FileStateStore::new(path).map(Some),
+        (Some((field, check)), None) => Err(Error::Config(format!(
+            "field '{field}', check '{check}': alert_after needs the pipeline to set state_file"
+        ))),
+    }
 }
 
 /// A pipeline's name and how its task ended.

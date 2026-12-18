@@ -19,8 +19,8 @@ pub use error::Error;
 pub use output::{Alert, EngineEvent, Notifier, Output, Telemetry};
 pub use registry::{Factory, Provider, Registry, Settings};
 pub use result::{
-    CheckId, CheckResult, CloseReason, RESULT_SCHEMA_VERSION, Records, Severity, Status, Violation,
-    Violations, Window,
+    AlertState, CheckId, CheckResult, CloseReason, RESULT_SCHEMA_VERSION, Records, Severity,
+    Status, Violation, Violations, Window,
 };
 pub use source::{Record, RecordHandler, Source};
 
