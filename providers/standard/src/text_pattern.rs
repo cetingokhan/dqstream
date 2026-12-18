@@ -66,6 +66,9 @@ impl TextPattern {
             ));
         }
 
+        // Alone first: a pattern such as `a)|(b` is only valid once it is wrapped in a group.
+        Regex::new(&settings.pattern)
+            .map_err(|error| Error::Config(format!("pattern could not be compiled: {error}")))?;
         let expression = format!(r"\A(?:{})\z", settings.pattern);
         let pattern = Regex::new(&expression)
             .map_err(|error| Error::Config(format!("pattern could not be compiled: {error}")))?;
@@ -242,6 +245,13 @@ mod tests {
         for settings in [
             TextPatternSettings {
                 pattern: "[".to_string(),
+                min_length: None,
+                max_length: None,
+                max_invalid_ratio: 0.5,
+            },
+            // Valid only inside the group that makes it match the whole value.
+            TextPatternSettings {
+                pattern: "a)|(b".to_string(),
                 min_length: None,
                 max_length: None,
                 max_invalid_ratio: 0.5,
