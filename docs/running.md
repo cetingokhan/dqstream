@@ -25,8 +25,9 @@ dqstream --version
 ```
 
 `check` reads the configuration and builds every pipeline without reading a record, joining a
-consumer group or writing a file, so it can run next to a running instance. It does not connect to
-check that brokers, topics or passwords are right.
+consumer group or writing a file, so it can run next to a running instance. It does not check
+that brokers, topics or passwords are right. A Kafka client starts connecting to its brokers as
+soon as it exists, so brokers may log connection attempts from `check`.
 
 The exit code is 0 after a clean stop or a valid check, 2 for a command line that is not
 understood, and 1 otherwise, also when no pipeline is left running.

@@ -7,13 +7,16 @@
 //! can be read again. A line counts once it ends with a newline. The file is expected to only
 //! grow.
 
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use dqstream_sdk::{BoxFuture, Error, Record, RecordHandler, Source};
 use serde::Deserialize;
 use tokio::{
     fs,
-    io::{AsyncBufReadExt, BufReader},
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
 };
 
 /// How long a poll waits when there is nothing new.
@@ -49,6 +52,8 @@ pub struct FileSource {
     next: u128,
     /// Lines below this number were committed by an earlier run.
     resume_at: u128,
+    /// The position file was found to be writable.
+    probed: bool,
 }
 
 impl FileSource {
@@ -76,7 +81,21 @@ impl FileSource {
             line: Vec::new(),
             next: 0,
             resume_at,
+            probed: false,
         })
+    }
+
+    /// Creates and removes the temporary file of the position file, so that a place that cannot
+    /// be written to stops the pipeline before it reads anything, not at the first commit. Not
+    /// done by [`FileSource::new`], which `dqstream check` calls next to a running instance.
+    fn probe(&self) -> Result<(), Error> {
+        let Some(path) = &self.position_file else {
+            return Ok(());
+        };
+        let temporary = temporary(path);
+        create_fresh(&temporary)
+            .and_then(|_| std::fs::remove_file(&temporary))
+            .map_err(|e| Error::Permanent(format!("cannot write '{}': {e}", path.display())))
     }
 
     /// Reads on until a whole line is in `self.line`; `false` at the end of the file.
@@ -109,6 +128,34 @@ impl FileSource {
     }
 }
 
+/// The temporary file that a new position is written to before it replaces the old one.
+///
+/// # Arguments
+///
+/// * `path` - the position file.
+fn temporary(path: &Path) -> PathBuf {
+    let mut temporary = path.to_path_buf().into_os_string();
+    temporary.push(".tmp");
+    temporary.into()
+}
+
+/// A new, empty file at `path`. What is there is removed, not written to, so that a link left
+/// at that place is not followed.
+///
+/// # Arguments
+///
+/// * `path` - the file to create.
+fn create_fresh(path: &Path) -> std::io::Result<std::fs::File> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+}
+
 /// The number of lines an earlier run is done with.
 ///
 /// # Arguments
@@ -138,6 +185,10 @@ impl Source for FileSource {
         handler: &'a mut dyn RecordHandler,
     ) -> BoxFuture<'a, Result<usize, Error>> {
         Box::pin(async move {
+            if !self.probed {
+                self.probe()?;
+                self.probed = true;
+            }
             let mut count = 0;
             while count < max && self.read_line().await? {
                 // Blank lines and committed lines keep their numbers but are not handed over.
@@ -172,11 +223,13 @@ impl Source for FileSource {
                 Error::Transient(format!("cannot write '{}': {e}", path.display()))
             };
             // Replaced in one step, so that a crash cannot leave half a number.
-            let mut temporary = path.clone().into_os_string();
-            temporary.push(".tmp");
-            fs::write(&temporary, position.to_string())
+            let temporary = temporary(path);
+            let mut file = fs::File::from_std(create_fresh(&temporary).map_err(failed)?);
+            file.write_all(position.to_string().as_bytes())
                 .await
                 .map_err(failed)?;
+            file.sync_all().await.map_err(failed)?;
+            drop(file);
             fs::rename(&temporary, path).await.map_err(failed)
         })
     }
@@ -271,5 +324,21 @@ mod tests {
             position_file: Some(directory.path("position")),
         };
         assert!(FileSource::new(broken).is_err());
+    }
+
+    #[tokio::test]
+    async fn refuses_a_position_file_that_cannot_be_written() {
+        let directory = TestDir::new("unwritable");
+        std::fs::write(directory.path("in.ndjson"), "").expect("written");
+        let config = FileSourceConfig {
+            path: directory.path("in.ndjson"),
+            position_file: Some(directory.path("no-such-folder/position")),
+        };
+        let mut source = FileSource::new(config).expect("a source");
+        let refused = source
+            .poll(10, &mut Seen::default())
+            .await
+            .expect_err("a refusal");
+        assert!(refused.to_string().contains("cannot write"), "{refused}");
     }
 }

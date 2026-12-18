@@ -17,7 +17,7 @@ source:
 | Key | Required | Meaning |
 |---|---|---|
 | `path` | yes | The file to read. It must exist, and is expected to only grow |
-| `position_file` | no | Where the last processed line number is kept. Without it, a restart reads the file from its beginning |
+| `position_file` | no | Where the last processed line number is kept. The folder must exist and be writable. Two pipelines must not share one. Without it, a restart reads the file from its beginning |
 
 The file is one lane, and the position of a record is its line number, counted from 0. A line
 counts once it ends with a newline. Blank lines are skipped. Records have no timestamp, so
@@ -35,7 +35,7 @@ sink:
 
 | Key | Required | Meaning |
 |---|---|---|
-| `path` | yes | The file to append to; created if it does not exist |
+| `path` | yes | The file to append to; created if it does not exist. Two pipelines must not share one |
 
 ## Check: `null_ratio`
 
