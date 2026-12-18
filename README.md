@@ -1,9 +1,10 @@
 # DQStream
 
-A memory-efficient **data quality and drift monitor for Kafka**, written in Rust.
+A memory-efficient **data quality and drift monitor for data streams**, written in Rust.
 
 > **Status: early development.** Four checks work, `null_ratio`, `duplicate_ratio`,
-> `text_pattern` and `numeric_statistics` on JSON fields, per partition window, with results published to a Kafka topic. The
+> `text_pattern` and `numeric_statistics` on JSON fields, per lane window. Records are read from
+> Kafka or from files, and results are written to Kafka or to files. The
 > [plan](docs/projectplan.en.md) ([Türkçe](docs/projectplan.tr.md)) describes where it is going.
 
 [Website](https://cetingokhan.github.io/dqstream/) ·
@@ -11,15 +12,35 @@ A memory-efficient **data quality and drift monitor for Kafka**, written in Rust
 
 ## Goal
 
-Attach to an existing Kafka topic without changing producers or consumers, and report when data
+Attach to an existing stream without changing producers or consumers, and report when data
 drifts: null ratio, types, ranges, volume and distribution (PSI). Memory use is meant to be
 bounded, [measured and published](docs/benchmarks.md).
+
+DQStream is not tied to one broker. The core knows windows, positions and checks, and nothing
+about any external system. Every stream system is a **provider**: a crate that adds a source,
+an output or both, [compiled into the binary](docs/standards.md#extension-model). Kafka is the
+first one, and a provider like any other.
+
+## Providers
+
+| Provider | Offers | State |
+|---|---|---|
+| [`kafka`](providers/kafka/docs/index.md) | Source and output for Kafka topics | Works |
+| [`standard`](providers/standard/docs/index.md) | The built-in checks, a file source and a file output (newline delimited JSON) | Works |
+| Apache Iggy | Source and output | Planned, after v0.1 |
+| Other stream systems, such as Redis Streams or Pub/Sub | Source and output | Open: one provider crate each |
+
+A system can become a source when its stream splits into ordered parts that can be read again
+from a known position. DQStream calls these parts [lanes](docs/glossary.md): a partition in
+Kafka, a single lane for a file. To add one, see the [provider design](docs/design/providers.md)
+and the [conformance tests](sdk/src/conformance.rs) every source and output must pass.
 
 ## What works today
 
 | Area | State |
 |---|---|
-| Kafka source and result topic, several pipelines | Works |
+| Several pipelines, each with its own source and one or more outputs | Works |
+| Kafka source and result topic | Works |
 | File source and output (newline delimited JSON), without any external system | Works |
 | `json_root` field extraction, without building a document tree | Works |
 | `null_ratio` check over count, time and idle windows per partition | Works |
@@ -41,10 +62,10 @@ bounded, [measured and published](docs/benchmarks.md).
 ### Prerequisites
 
 - Stable Rust (`rustup`)
-- CMake and a C compiler (`librdkafka` is built from source)
+- CMake and a C compiler (the Kafka provider builds `librdkafka` from source)
 - Docker with Docker Compose
 
-### Run
+### Run the Kafka example
 
 ```bash
 docker compose up -d
@@ -107,8 +128,8 @@ only when the file asks for it.
 
 ### Windows
 
-Every partition has its own window; results and code call it a [lane](docs/glossary.md).
-`processing` says when it closes; `window_size` must be
+Every [lane](docs/glossary.md) has its own window. A lane is a part of the stream that is read in
+order: a partition in Kafka, the whole file for the file source. `processing` says when it closes; `window_size` must be
 set, and the other keys close a window earlier.
 
 | Key | The window closes |
@@ -128,8 +149,8 @@ set, and the other keys close a window earlier.
   `window_duration` cannot be set without it.
 - `idle_timeout` goes by the clock and is looked at every few seconds. Choose it well above the
   usual gaps: reading the same records again can then give other idle windows.
-- A partition that moves to another instance loses its unfinished window there, and gets a new
-  one from the last committed offset; see
+- In Kafka, a partition that moves to another instance loses its unfinished window there, and gets
+  a new one from the last committed offset; see
   [when partitions move](providers/kafka/docs/index.md#when-partitions-move).
 
 ### When something fails
@@ -137,7 +158,7 @@ set, and the other keys close a window earlier.
 | Failure | What happens |
 |---|---|
 | The source cannot be read | Tried again, waiting from half a second up to 30 seconds |
-| Results cannot be published | Nothing more is read or committed until they are; the Kafka consumer stays in its group |
+| Results cannot be published | Nothing more is read or committed until they are; a Kafka consumer stays in its group |
 | An error that trying again cannot fix, such as a refused login | That pipeline stops; the others go on |
 | No pipeline is left | The process exits with a non-zero code |
 | A record that is not valid JSON | Counted in `records.malformed`, never fatal |
@@ -145,9 +166,10 @@ set, and the other keys close a window earlier.
 A failed check never stops anything. After a crash or restart, records are read again from the
 last published window, so a result can be written twice, with the same `id`.
 
-### Files instead of Kafka
+### Files, without a broker
 
-The standard provider reads newline delimited JSON and appends results to a file:
+The standard provider reads newline delimited JSON and appends results to a file. Sources and
+outputs of different providers can be mixed, such as a Kafka source with a file output:
 
 ```yaml
     source:
@@ -193,7 +215,9 @@ The `kafka-publisher` service is configured in `docker-compose.yml`.
 ## Contributing
 
 Only Docker is needed: `./dqdev all` builds the environment and runs every check. To add a check,
-follow [writing a check](docs/writing-a-check.md).
+follow [writing a check](docs/writing-a-check.md). To add a stream system, write a provider crate
+as the [provider design](docs/design/providers.md) describes; the Kafka provider is the example to
+follow.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), the [development guide](docs/development.md),
 [project standards](docs/standards.md), [Code of Conduct](CODE_OF_CONDUCT.md) and

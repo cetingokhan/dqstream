@@ -2,7 +2,9 @@
 
 ## 1. Vizyon
 
-DQStream, mevcut bir Kafka topic'ine üretici ve tüketicilerde hiçbir değişiklik gerektirmeden bağlanan, belleği verimli kullanan, açık kaynak bir veri kalitesi ve drift izleyicisidir.
+DQStream, mevcut bir veri akışına üretici ve tüketicilerde hiçbir değişiklik gerektirmeden bağlanan, belleği verimli kullanan, açık kaynak bir veri kalitesi ve drift izleyicisidir.
+
+Tek bir broker'a bağlı değildir. Çekirdek pencereleri, konumları ve kontrolleri bilir, hiçbir dış sistemi bilmez; her akış sistemi derlemeye dahil edilen bir provider'dır. İlk provider Kafka'dır, Apache Iggy planlanmıştır; bilinen bir konumdan yeniden okunabilen her akış, her biri kendi provider crate'iyle eklenebilir.
 
 Rust ile yazılır. Sınırlı bellek kullanımı varsaydığımız değil, **ölçüp yayınladığımız** bir özelliktir.
 
@@ -17,7 +19,7 @@ Mesajları tek tek geçerli olduğu halde zamanla bozulan (null oranı artan, da
 1. **Güvenilir sonuç.** Aynı girdi, yeniden başlatma sonrasında da aynı sonucu verir.
 2. **Sınırlı bellek.** Bellek, pencere boyutuyla ya da mesaj hızıyla büyümez.
 3. **10 dakikada ilk sonuç.** Tek binary ya da container, anlaşılır hatalar, üretilen konfigürasyon.
-4. **Katkıya açıklık.** Yeni bir kontrol eklemek tek crate'e dokunur ve Kafka bilgisi gerektirmez.
+4. **Katkıya açıklık.** Yeni bir kontrol eklemek tek crate'e dokunur ve hiçbir broker bilgisi gerektirmez.
 5. **Örnek niteliğinde Rust.** Kod okunmaya değer olmalı: `unsafe` yok, testler dışında `unwrap` yok,
    uyarıları hata sayan `clippy::pedantic`, tipli hatalar, kopyalamak yerine ödünç alma,
    sınırlı kuyruklarla geri basınç ve benchmark ile desteklenen hız iddiaları.
@@ -64,9 +66,9 @@ Mesajları tek tek geçerli olduğu halde zamanla bozulan (null oranı artan, da
 |---|---|
 | Kontrol başarısız | Sonucu yayınla, devam et |
 | Bozuk mesaj | Say ve raporla, devam et |
-| Geçici Kafka hatası | Bekleyerek yeniden dene |
+| Kaynak ya da çıkışta geçici hata, örneğin erişilemeyen bir broker | Bekleyerek yeniden dene |
 | Sonuçlar yayınlanamıyor | Okumayı duraklat, yeniden dene, hiçbir şey commit etme |
-| Kalıcı hata (kimlik doğrulama, yetki, yok olan topic) | O pipeline'ı durdur ve logla |
+| Kalıcı hata (kimlik doğrulama, yetki, yok olan topic ya da akış) | O pipeline'ı durdur ve logla |
 | Çalışan pipeline kalmadı | Sıfırdan farklı kodla çık; böylece süreci yöneten araç yeniden başlatır ya da uyarır |
 | Geçersiz konfigürasyon | Başlamayı reddet |
 
