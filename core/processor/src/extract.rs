@@ -60,7 +60,7 @@ impl Node {
         }
     }
 
-    /// The child named `key` and its position among the children; needs [`Node::sort`] to have run.
+    /// Finds the child named `key` and its position among the children; [`Node::sort`] must have run.
     ///
     /// # Arguments
     ///

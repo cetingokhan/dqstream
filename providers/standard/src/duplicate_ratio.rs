@@ -22,7 +22,8 @@ const DEFAULT_DISTINCT_VALUES: usize = 100_000;
 /// The largest `max_distinct_values` that is accepted.
 const MOST_DISTINCT_VALUES: usize = 10_000_000;
 
-/// A window of fewer values than this never makes `seen` give memory back.
+/// Below this many values, a window is compared with this number instead of its own size when
+/// deciding whether `seen` gives memory back. The set itself can then shrink below it.
 const SHRINK_FLOOR: usize = 1024;
 
 /// 2 to the power of 53. From here on, different integers can arrive as the same `f64`.

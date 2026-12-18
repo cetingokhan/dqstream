@@ -67,7 +67,7 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 - **Date and version:** 2026-12-18, `0.1.0` at commit `6033f0a`
 - **Goal:** stop one high-cardinality window from holding its memory for good, per check and lane.
 - **Options:** always keep the capacity of the set vs shrink it to twice the last window when that
-  window used less than a quarter of it (never below 1,024 values).
+  window used less than a quarter of it, where a window under 1,024 values counts as 1,024.
 - **Metrics:** capacity of the set after each window; ns per record.
 - **Benchmark:** a unit test that counts capacity, and `./dqdev bench -- core`, Apple M2 Pro, one thread.
 - **Result:** after a window of 200,000 values the set held 229,376 slots; a following window of
@@ -78,7 +78,8 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 ### Key lookup in extraction: linear scan vs bisecting sorted keys
 
 - **Date and version:** 2026-12-18, `0.1.0` at commit `6271c84`
-- **Goal:** keep extraction linear in the number of configured fields of one object.
+- **Goal:** keep the cost of looking up a record's keys low when one object has many configured
+  fields.
 - **Options:** scan the configured keys of a node for every key of the record vs sort them once
   and bisect when a node has more than 8.
 - **Metrics:** ns per record at 5 and 40 fields.
