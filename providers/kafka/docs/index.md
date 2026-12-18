@@ -123,6 +123,15 @@ its default settings, and the pipeline goes on. It does not create a source topi
 - A large batch of results is sent in groups of at most 4 MiB, each delivered before the next
   one is sent. After a failure the whole batch is sent again, so results that had arrived are
   written twice.
+- A batch is sent to its end once it has begun. A request to shut down, and a partition that is
+  taken away, are looked at before a batch is sent and between attempts, not between its groups.
+  Only a batch of more than 4 MiB has more than one group. A group that is not delivered within
+  30 seconds fails the batch at once, so shutting down waits at most that long on a cluster that
+  is failing; on one that is only slow, it waits until the last group is delivered. If the
+  process is stopped before that, nothing is committed and the windows are read and published
+  again. A consumer of the result topic can see a result of a partition that was taken away
+  after the results that its new owner published, and an older window after a newer one; the
+  `id` and the window's positions tell them apart.
 - While results cannot be published, the consumer pauses its partitions and stays in its group.
 - A partition that moves while its results are being published can get them written twice, with
   the same `id`, or, for an `idle` window, two results whose offsets overlap. The same happens

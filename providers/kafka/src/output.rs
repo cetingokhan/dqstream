@@ -332,7 +332,9 @@ impl Output for KafkaOutput {
                 self.refusals.clear();
             }
             self.failing = true;
-            // One group after the other, so the order also holds between them.
+            // One group after the other, so the order also holds between them. Nothing tells the
+            // output about a shutdown or a lost lane while this runs, so neither is looked at
+            // between groups; the documentation of the sink says so.
             for group in groups(&messages, GROUP_BYTES) {
                 if let Err(error) = self.send(group).await {
                     if matches!(error, Error::Transient(_)) {
