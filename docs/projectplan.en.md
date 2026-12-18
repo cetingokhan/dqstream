@@ -149,7 +149,8 @@ Measured on 2026-12-17, see [benchmarks](benchmarks.md).
 - [x] Several outputs per pipeline, notifier interface ([#28](https://github.com/cetingokhan/dqstream/issues/28))
 - [ ] HTTP output and notifier, so a separate container can receive results and alerts ([#29](https://github.com/cetingokhan/dqstream/issues/29))
 - [x] Provider conformance tests ([#27](https://github.com/cetingokhan/dqstream/issues/27))
-- [ ] Replace the deprecated `serde_yaml`, now `yaml_serde` until the unsafe-free comparison is done ([#25](https://github.com/cetingokhan/dqstream/issues/25))
+- [x] Replace the deprecated `serde_yaml` with `yaml_serde` ([#25](https://github.com/cetingokhan/dqstream/issues/25))
+- [ ] Read the pipeline file with `oneyaml`, so the YAML path has no `unsafe` code ([#135](https://github.com/cetingokhan/dqstream/issues/135))
 - [ ] A configurable memory budget, and a memory regression check in CI ([#41](https://github.com/cetingokhan/dqstream/issues/41))
 
 ### M3 - Checks and drift
