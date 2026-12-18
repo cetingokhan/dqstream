@@ -37,7 +37,7 @@ impl Source for Nowhere {
         Box::pin(async { Ok(0) })
     }
 
-    fn commit(&mut self, _: u32, _: u128) -> BoxFuture<'_, Result<(), Error>> {
+    fn commit<'a>(&'a mut self, _: &'a [(u32, u128)]) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(async { Ok(()) })
     }
 }

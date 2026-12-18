@@ -122,7 +122,8 @@ pub trait Source: Send {
     /// Hands up to `max` records to `handler`: one boxed future per batch, none per record.
     fn poll<'a>(&'a mut self, max: usize, handler: &'a mut dyn RecordHandler)
         -> BoxFuture<'a, Result<usize, Error>>;
-    fn commit<'a>(&'a mut self, lane: u32, position: u128) -> BoxFuture<'a, Result<(), Error>>;
+    /// All the positions of a round at once: one request to the broker.
+    fn commit<'a>(&'a mut self, positions: &'a [(u32, u128)]) -> BoxFuture<'a, Result<(), Error>>;
 }
 
 pub enum Value<'a> { Missing, Null, Bool(bool), Number(f64), Text(&'a str) }

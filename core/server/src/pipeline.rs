@@ -242,15 +242,21 @@ impl PipelineRunner {
         if !results.is_empty() && !self.publish(results, snapshot, &mut positions).await? {
             return Ok(());
         }
-        for (lane, position) in positions {
-            match self.source.commit(lane, position).await {
-                Ok(()) => self.processor.committed(lane, position),
-                // The next commit covers this one; at worst the window is read again.
-                Err(Error::Transient(e)) => {
-                    warn!(pipeline = %self.name, lane, error = %e, "Commit failed");
+        if positions.is_empty() {
+            return Ok(());
+        }
+        let positions: Vec<(u32, u128)> = positions.into_iter().collect();
+        match self.source.commit(&positions).await {
+            Ok(()) => {
+                for (lane, position) in positions {
+                    self.processor.committed(lane, position);
                 }
-                Err(e) => return Err(e),
             }
+            // The next commit covers these; at worst the windows are read again.
+            Err(Error::Transient(e)) => {
+                warn!(pipeline = %self.name, error = %e, "Commit failed");
+            }
+            Err(e) => return Err(e),
         }
         Ok(())
     }
@@ -459,8 +465,13 @@ mod tests {
             })
         }
 
-        fn commit(&mut self, lane: u32, position: u128) -> BoxFuture<'_, Result<(), Error>> {
-            note(&self.calls, format!("commit {lane} {position}"));
+        fn commit<'a>(
+            &'a mut self,
+            positions: &'a [(u32, u128)],
+        ) -> BoxFuture<'a, Result<(), Error>> {
+            for (lane, position) in positions {
+                note(&self.calls, format!("commit {lane} {position}"));
+            }
             Box::pin(async { Ok(()) })
         }
 
@@ -632,8 +643,16 @@ mod tests {
             })
         }
 
-        fn commit(&mut self, lane: u32, position: u128) -> BoxFuture<'_, Result<(), Error>> {
-            note(&self.calls, format!("commit {lane} {position}"));
+        fn commit<'a>(
+            &'a mut self,
+            positions: &'a [(u32, u128)],
+        ) -> BoxFuture<'a, Result<(), Error>> {
+            // One note for the whole call, to show that the lanes come together.
+            let pairs: Vec<String> = positions
+                .iter()
+                .map(|(lane, position)| format!("{lane} {position}"))
+                .collect();
+            note(&self.calls, format!("commit {}", pairs.join(", ")));
             Box::pin(async { Ok(()) })
         }
 
@@ -705,6 +724,19 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn commits_the_lanes_of_a_round_in_one_call() {
+        assert_eq!(
+            lose(vec![]).await,
+            [
+                "publish [3, 4]",
+                "publish [3, 4]",
+                "publish [3, 4]",
+                "commit 3 0, 4 0"
+            ]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn neither_publishes_nor_commits_what_was_taken_away_meanwhile() {
         // The second attempt starts before the source stands by, the third one after it.
         assert_eq!(
@@ -770,8 +802,13 @@ mod tests {
             })
         }
 
-        fn commit(&mut self, lane: u32, position: u128) -> BoxFuture<'_, Result<(), Error>> {
-            note(&self.calls, format!("commit {lane} {position}"));
+        fn commit<'a>(
+            &'a mut self,
+            positions: &'a [(u32, u128)],
+        ) -> BoxFuture<'a, Result<(), Error>> {
+            for (lane, position) in positions {
+                note(&self.calls, format!("commit {lane} {position}"));
+            }
             let outcome = match &self.commit_error {
                 Some(_) => Err(Error::Transient("no broker".into())),
                 None => Ok(()),
@@ -1085,7 +1122,7 @@ mod tests {
             })
         }
 
-        fn commit(&mut self, _: u32, _: u128) -> BoxFuture<'_, Result<(), Error>> {
+        fn commit<'a>(&'a mut self, _: &'a [(u32, u128)]) -> BoxFuture<'a, Result<(), Error>> {
             Box::pin(async { Ok(()) })
         }
     }

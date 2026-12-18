@@ -152,12 +152,12 @@ The smallest examples are the file [source](../providers/standard/src/file_sourc
 
 - A **source** lends each payload to the engine. A record has a [`lane`](glossary.md) (an ordered part, such as a
   partition) and a `position` that only grows and can be read again. `commit` stores how far the
-  results are published. `poll` waits a while when there is nothing to read, and must not lose
+  results are published, for all the lanes of a round in one call. `poll` waits a while when there is nothing to read, and must not lose
   records if it is cancelled.
 - A source that has to stay in touch with its server implements `stand_by`, which runs while
   results cannot be published.
 - A source whose lanes can be taken away reports them with `RecordHandler::revoked`, or with the
-  callback of `stand_by`, and its `commit` does nothing for a lane that is lost and not reported
+  callback of `stand_by`, and its `commit` leaves out a lane that is lost and not reported
   yet.
 - An **output** returns `Ok` from `publish` only when the results are stored.
 

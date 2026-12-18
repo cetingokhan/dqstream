@@ -156,6 +156,26 @@ Extracting five fields from a 1 KiB record and feeding their checks takes 336 ns
 thread, without Kafka: about 3 million records per second. At the reference load that is about a
 fifth of the CPU time; the rest goes into Kafka and the engine around the checks.
 
+## Committing to a far away broker
+
+The engine commits the positions of a round of closed windows after the results are published.
+Until the commit of all partitions in one request, it sent one request per partition and waited
+for each. This measures what that costs when the broker is far away: 100 partitions, one commit
+per partition against one commit of all 100, on a mock broker of `librdkafka` whose round trip
+time is set (`commit_round_trips` in `providers/kafka/src/kafka.rs`, run with `./dqdev test --
+--ignored commit_round_trips --nocapture`). One run each, on the machine above, with other
+containers running; read the figures as an order of magnitude.
+
+| Round trip | One request per partition | One request for all 100 |
+|---|---|---|
+| none | 30 ms | 0.5 ms |
+| 10 ms | 1,220 ms | 14 ms |
+| 50 ms | 5,311 ms | 56 ms |
+
+With the first, a round of closed windows over 100 partitions at 10 ms took more than a second,
+during which nothing was read. This is the commit alone, on a mock broker: the end to end effect
+on a remote cluster has not been measured.
+
 ## What is not measured
 
 - **Scaling over cores** [S, section 5.1]: no result. On 2 cores the engine sustained steps of up

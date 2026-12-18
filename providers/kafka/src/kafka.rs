@@ -340,23 +340,30 @@ impl Source for KafkaSource {
         })
     }
 
-    fn commit(&mut self, lane: u32, position: u128) -> BoxFuture<'_, Result<(), Error>> {
+    fn commit<'a>(&'a mut self, positions: &'a [(u32, u128)]) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(async move {
-            // Kafka stores the next offset to read, not the last one read.
-            let next = i64::try_from(position).ok().and_then(|p| p.checked_add(1));
-            let (Ok(partition), Some(next)) = (i32::try_from(lane), next) else {
-                return Err(Error::Permanent(format!(
-                    "lane {lane} position {position} is not a Kafka offset"
-                )));
-            };
-            // Not ours any more, and the engine has not heard of it yet.
-            if self.consumer.context().is_revoked(partition) {
+            let mut offsets = TopicPartitionList::new();
+            for &(lane, position) in positions {
+                // Kafka stores the next offset to read, not the last one read.
+                let next = i64::try_from(position).ok().and_then(|p| p.checked_add(1));
+                let (Ok(partition), Some(next)) = (i32::try_from(lane), next) else {
+                    return Err(Error::Permanent(format!(
+                        "lane {lane} position {position} is not a Kafka offset"
+                    )));
+                };
+                // Not ours any more, and the engine has not heard of it yet. Looked at as late
+                // as possible, right before the request: a commit for a partition that moved
+                // could overwrite what its new owner stored.
+                if self.consumer.context().is_revoked(partition) {
+                    continue;
+                }
+                offsets
+                    .add_partition_offset(&self.topic, partition, Offset::Offset(next))
+                    .map_err(|e| self.commit_error(&e))?;
+            }
+            if offsets.count() == 0 {
                 return Ok(());
             }
-            let mut offsets = TopicPartitionList::new();
-            offsets
-                .add_partition_offset(&self.topic, partition, Offset::Offset(next))
-                .map_err(|e| self.commit_error(&e))?;
             // Waits for the broker, so that a restart does not read the window again.
             let consumer = Arc::clone(&self.consumer);
             tokio::task::spawn_blocking(move || consumer.commit(&offsets, CommitMode::Sync))
@@ -410,7 +417,7 @@ mod tests {
 
     use dqstream_sdk::{Record, RecordHandler, Source};
     use rdkafka::{
-        ClientConfig, TopicPartitionList,
+        ClientConfig, Offset, TopicPartitionList,
         consumer::{Consumer, ConsumerContext, Rebalance},
         error::KafkaError,
         mocking::MockCluster,
@@ -489,6 +496,154 @@ mod tests {
             .context()
             .pre_rebalance(&Rebalance::Revoke(&lost));
 
-        source.commit(3, 41).await.expect("nothing to commit");
+        source.commit(&[(3, 41)]).await.expect("nothing to commit");
+    }
+
+    /// Fills `partitions` partitions of a topic of a mock cluster with one record each.
+    ///
+    /// # Arguments
+    ///
+    /// * `cluster` - the mock broker.
+    /// * `partitions` - how many partitions the topic has.
+    fn filled_topic(
+        cluster: &MockCluster<'_, rdkafka::producer::DefaultProducerContext>,
+        partitions: i32,
+    ) {
+        cluster.create_topic("t", partitions, 1).expect("a topic");
+        let producer: BaseProducer = ClientConfig::new()
+            .set("bootstrap.servers", cluster.bootstrap_servers())
+            .create()
+            .expect("a producer");
+        for partition in 0..partitions {
+            producer
+                .send(
+                    BaseRecord::<(), str>::to("t")
+                        .partition(partition)
+                        .payload("v"),
+                )
+                .expect("queued");
+        }
+        producer.flush(Duration::from_secs(30)).expect("delivered");
+    }
+
+    /// A source that has read one record of each of `partitions` partitions.
+    ///
+    /// # Arguments
+    ///
+    /// * `cluster` - the mock broker, with the topic filled.
+    /// * `partitions` - how many records to wait for.
+    async fn source_that_has_read(
+        cluster: &MockCluster<'_, rdkafka::producer::DefaultProducerContext>,
+        partitions: usize,
+    ) -> KafkaSource {
+        let mut source = KafkaSource::new(KafkaSourceConfig {
+            connection: cluster.bootstrap_servers(),
+            topic: "t".into(),
+            group_id: "g".into(),
+            security: Security::default(),
+        })
+        .expect("a consumer");
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut seen = 0;
+        while seen < partitions {
+            assert!(Instant::now() < deadline, "read {seen} of {partitions}");
+            seen += source
+                .poll(partitions, &mut Ignore)
+                .await
+                .expect("no error");
+        }
+        source
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn commits_the_positions_of_every_partition_in_one_call() {
+        let cluster = MockCluster::new(1).expect("a mock broker");
+        filled_topic(&cluster, 3);
+        let mut source = source_that_has_read(&cluster, 3).await;
+
+        source
+            .commit(&[(0, 0), (1, 0), (2, 0)])
+            .await
+            .expect("committed");
+
+        let mut asked = TopicPartitionList::new();
+        for partition in 0..3 {
+            asked.add_partition("t", partition);
+        }
+        let stored = source
+            .consumer
+            .committed_offsets(asked, Duration::from_secs(30))
+            .expect("the stored offsets");
+        for element in stored.elements() {
+            assert_eq!(
+                element.offset(),
+                Offset::Offset(1),
+                "partition {}",
+                element.partition()
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn leaves_a_partition_that_was_taken_away_out_of_the_call() {
+        let cluster = MockCluster::new(1).expect("a mock broker");
+        filled_topic(&cluster, 2);
+        let mut source = source_that_has_read(&cluster, 2).await;
+        let mut lost = TopicPartitionList::new();
+        lost.add_partition("t", 1);
+        source
+            .consumer
+            .context()
+            .pre_rebalance(&Rebalance::Revoke(&lost));
+
+        source.commit(&[(0, 0), (1, 0)]).await.expect("committed");
+
+        let mut asked = TopicPartitionList::new();
+        asked.add_partition("t", 0);
+        asked.add_partition("t", 1);
+        let stored = source
+            .consumer
+            .committed_offsets(asked, Duration::from_secs(30))
+            .expect("the stored offsets");
+        let offsets: Vec<_> = stored
+            .elements()
+            .iter()
+            .map(rdkafka::topic_partition_list::TopicPartitionListElem::offset)
+            .collect();
+        assert_eq!(offsets, [Offset::Offset(1), Offset::Invalid]);
+    }
+
+    /// What one request for many partitions saves when the broker is far away. Run it with
+    /// `./dqdev test -- --ignored commit_round_trips --nocapture`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "a measurement, not a test"]
+    async fn commit_round_trips() {
+        const PARTITIONS: i32 = 100;
+        let cluster = MockCluster::new(1).expect("a mock broker");
+        filled_topic(&cluster, PARTITIONS);
+        let mut source =
+            source_that_has_read(&cluster, usize::try_from(PARTITIONS).expect("a count")).await;
+        let positions: Vec<(u32, u128)> = (0..PARTITIONS.unsigned_abs()).map(|p| (p, 0)).collect();
+
+        for rtt in [0, 10, 50] {
+            cluster
+                .broker_round_trip_time(-1, Duration::from_millis(rtt))
+                .expect("a delay");
+            let started = Instant::now();
+            for one in &positions {
+                source
+                    .commit(std::slice::from_ref(one))
+                    .await
+                    .expect("committed");
+            }
+            let one_by_one = started.elapsed();
+            let started = Instant::now();
+            source.commit(&positions).await.expect("committed");
+            let together = started.elapsed();
+            println!(
+                "round trip {rtt} ms, {PARTITIONS} partitions: one by one {one_by_one:?}, \
+                 together {together:?}"
+            );
+        }
     }
 }

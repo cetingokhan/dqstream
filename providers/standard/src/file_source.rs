@@ -251,11 +251,14 @@ impl Source for FileSource {
         })
     }
 
-    fn commit(&mut self, lane: u32, position: u128) -> BoxFuture<'_, Result<(), Error>> {
+    fn commit<'a>(&'a mut self, positions: &'a [(u32, u128)]) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(async move {
-            if lane != 0 {
+            if let Some((lane, _)) = positions.iter().find(|(lane, _)| *lane != 0) {
                 return Err(Error::Permanent(format!("a file has no lane {lane}")));
             }
+            let Some(position) = positions.iter().map(|(_, position)| *position).max() else {
+                return Ok(());
+            };
             let Some(path) = &self.position_file else {
                 return Ok(());
             };
@@ -347,7 +350,7 @@ mod tests {
 
         let mut source = open(&directory, true);
         assert_eq!(poll(&mut source, 10).await.len(), 3);
-        source.commit(0, 1).await.expect("committed");
+        source.commit(&[(0, 1)]).await.expect("committed");
 
         assert_eq!(
             poll(&mut open(&directory, true), 10).await,
@@ -363,7 +366,7 @@ mod tests {
         std::fs::write(directory.path("in.ndjson"), "a\nb\nc\nd\n").expect("written");
         let mut source = open(&directory, true);
         assert_eq!(poll(&mut source, 10).await.len(), 4);
-        source.commit(0, 3).await.expect("committed");
+        source.commit(&[(0, 3)]).await.expect("committed");
 
         // The file is replaced by one with two lines and a third that is not finished.
         std::fs::write(directory.path("in.ndjson"), "a\nb\nc").expect("written");
@@ -386,7 +389,7 @@ mod tests {
         std::fs::write(directory.path("in.ndjson"), "a\nb\n").expect("written");
         let mut source = open(&directory, true);
         assert_eq!(poll(&mut source, 10).await.len(), 2);
-        source.commit(0, 1).await.expect("committed");
+        source.commit(&[(0, 1)]).await.expect("committed");
 
         let mut file = std::fs::OpenOptions::new()
             .append(true)
