@@ -30,6 +30,9 @@ tokio-util = "0.7"
 jiff = "1"
 sha2 = "0.10"
 
+# Text matching: the compiled expression scans each value without backtracking.
+regex = "1"
+
 # Serialization
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

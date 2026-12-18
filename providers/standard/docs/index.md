@@ -156,6 +156,94 @@ such IDs as strings.
 Two different values have the same hash, and count as a duplicate, with a probability that is
 negligible: below one in a billion for a window of 100,000 different values.
 
+## Check: `text_pattern`
+
+Checks text values against a regular expression and optional length bounds. The expression must
+match the entire value; values outside either constraint are violations.
+
+```yaml
+checks:
+  - kind: text_pattern
+    config:
+      pattern: "[A-Z]{2}-[0-9]{4}"
+      min_length: 7
+      max_length: 7
+      max_invalid_ratio: 0.01
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `pattern` | yes | A Rust regular expression that must match the whole text value. It is compiled once when the check is built |
+| `min_length` | no | The inclusive minimum length in Unicode scalar values |
+| `max_length` | no | The inclusive maximum length in Unicode scalar values |
+| `max_invalid_ratio` | yes | The largest share of checked text values that may violate the pattern or length bounds, from 0 to 1 |
+
+Only text values are checked. Missing, null, non-text and composite values are ignored; malformed
+records never reach the check and remain counted in `records.malformed`. The observed ratio is
+invalid text values divided by all text values. If the window has no text value, the result is
+`error`. A text value that fails either constraint is a violation regardless of the window's
+status. The engine counts those records and names them only if `violations.max_records` is set;
+see [records that break a rule](../../../docs/running.md#records-that-break-a-rule).
+
+Length is counted in Unicode scalar values, not UTF-8 bytes or grapheme clusters. The compiled
+regular expression does not use backtracking, so matching and optional length counting take time
+linear in the text length for a fixed expression. The check borrows the text and keeps only two
+counters for the window.
+
+| Status | Severity | When |
+|---|---|---|
+| `passed` | `info` | The invalid text ratio is at most `max_invalid_ratio` |
+| `failed` | `warning` | The invalid text ratio is above it |
+| `error` | `critical` | No text value in the window could be checked |
+
+## Check: `numeric_statistics`
+
+Checks lower and upper limits for the minimum, maximum, mean, sum and population standard
+deviation of numeric values in a window. This judges the window as a whole; it does not report
+individual records as violations.
+
+```yaml
+checks:
+  - kind: numeric_statistics
+    config:
+      minimum_lower: 0
+      maximum_upper: 1000
+      mean_lower: 10
+      sum_upper: 50000
+      standard_deviation_upper: 50
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `minimum_lower` | no | Inclusive lower limit for the window's minimum |
+| `minimum_upper` | no | Inclusive upper limit for the window's minimum |
+| `maximum_lower` | no | Inclusive lower limit for the window's maximum |
+| `maximum_upper` | no | Inclusive upper limit for the window's maximum |
+| `mean_lower` | no | Inclusive lower limit for the window's arithmetic mean |
+| `mean_upper` | no | Inclusive upper limit for the window's arithmetic mean |
+| `sum_lower` | no | Inclusive lower limit for the window's sum |
+| `sum_upper` | no | Inclusive upper limit for the window's sum |
+| `standard_deviation_lower` | no | Inclusive lower limit for the window's population standard deviation |
+| `standard_deviation_upper` | no | Inclusive upper limit for the window's population standard deviation |
+
+At least one limit must be set. Each lower and upper limit must be finite, and a lower limit must
+not exceed its corresponding upper limit. Standard deviation limits cannot be negative. Missing,
+null, non-numeric and composite values are ignored; malformed records never reach the check and
+remain counted in `records.malformed`. A window with no numeric value, or statistics that cannot
+be represented as finite numbers, has status `error`.
+
+The result's `details` contains `count` and `outside_limits`, the names of statistics outside
+their configured limits; it does not include calculated field values. `observed` and `threshold`
+are null because there is more than one statistic and limit. Every configured limit is inclusive.
+Mean and population standard deviation are updated with Welford's method; the check keeps a
+constant amount of memory per window.
+
+| Status | Severity | When |
+|---|---|---|
+| `passed` | `info` | Every configured statistic is within its limits |
+| `failed` | `warning` | At least one configured statistic is outside its limits |
+| `error` | `critical` | The window has no numeric value or a statistic is not finite |
+
 ## Guarantees and limits
 
 - The file source and output pass the SDK's [conformance
@@ -174,8 +262,9 @@ negligible: below one in a billion for a window of 100,000 different values.
 - An input with fewer lines than the position file says were committed stops the pipeline at
   start, since it is not the file that was read before. This is checked only when the pipeline
   starts: an input that is cut short while it runs is not noticed.
-- A check keeps no records and no values. `null_ratio` keeps two counters per window, and
-  `duplicate_ratio` a [bounded](#memory-limit) set of hashes.
+- A check keeps no records. `null_ratio` and `text_pattern` keep two counters per window,
+  `duplicate_ratio` a [bounded](#memory-limit) set of hashes, and `numeric_statistics` a fixed
+  set of running statistics.
 - The engine counts the records that broke the rule of a check. It keeps their positions only for
   `violations.max_records` of them, none by default, and their values only with
   `violations.include_values`.
