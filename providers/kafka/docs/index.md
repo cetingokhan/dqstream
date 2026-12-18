@@ -129,8 +129,9 @@ its default settings, and the pipeline goes on. It does not create a source topi
 - A large batch of results is sent in groups of at most 4 MiB, each delivered before the next
   one is sent. After a failure the whole batch is sent again, so results that had arrived are
   written twice.
-- A batch is sent to its end once it has begun. A request to shut down, and a partition that is
-  taken away, are looked at before a batch is sent and between attempts, not between its groups.
+- A batch is sent to its end once it has begun. A partition that is taken away is looked at
+  before each attempt, and a request to shut down after a failed one; neither is looked at
+  between the groups of a batch.
   Only a batch of more than 4 MiB has more than one group. A group that is not delivered within
   30 seconds fails the batch at once, so shutting down waits at most that long on a cluster that
   is failing; on one that is only slow, it waits until the last group is delivered. If the

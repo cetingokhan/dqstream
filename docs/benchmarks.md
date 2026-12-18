@@ -159,12 +159,13 @@ fifth of the CPU time; the rest goes into Kafka and the engine around the checks
 ## Committing to a far away broker
 
 The engine commits the positions of a round of closed windows after the results are published.
-Until the commit of all partitions in one request, it sent one request per partition and waited
-for each. This measures what that costs when the broker is far away: 100 partitions, one commit
-per partition against one commit of all 100, on a mock broker of `librdkafka` whose round trip
-time is set (`commit_round_trips` in `providers/kafka/src/kafka.rs`, run with `./dqdev test --
---ignored commit_round_trips --nocapture`). One run each, on the machine above, with other
-containers running; read the figures as an order of magnitude.
+It used to send one request per partition and wait for each; now it sends one for all of them.
+This measures what the difference is when the broker is far away: 100 partitions, one commit per
+partition against one commit of all 100, on a mock broker of `librdkafka` whose round trip time is
+set (`commit_round_trips` in `providers/kafka/src/kafka.rs`, run with `./dqdev test --
+--ignored commit_round_trips --nocapture`). **Measured on 2026-12-18**, not at the commit named
+at the top of the page: one run each on the machine above, with other containers running; read
+the figures as an order of magnitude.
 
 | Round trip | One request per partition | One request for all 100 |
 |---|---|---|

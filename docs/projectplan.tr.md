@@ -45,7 +45,7 @@ Mesajları tek tek geçerli olduğu halde zamanla bozulan (null oranı artan, da
 - Kayan pencereler ve akışlar arası join
 - SASL GSSAPI ve OAUTHBEARER
 - Mesaj engelleme ya da yönlendirme: DQStream gözlemler ve raporlar
-- Bildirim ve metrik (Prometheus) provider'ları; bunların bağlantı noktaları v0.1'de hazır olur
+- Bildirim ve metrik (Prometheus) provider'ları; bunların bağlantı noktaları, motor kullanmaya başlayınca eklenir
 - Web arayüzü, ML tabanlı anomali tespiti, veri dönüştürme
 
 ## 5. Davranış Sözleşmesi
@@ -144,11 +144,11 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 - [x] Kafka yokluk kontrolünü sağlamlaştır ([#117](https://github.com/cetingokhan/dqstream/issues/117))
 - [x] Pipeline dosyasındaki bilinmeyen üst düzey ayarlar reddedilsin ([#106](https://github.com/cetingokhan/dqstream/issues/106))
 - [x] Dosya kaynağı: kısalan girdiyi bildir, konum dosyasını eşitle ([#107](https://github.com/cetingokhan/dqstream/issues/107))
-- [x] Kafka çıkışı: büyük bir toplu işte gruplar arasında kapanma ve kaybedilen partition'lar ([#109](https://github.com/cetingokhan/dqstream/issues/109))
+- [x] Kafka çıkışı: büyük bir toplu işte gruplar arasında kapanma ve kaybedilen partition'lar, sınır olarak belgelendi ([#109](https://github.com/cetingokhan/dqstream/issues/109))
 - [x] SDK yayınlanmadan önce oturtulsun: tüm partition'lar tek seferde commit edilsin, bildirim ve telemetri uzantı noktaları kullanılsın ya da kaldırılsın ([#103](https://github.com/cetingokhan/dqstream/issues/103), [#110](https://github.com/cetingokhan/dqstream/issues/110))
 - [ ] Pipeline başına birden fazla çıkış, bildirim arayüzü ([#28](https://github.com/cetingokhan/dqstream/issues/28))
 - [ ] HTTP çıkışı ve bildirimi: sonuçları ve alarmları ayrı bir container alabilsin ([#29](https://github.com/cetingokhan/dqstream/issues/29))
-- [ ] Provider uyumluluk testleri ([#27](https://github.com/cetingokhan/dqstream/issues/27))
+- [x] Provider uyumluluk testleri ([#27](https://github.com/cetingokhan/dqstream/issues/27))
 - [x] Kullanımdan kaldırılmış `serde_yaml` yerine başka kütüphane ([#25](https://github.com/cetingokhan/dqstream/issues/25))
 - [ ] Ayarlanabilir bellek bütçesi ve CI'da bellek regresyon kontrolü ([#41](https://github.com/cetingokhan/dqstream/issues/41))
 
