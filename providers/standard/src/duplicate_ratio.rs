@@ -22,6 +22,9 @@ const DEFAULT_DISTINCT_VALUES: usize = 100_000;
 /// The largest `max_distinct_values` that is accepted.
 const MOST_DISTINCT_VALUES: usize = 10_000_000;
 
+/// A window of fewer values than this never makes `seen` give memory back.
+const SHRINK_FLOOR: usize = 1024;
+
 /// 2 to the power of 53. From here on, different integers can arrive as the same `f64`.
 const INEXACT_FROM: f64 = 9_007_199_254_740_992.0;
 
@@ -191,8 +194,12 @@ impl Check for DuplicateRatio {
             over_limit,
             inexact_numbers,
         } = std::mem::take(&mut self.counts);
-        // Keeps the memory for the next window.
+        let used = self.seen.len();
         self.seen.clear();
+        // Keeps the memory for the next window, unless it is over 4 times what this one used.
+        if self.seen.capacity() > 4 * used.max(SHRINK_FLOOR) {
+            self.seen.shrink_to(2 * used);
+        }
 
         let max = self.max;
         let unchecked = over_limit + inexact_numbers;
@@ -331,6 +338,29 @@ mod tests {
             reported(&mut check(1.0, 1), &texts(&["a", "b", "b", "a"])),
             [3]
         );
+    }
+
+    fn distinct(count: u32) -> Vec<Value<'static>> {
+        (0..count).map(|n| Value::Number(f64::from(n))).collect()
+    }
+
+    #[test]
+    fn gives_memory_back_after_a_large_window_but_not_between_similar_ones() {
+        let mut check = check(1.0, 1_000_000);
+        outcome(&mut check, &distinct(200_000));
+        let large = check.seen.capacity();
+        assert!(large >= 200_000, "{large}");
+
+        outcome(&mut check, &distinct(10));
+        let small = check.seen.capacity();
+        assert!(small < 10_000, "{small}");
+
+        outcome(&mut check, &distinct(5_000));
+        let steady = check.seen.capacity();
+        for _ in 0..3 {
+            outcome(&mut check, &distinct(5_000));
+            assert_eq!(check.seen.capacity(), steady);
+        }
     }
 
     #[test]
