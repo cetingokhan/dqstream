@@ -10,7 +10,7 @@
 
 use std::{
     collections::HashSet,
-    hash::{BuildHasher, RandomState},
+    hash::{BuildHasher, Hasher, RandomState},
 };
 
 use dqstream_sdk::{Check, Error, Observation, Outcome, RecordVerdict, Severity, Status, Value};
@@ -39,6 +39,39 @@ pub struct DuplicateRatioSettings {
 /// The `max_distinct_values` of settings that leave it out.
 fn default_distinct_values() -> usize {
     DEFAULT_DISTINCT_VALUES
+}
+
+/// Builds [`PrehashedHasher`]s for a set of values that are already keyed hashes.
+#[derive(Debug, Clone, Copy, Default)]
+struct Prehashed;
+
+impl BuildHasher for Prehashed {
+    type Hasher = PrehashedHasher;
+
+    fn build_hasher(&self) -> PrehashedHasher {
+        PrehashedHasher(0)
+    }
+}
+
+/// Uses the `u64` it is given as the hash, because a keyed hash needs no second hash.
+#[derive(Debug)]
+struct PrehashedHasher(u64);
+
+impl Hasher for PrehashedHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    // Not reached for `u64` keys; folds the bytes in so that it is still a usable hasher.
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = self.0.rotate_left(8) ^ u64::from(byte);
+        }
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.0 = value;
+    }
 }
 
 /// A value as it is compared: values of different types are never the same.
@@ -75,7 +108,8 @@ pub struct DuplicateRatio {
     /// Hashes with keys of its own, so that nobody can prepare values that collide.
     hasher: RandomState,
     /// Hashes of the different values of the current window, at most `limit` of them.
-    seen: HashSet<u64>,
+    // The keys are already keyed hashes, so the set does not hash them a second time.
+    seen: HashSet<u64, Prehashed>,
     /// What was counted in the current window.
     counts: Counts,
 }
@@ -108,7 +142,7 @@ impl DuplicateRatio {
             max,
             limit,
             hasher: RandomState::new(),
-            seen: HashSet::new(),
+            seen: HashSet::with_hasher(Prehashed),
             counts: Counts::default(),
         })
     }
