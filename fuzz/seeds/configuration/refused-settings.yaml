@@ -1,0 +1,10 @@
+version: 1
+pipelines:
+  - name: ""
+    source: { kind: file, path: "${UNSET}" }
+    sink: { kind: nowhere }
+    processing: { window_size: 0, window_duration: -5s }
+    targets:
+      - field: amount
+        extract: { mode: regex, rule: "amount[0]" }
+        checks: [{ kind: null_ratio, config: { max_null_ratio: .nan } }]
