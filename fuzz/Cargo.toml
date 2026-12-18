@@ -1,0 +1,37 @@
+# Fuzz targets, run with fuzz/run.sh; see docs/development.md.
+#
+# Kept out of the workspace: libFuzzer is only needed here, and the checks of the repository need
+# no C++ compiler for it. The harnesses in harness/ are also compiled and run by the tests of the
+# workspace, so that they cannot go stale unnoticed.
+
+[package]
+name = "dqstream_fuzz"
+description = "Fuzz targets of DQStream"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+dqstream_processor = { path = "../core/processor" }
+dqstream_provider_standard = { path = "../providers/standard" }
+dqstream_sdk = { path = "../sdk" }
+dqstream_server = { path = "../core/server" }
+libfuzzer-sys = "0.4"
+serde_json = "1"
+
+[[bin]]
+name = "extraction"
+path = "fuzz_targets/extraction.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "configuration"
+path = "fuzz_targets/configuration.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

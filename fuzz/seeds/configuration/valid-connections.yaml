@@ -1,0 +1,12 @@
+version: 1
+connections:
+  brokers: { connection: "${BROKER}", security: { protocol: ssl } }
+pipelines:
+  - name: shared
+    source: { kind: kafka, connection_ref: brokers, topic: orders, group_id: g }
+    sink: { kind: kafka, connection_ref: brokers, topic: results }
+    processing: { window_size: 10 }
+    targets:
+      - field: id
+        extract: { mode: json_root, rule: $.id }
+        checks: [{ kind: null_ratio, config: { max_null_ratio: 1 } }]
