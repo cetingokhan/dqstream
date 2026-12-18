@@ -160,7 +160,8 @@ fn resolved(path: &Path) -> PathBuf {
 
 /// Fails with an explanation when the file asks to load a plugin.
 ///
-/// The `config` of a check belongs to the check and is not inspected.
+/// The `config` of a check belongs to the check and is not inspected; everywhere else a key
+/// named `config` is looked into like any other.
 ///
 /// # Arguments
 ///
@@ -175,7 +176,6 @@ fn reject_runtime_plugins(content: &str) -> Result<(), Error> {
         match value {
             serde_yaml::Value::Mapping(map) => {
                 map.iter().find_map(|(key, value)| match key.as_str() {
-                    Some("config") => None,
                     Some(key) if PLUGIN_KEYS.contains(&key) => Some(key),
                     _ => find(value),
                 })
@@ -198,6 +198,20 @@ fn reject_runtime_plugins(content: &str) -> Result<(), Error> {
     {
         let held = std::mem::take(named).into_iter().map(|(_, value)| value);
         document["connections"] = serde_yaml::Value::Sequence(held.collect());
+    }
+    // Only what a check holds in its `config` is the check's own.
+    let checks = document
+        .get_mut("pipelines")
+        .and_then(serde_yaml::Value::as_sequence_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(|pipeline| pipeline.get_mut("targets")?.as_sequence_mut())
+        .flatten()
+        .filter_map(|target| target.get_mut("checks")?.as_sequence_mut())
+        .flatten()
+        .filter_map(serde_yaml::Value::as_mapping_mut);
+    for check in checks {
+        check.remove("config");
     }
     match find(&document) {
         Some(key) => Err(Error::Config(format!(
@@ -328,6 +342,10 @@ mod tests {
                 .replace(&format!("{part}{{"), &format!("{part}!t {{ plugin: x, "));
             refused_as_plugin(&format!("version: 1\npipelines:{entry}"));
         }
+        // Only a check's own `config` is left alone.
+        let entry = pipeline("a", "kafka", 1)
+            .replace("sink: {", "sink: { config: { library: libcustom.so }, ");
+        refused_as_plugin(&format!("version: 1\npipelines:{entry}"));
     }
 
     fn refused_as_plugin(yaml: &str) {

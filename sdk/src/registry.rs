@@ -10,8 +10,15 @@ use serde::de::DeserializeOwned;
 use crate::{Check, Error, Notifier, Output, Source, Telemetry};
 
 /// The settings of one configured component, as written by the user.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct Settings(serde_json::Value);
+
+/// Settings hold the values of variables, so they are not printed.
+impl fmt::Debug for Settings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Settings(..)")
+    }
+}
 
 impl Settings {
     /// Wraps the settings as read from the configuration.
@@ -249,5 +256,11 @@ mod tests {
         let settings = Settings::new(serde_json::json!({ "tpoic": "x" }));
         let error = settings.parse::<Own>().expect_err("an error").to_string();
         assert!(error.contains("tpoic"), "{error}");
+    }
+
+    #[test]
+    fn does_not_print_what_the_settings_hold() {
+        let settings = Settings::new(serde_json::json!({ "password": "hunter2" }));
+        assert!(!format!("{settings:?}").contains("hunter2"));
     }
 }

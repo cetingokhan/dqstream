@@ -27,8 +27,9 @@ use tracing::{info, warn};
 /// How long [`KafkaSource`] waits for the first message of a poll.
 const POLL_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Most kibibytes `librdkafka` reads ahead. Its default of 64 MiB fills up whenever the engine is
-/// behind, and would be most of the memory the process uses.
+/// Kibibytes `librdkafka` is asked to read ahead; it may overshoot by one fetch. Its default of
+/// 64 MiB fills up whenever the engine is behind, and would be most of the memory the process
+/// uses.
 const PREFETCH_KIB: &str = "16384";
 
 /// How long `librdkafka` waits before reading ahead again once that limit is reached. With its
@@ -104,9 +105,17 @@ impl KafkaSource {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Config`] if the security settings are refused, and
-    /// [`Error::Permanent`] if the consumer cannot be created.
+    /// Returns [`Error::Config`] if the topic is a pattern or the security settings are refused,
+    /// and [`Error::Permanent`] if the consumer cannot be created.
     pub fn new(config: KafkaSourceConfig) -> Result<Self, Error> {
+        // librdkafka reads a name that starts with `^` as a pattern and subscribes to every
+        // topic that matches, but a lane is a partition number, whatever the topic.
+        if config.topic.starts_with('^') {
+            return Err(Error::Config(format!(
+                "topic '{}': a source reads one topic, not a pattern",
+                config.topic
+            )));
+        }
         let mut client = ClientConfig::new();
         config.security.apply(&mut client)?;
         let consumer: StreamConsumer<Rebalances> = client
@@ -449,6 +458,18 @@ mod tests {
         }
 
         assert!(!source.absence.is_doubted());
+    }
+
+    #[test]
+    fn refuses_a_topic_that_is_a_pattern() {
+        let refused = KafkaSource::new(KafkaSourceConfig {
+            connection: "127.0.0.1:1".into(),
+            topic: "^orders.*".into(),
+            group_id: "g".into(),
+            security: Security::default(),
+        })
+        .expect_err("a refusal");
+        assert!(refused.to_string().contains("not a pattern"), "{refused}");
     }
 
     #[tokio::test]

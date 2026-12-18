@@ -193,29 +193,28 @@ fn killed_during_a_window() {
 }
 
 /// The kill comes after the results are written and before the position is. To make the process
-/// stop there, the position is staged in a pipe that nothing reads.
-#[cfg(unix)]
+/// stop there, a folder is put where the position is staged, so that it cannot be written.
 #[test]
 fn killed_during_a_publish() {
     let setup = Setup::new("publish");
     let expected = setup.uninterrupted(40);
-    setup.append(0..25);
-    let pipe = setup.path("position.tmp");
-    let made = Command::new("mkfifo").arg(&pipe).status().expect("mkfifo");
-    assert!(made.success());
-
+    setup.append(0..15);
     let running = setup.start();
+    // The first window is done and five records are waiting for the second.
+    wait_for(|| setup.committed().as_deref() == Some("9"));
+    fs::create_dir(setup.path("position.tmp")).expect("in the way");
+    setup.append(15..25);
     wait_for(|| setup.results().len() == 2);
     drop(running);
-    assert_eq!(setup.committed(), None);
-    fs::remove_file(&pipe).expect("removed");
+    assert_eq!(setup.committed().as_deref(), Some("9"));
+    fs::remove_dir(setup.path("position.tmp")).expect("removed");
 
     setup.append(25..40);
     let _running = setup.start();
-    wait_for(|| setup.results().len() >= 6);
+    wait_for(|| setup.results().len() >= 5);
 
-    // The first two windows were written again, unchanged.
-    assert_eq!(setup.results().len(), 6);
+    // The second window was written again, unchanged.
+    assert_eq!(setup.results().len(), 5);
     assert_eq!(by_id(&setup.results()), expected);
 }
 
