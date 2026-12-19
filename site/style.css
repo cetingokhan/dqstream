@@ -181,10 +181,13 @@ h3 { font-size: 1.05rem; margin-bottom: 8px; }
 .figures span { display: block; margin-top: 8px; color: var(--muted); }
 .measured p.fine { margin-top: 12px; font-size: 0.9rem; }
 .measured h3 { margin-top: 40px; }
-.table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.table-scroll { position: relative; overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .table-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.measured table { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 0.95rem; }
-.measured caption { padding: 12px 16px; text-align: left; color: var(--muted); font-size: 0.9rem; }
+.measured table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+/* The heading above says the same; the caption stays for screen readers. */
+.measured caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.measured tr > * + * { border-left: 1px solid var(--line); }
+.measured thead th { border-top: 0; }
 .measured th, .measured td { padding: 10px 16px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
 .measured thead th { color: var(--muted); font-size: 0.85rem; }
 .facts { display: grid; gap: 10px; margin: 0; padding-left: 1.2em; color: var(--muted); max-width: 46em; }
@@ -203,13 +206,10 @@ footer p { margin: 0; }
   .stream { padding: 12px; }
   .lane { gap: 8px; }
   .lane ol { gap: 2px; }
-  /* Each question gets its own line, with the two sets side by side below it. */
-  .measured table { display: block; min-width: 0; }
-  .measured caption, .measured thead, .measured tbody { display: block; }
-  .measured tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .measured thead th:first-child { display: none; }
-  .measured tbody th { grid-column: 1 / -1; padding-bottom: 0; }
-  .measured tbody td { border-top: 0; padding-top: 4px; }
+  /* The table keeps its three columns; they get narrower instead. */
+  .measured table { table-layout: fixed; font-size: 0.8rem; }
+  .measured th, .measured td { padding: 8px 6px; overflow-wrap: anywhere; }
+  .measured thead th { font-size: 0.75rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
