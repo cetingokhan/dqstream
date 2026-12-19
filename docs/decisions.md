@@ -24,6 +24,27 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Queued read errors after a broker outage: skip them in the Kafka source vs wait less in the engine
+
+- **Date and version:** 2026-12-19, `0.1.0` at commit `a7b59d3`
+- **Goal:** a consumer that was not polled while the broker was away queues about 450 errors in
+  30 s; the engine takes one per loop and waits up to 30 s after each, so 27 of 180 windows
+  arrived and nothing for 10 minutes after the broker was back.
+- **Options:** (a) the Kafka source skips the errors queued behind the first and still hands over
+  records; (b) the engine stops waiting after a source error that is not the first, or lowers the
+  maximum wait.
+- **Metrics:** windows lost, time to the first result after the broker is back, log volume while
+  it is away, size and reach of the change.
+- **Benchmark:** a mock cluster test (450 errors queued, `errors_queued_while_nobody_polled_count_as_one`)
+  and a real broker in Docker with three pipelines, 15 s and 50 s stops, two runs each.
+- **Result:** (a) 180 of 180 windows, first read 2 to 4 s after a 15 s stop and 47 s after a 50 s
+  stop (one 30 s wait on top of reconnecting and rejoining); the test fails on `a7b59d3` with
+  about 450 errors reported and passes with the change. (b) was not built: any engine rule that
+  works needs to know a queued error from a new one, which only the source can tell, and a lower
+  maximum would also flood the log while the broker is away.
+- **Chosen:** (a), in the source: the cause is in the queue of the Kafka client, so the fix
+  stays in the provider and the backoff of the engine stays as it is.
+
 ### Kafka read-ahead: 16 MiB vs 8 MiB vs 4 MiB
 
 - **Date and version:** 2026-12-18, `0.1.0` at commit `6033f0a`
