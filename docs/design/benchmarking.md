@@ -158,7 +158,10 @@ on a window, so that what is measured is the work of checking and not of reporti
 
 `core` is not an end to end scenario: it measures the time per record of extraction and checks on
 one thread without a broker, with `null_ratio` alone, with each other check added to it, and with
-all of them (`./dqdev bench -- core`).
+all of them (`./dqdev bench -- core`). It then measures `null_ratio` alone and all checks on five
+more shapes of record (`tools/bench/src/shapes.rs`), because the reference record is the best
+case for the JSON reader: dense numeric fields and unread nested or escaped values cost about
+five times as much per record, 2.1 µs with all checks against 0.65 µs.
 
 In `overload` and `fluctuating` the report includes the time series of latency, intake and
 backlog (Karimov, experiments 7 and 8). Event-time against processing-time latency under
