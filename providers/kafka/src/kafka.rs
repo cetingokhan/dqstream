@@ -249,7 +249,12 @@ impl KafkaSource {
                         return e;
                     }
                 }
-                Ok(Err(_)) => tokio::time::sleep(STAND_BY_POLL).await,
+                Ok(Err(_)) => {
+                    if let Err(e) = self.skip_queued(false).await {
+                        return e;
+                    }
+                    tokio::time::sleep(STAND_BY_POLL).await;
+                }
                 Err(_quiet) => {}
             }
         }
@@ -281,6 +286,65 @@ impl KafkaSource {
     /// * `error` - what the Kafka client reported.
     fn commit_error(&self, error: &rdkafka::error::KafkaError) -> Error {
         classify(&format!("cannot commit on topic '{}'", self.topic), error)
+    }
+
+    /// Hands over what one `recv` returned. A transient error is kept in `failure` (only the
+    /// first), so that the caller can go on reading behind it.
+    ///
+    /// # Arguments
+    ///
+    /// * `received` - what the consumer returned: a message or an error.
+    /// * `handler` - gets the record.
+    /// * `count` - records handed over so far; counts the one handed over now.
+    /// * `failure` - the first transient error of this poll.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error if it is permanent.
+    fn take(
+        &self,
+        received: Result<BorrowedMessage<'_>, rdkafka::error::KafkaError>,
+        handler: &mut dyn RecordHandler,
+        count: &mut usize,
+        failure: &mut Option<Error>,
+    ) -> Result<(), Error> {
+        match self.hand_over(received, handler) {
+            Ok(()) => *count += 1,
+            Err(e @ Error::Transient(_)) => {
+                failure.get_or_insert(e);
+            }
+            Err(e) => return Err(e),
+        }
+        Ok(())
+    }
+
+    /// Skips the errors that are queued already, so that one burst of them costs one wait. A
+    /// message that is there is put back, like in [`Self::give_back`].
+    ///
+    /// # Arguments
+    ///
+    /// * `classify` - whether a permanent error ends it; if not, every error is skipped.
+    ///
+    /// # Errors
+    ///
+    /// Returns a permanent error if `classify` is set, or [`Error::Permanent`] if a message
+    /// cannot be put back.
+    async fn skip_queued(&self, classify: bool) -> Result<(), Error> {
+        loop {
+            tokio::select! {
+                biased;
+                received = self.consumer.recv() => match received {
+                    Ok(message) => self.give_back(&message)?,
+                    Err(e) => {
+                        let e = self.consume_error(&e);
+                        if classify && matches!(e, Error::Permanent(_)) {
+                            return Err(e);
+                        }
+                    }
+                },
+                () = std::future::ready(()) => return Ok(()),
+            }
+        }
     }
 
     /// Lends one message to the handler; the payload stays in the buffer of `librdkafka`.
@@ -372,22 +436,42 @@ impl Source for KafkaSource {
             }
             self.check_topic().await?;
             let mut count = 0;
-            if let Ok(received) = tokio::time::timeout(POLL_TIMEOUT, self.consumer.recv()).await {
-                self.hand_over(received, handler)?;
-                count = 1;
+            // A consumer that was not polled while the broker refused connections has queued an
+            // error for every attempt, hundreds of them. They count as one: the first is kept to
+            // be reported, the rest are skipped, and records behind them are still handed over.
+            // The wait for a record goes on after an error, until the time is up: the group may
+            // be joined again meanwhile.
+            let mut failure = None;
+            let until = tokio::time::Instant::now() + POLL_TIMEOUT;
+            while count == 0 {
+                let Ok(received) = tokio::time::timeout_at(until, self.consumer.recv()).await
+                else {
+                    break;
+                };
+                self.take(received, handler, &mut count, &mut failure)?;
+            }
+            if count > 0 {
                 // Then take what is already there, without waiting.
                 while count < max {
                     tokio::select! {
                         biased;
-                        received = self.consumer.recv() => self.hand_over(received, handler)?,
+                        received = self.consumer.recv() => {
+                            self.take(received, handler, &mut count, &mut failure)?;
+                        }
                         () = std::future::ready(()) => break,
                     }
-                    count += 1;
                 }
             }
             // A rebalance may have been served without a message after it.
             self.report_revoked(|lanes| handler.revoked(lanes));
-            Ok(count)
+            match failure {
+                Some(failure) if count == 0 => Err(failure),
+                Some(failure) => {
+                    warn!(topic = %self.topic, error = %failure, "Source error before records");
+                    Ok(count)
+                }
+                None => Ok(count),
+            }
         })
     }
 
@@ -458,6 +542,9 @@ impl Source for KafkaSource {
                         e @ Error::Permanent(_) => return e,
                         e => {
                             warn!(topic = %self.topic, error = %e, "Error while standing by");
+                            if let Err(e) = self.skip_queued(true).await {
+                                return e;
+                            }
                             tokio::time::sleep(STAND_BY_POLL).await;
                         }
                     },
@@ -717,6 +804,40 @@ mod tests {
         while source.poll(1, &mut Ignore).await.unwrap_or(0) == 0 {
             assert!(Instant::now() < deadline, "reading did not go on");
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn errors_queued_while_nobody_polled_count_as_one() {
+        let cluster = MockCluster::new(1).expect("a mock broker");
+        filled_topic(&cluster, 1);
+        let mut source = source_that_has_read(&cluster, 1).await;
+        // Nobody polls while the broker refuses connections, and an error is queued for every
+        // attempt to connect: hundreds, after this long.
+        cluster.broker_down(1).expect("down");
+        tokio::time::sleep(Duration::from_secs(25)).await;
+        cluster.broker_up(1).expect("up");
+        let producer: BaseProducer = ClientConfig::new()
+            .set("bootstrap.servers", cluster.bootstrap_servers())
+            .create()
+            .expect("a producer");
+        producer
+            .send(BaseRecord::<(), str>::to("t").payload("later").partition(0))
+            .expect("queued");
+        producer.flush(Duration::from_secs(30)).expect("delivered");
+
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut failed = 0;
+        loop {
+            match source.poll(1, &mut Ignore).await {
+                Ok(0) => {}
+                Ok(_) => break,
+                Err(_) => failed += 1,
+            }
+            assert!(Instant::now() < deadline, "no record after {failed} errors");
+        }
+
+        // The engine waits after each error, up to 30 seconds.
+        assert!(failed <= 3, "{failed} errors reported before the record");
     }
 
     /// What one request for many partitions saves when the broker is far away. Run it with
