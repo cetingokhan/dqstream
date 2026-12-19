@@ -93,12 +93,12 @@ Mesajları tek tek geçerli olduğu halde zamanla bozulan (null oranı artan, da
 ## 7. Bellek ve Performans Hedefleri
 
 Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mesaj.
-17 Aralık 2026'da ölçüldü, bkz. [benchmark'lar](benchmarks.md).
+19 Aralık 2026'da ölçüldü, bkz. [benchmark'lar](benchmarks.md).
 
 | Hedef | Durum |
 |---|---|
-| En yüksek bellek kullanımı (RSS) 100 MB'ın altında | Doğrulandı: Linux'ta referans yükte 16 MiB, birikmiş veriyi işlerken 40 MiB |
-| Pencere boyutu 100 kat büyüdüğünde bellek sabit kalır | Doğrulandı: 1.000 kayıtlık pencerede 17 MiB, 1.000.000'da 12 MiB |
+| En yüksek bellek kullanımı (RSS) 100 MB'ın altında | Doğrulandı: Linux'ta referans yükte 15 MiB, birikmiş veriyi işlerken 41 MiB |
+| Pencere boyutu 100 kat büyüdüğünde bellek sabit kalır | Doğrulandı: 1.000 kayıtlık pencerede 16 MiB, 1.000.000'da 16 MiB |
 | Sonuçlar kullanılan donanımla birlikte yayınlanır | Yapıldı |
 | Ayarlanabilir bellek bütçesi | Yapılmadı; M2'ye taşındı |
 | CI'da bellek regresyon kontrolü | Yapılmadı; M2'ye taşındı |

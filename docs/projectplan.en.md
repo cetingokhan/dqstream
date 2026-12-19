@@ -93,12 +93,12 @@ Data and platform engineers whose messages are individually valid but drift over
 ## 7. Memory and Performance Targets
 
 Reference load: 1 pipeline, 3 partitions, 5 fields, 1 KB messages, 100,000 messages per second.
-Measured on 2026-12-17, see [benchmarks](benchmarks.md).
+Measured on 2026-12-19, see [benchmarks](benchmarks.md).
 
 | Target | State |
 |---|---|
-| Peak resident memory under 100 MB | Confirmed: 16 MiB on Linux at the reference load, 40 MiB while catching up |
-| Resident memory flat when window size grows 100 times | Confirmed: 17 MiB with windows of 1,000 records, 12 MiB with 1,000,000 |
+| Peak resident memory under 100 MB | Confirmed: 15 MiB on Linux at the reference load, 41 MiB while catching up |
+| Resident memory flat when window size grows 100 times | Confirmed: 16 MiB with windows of 1,000 records, 16 MiB with 1,000,000 |
 | Results published with the hardware used | Done |
 | A configurable memory budget | Not done; moved to M2 |
 | A memory regression check in CI | Not done; moved to M2 |
