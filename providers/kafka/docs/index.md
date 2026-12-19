@@ -140,6 +140,9 @@ its default settings, and the pipeline goes on. It does not create a source topi
   after the results that its new owner published, and an older window after a newer one; the
   `id` and the window's positions tell them apart.
 - While results cannot be published, the consumer pauses its partitions and stays in its group.
+- While a commit waits for the brokers for more than a second, the consumer pauses its partitions and
+  stays in its group in the same way, so that a lost connection does not keep it from hearing of a
+  rebalance.
 - A partition that moves while its results are being published can get them written twice, with
   the same `id`, or, for an `idle` window, two results whose offsets overlap. The same happens
   when an instance learns only afterwards that it had dropped out of the group.
