@@ -6,7 +6,7 @@
 //! Reads messages from Kafka with `rdkafka::StreamConsumer` and lends them to the engine
 //! without copying.
 
-use std::{sync::Arc, time::Duration};
+use std::{future::Future, sync::Arc, time::Duration};
 
 use dqstream_sdk::{BoxFuture, Error, Provider, Record, RecordHandler, Registry, Source};
 
@@ -38,6 +38,11 @@ const PREFETCH_BACKOFF_MS: &str = "10";
 
 /// How long one look at the broker lasts while standing by.
 const STAND_BY_POLL: Duration = Duration::from_millis(500);
+
+/// How long a commit may take before the consumer is served meanwhile. A commit that waits for a
+/// broker that is gone would otherwise keep the consumer from being polled, which is how it
+/// hears of a rebalance and how it stays in its group.
+const COMMIT_PATIENCE: Duration = Duration::from_secs(1);
 
 /// Settings of a `kind: kafka` source.
 #[derive(Debug, Clone, Deserialize)]
@@ -227,6 +232,29 @@ impl KafkaSource {
         report(&lanes);
     }
 
+    /// Keeps the consumer in its group while something else waits, until it fails. Like standing
+    /// by, it pauses the partitions and polls, so that rebalances and the heartbeat are served
+    /// and nothing is read.
+    ///
+    /// Never returns unless a message cannot be put back.
+    async fn serve(&mut self) -> Error {
+        loop {
+            if let Err(e) = self.set_paused(true) {
+                warn!(topic = %self.topic, error = %e, "Cannot pause");
+                self.paused = true;
+            }
+            match tokio::time::timeout(STAND_BY_POLL, self.consumer.recv()).await {
+                Ok(Ok(message)) => {
+                    if let Err(e) = self.give_back(&message) {
+                        return e;
+                    }
+                }
+                Ok(Err(_)) => tokio::time::sleep(STAND_BY_POLL).await,
+                Err(_quiet) => {}
+            }
+        }
+    }
+
     /// Puts back a message that arrived while standing by, to be read again later.
     ///
     /// # Arguments
@@ -286,6 +314,29 @@ impl KafkaSource {
             payload: message.payload().unwrap_or_default(),
         });
         Ok(())
+    }
+}
+
+/// Waits for a blocking call, while `service` runs for as long as it takes.
+///
+/// # Arguments
+///
+/// * `work` - the blocking call; its result is returned.
+/// * `service` - runs alongside, and ends the wait with its error if it ever finishes.
+///
+/// # Errors
+///
+/// Returns the error of `service`, and [`Error::Permanent`] if `work` panicked.
+async fn wait_serving<T>(
+    work: tokio::task::JoinHandle<T>,
+    service: impl Future<Output = Error>,
+) -> Result<T, Error> {
+    tokio::select! {
+        biased;
+        done = work => {
+            done.map_err(|e| Error::Permanent(format!("the commit task failed: {e}")))
+        }
+        error = service => Err(error),
     }
 }
 
@@ -366,9 +417,14 @@ impl Source for KafkaSource {
             }
             // Waits for the broker, so that a restart does not read the window again.
             let consumer = Arc::clone(&self.consumer);
-            tokio::task::spawn_blocking(move || consumer.commit(&offsets, CommitMode::Sync))
-                .await
-                .map_err(|e| Error::Permanent(format!("the commit task failed: {e}")))?
+            let commit =
+                tokio::task::spawn_blocking(move || consumer.commit(&offsets, CommitMode::Sync));
+            let service = async {
+                tokio::time::sleep(COMMIT_PATIENCE).await;
+                self.serve().await
+            };
+            wait_serving(commit, service)
+                .await?
                 .map_err(|e| self.commit_error(&e))
         })
     }
@@ -425,7 +481,7 @@ mod tests {
         types::RDKafkaErrorCode,
     };
 
-    use super::{KafkaSource, KafkaSourceConfig, Security};
+    use super::{KafkaSource, KafkaSourceConfig, Security, wait_serving};
 
     /// Ignores what it is shown.
     struct Ignore;
@@ -611,6 +667,56 @@ mod tests {
             .map(rdkafka::topic_partition_list::TopicPartitionListElem::offset)
             .collect();
         assert_eq!(offsets, [Offset::Offset(1), Offset::Invalid]);
+    }
+
+    #[tokio::test]
+    async fn serves_while_a_blocking_call_waits_for_it() {
+        let served = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let waiting = std::sync::Arc::clone(&served);
+        let work = tokio::task::spawn_blocking(move || {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !waiting.load(std::sync::atomic::Ordering::Acquire) {
+                assert!(Instant::now() < deadline, "never served");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            7
+        });
+        let service = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            served.store(true, std::sync::atomic::Ordering::Release);
+            std::future::pending().await
+        };
+
+        let done = wait_serving(work, service).await;
+
+        assert_eq!(done.expect("the call's result"), 7);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_commit_that_waits_for_a_broker_ends_when_it_is_back_and_reading_goes_on() {
+        let cluster = MockCluster::new(1).expect("a mock broker");
+        filled_topic(&cluster, 1);
+        let mut source = source_that_has_read(&cluster, 1).await;
+        cluster.broker_down(1).expect("down");
+
+        let outcome = tokio::time::timeout(Duration::from_secs(3), source.commit(&[(0, 0)])).await;
+        assert!(outcome.is_err(), "committed with the broker down");
+        cluster.broker_up(1).expect("up");
+        source.commit(&[(0, 0)]).await.expect("committed");
+
+        let producer: BaseProducer = ClientConfig::new()
+            .set("bootstrap.servers", cluster.bootstrap_servers())
+            .create()
+            .expect("a producer");
+        producer
+            .send(BaseRecord::<(), str>::to("t").payload("later").partition(0))
+            .expect("queued");
+        producer.flush(Duration::from_secs(30)).expect("delivered");
+        let deadline = Instant::now() + Duration::from_secs(60);
+        // The broker may report the lost connection once more.
+        while source.poll(1, &mut Ignore).await.unwrap_or(0) == 0 {
+            assert!(Instant::now() < deadline, "reading did not go on");
+        }
     }
 
     /// What one request for many partitions saves when the broker is far away. Run it with
