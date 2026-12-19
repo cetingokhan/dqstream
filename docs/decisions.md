@@ -24,6 +24,25 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Commits: after every round vs at most every 500 ms
+
+- **Date and version:** 2026-12-20, `0.1.0` at commit `9d7d6f6`
+- **Goal:** every round committed its positions with a blocking request and saved the state with
+  two file syncs, which costs a broker round trip per round when the broker is far away.
+- **Options:** (a) commit after every round that completed windows; (b) keep the positions of
+  published windows and commit them, after saving the state, once 500 ms have passed since the last
+  commit, and at the end. Other intervals were not measured.
+- **Metrics:** records per second while working off a backlog, correctness of what is committed
+  when a lane is taken away.
+- **Benchmark:** `./dqdev bench -- scenario catch-up --checks all --runs 3`, Apple M2 Pro, Docker
+  with 12 CPUs, Kafka 3.9.0 on the same machine (a local broker: the gain on a distant one is
+  larger).
+- **Result:** windows of 1,000: 804,170 to 843,857 records/s (+4.9%); windows of 100,000: 875,050
+  to 892,661 (+2.0%). A restart or rebalance reads at most 500 ms more again; results are stored
+  before every commit and carry deterministic IDs. Positions of a lane taken away are dropped.
+- **Chosen:** (b), because results are always stored before their positions are committed and the
+  cost of waiting is only a little more to read again.
+
 ### File source: 8 KiB reads and a byte by byte search vs 256 KiB reads and `memchr`
 
 - **Date and version:** 2026-12-20, `0.1.0` at commit `9d7d6f6`

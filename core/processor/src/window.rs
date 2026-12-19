@@ -177,6 +177,8 @@ pub struct Processor {
     closed: Vec<ClosedWindow>,
     /// The first error while handling a record; nothing is counted after it.
     failure: Option<Error>,
+    /// Lanes taken away since the last call of [`Processor::take_revoked`].
+    revoked: Vec<u32>,
 }
 
 impl fmt::Debug for Processor {
@@ -273,12 +275,19 @@ impl Processor {
             alerts: Alerts::default(),
             closed: Vec::new(),
             failure: None,
+            revoked: Vec::new(),
         })
     }
 
     /// The windows completed since the last call.
     pub fn take_closed(&mut self) -> Vec<ClosedWindow> {
         std::mem::take(&mut self.closed)
+    }
+
+    /// The lanes that were taken away since the last call, so that nothing is done for them that
+    /// has not been done yet.
+    pub fn take_revoked(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.revoked)
     }
 
     /// Notes that the records of `lane` up to and including `position` will not be read again
@@ -477,6 +486,7 @@ impl RecordHandler for Processor {
             self.lanes.remove(lane);
         }
         self.alerts.revoked(lanes);
+        self.revoked.extend_from_slice(lanes);
         self.closed.retain(|window| !lanes.contains(&window.lane));
     }
 }
