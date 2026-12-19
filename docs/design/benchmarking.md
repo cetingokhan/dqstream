@@ -1,9 +1,11 @@
 # Design: benchmarking
 
-Status: 2026-12-17. The driver and the scenarios up to `scaling` are implemented. **Not yet:**
-direct mode, `replay`, injected errors, adapters for other tools and, with their features, the
-join, sliding window and cluster experiments. How to run the benchmarks, and what they measured,
-is in [benchmarks](../benchmarks.md).
+Status: 2026-12-19. The driver, the scenarios up to `scaling`, `core` and the `--checks` option are
+implemented. Every scenario but `scaling` was published on 2026-12-19, with `null_ratio` alone and
+with four checks on each field (`dense` with four checks only). **Not yet:** direct mode,
+`replay`, injected errors, adapters for other tools and, with their features, the join, sliding
+window and cluster experiments. How to run the benchmarks, and what they measured, is in
+[benchmarks](../benchmarks.md).
 
 ## Goal
 
@@ -100,9 +102,9 @@ when, after warm-up:
 - no more than 2 seconds of records are waiting at the end,
 - the generator kept its schedule, no pipeline stopped, and every result was correct.
 
-The three numbers are our choice. They were kept after the
-[first measurements](../benchmarks.md#sustainable-throughput): at the rate they accept, the median
-latency stays low while the 99th percentile can reach 1.8 s, which is said beside the figure.
+The three numbers are our choice. At the rate they accept, the median latency stays low while the
+99th percentile varies between runs, which is said beside the
+[figure](../benchmarks.md#sustainable-throughput).
 
 ### Cost and correctness
 
@@ -153,6 +155,10 @@ on a window, so that what is measured is the work of checking and not of reporti
 | `dense` | 8 pipelines, 12 partitions, 20 fields; search | The high density case | ours |
 | `scaling` | The search on 2, 4 and 8 cores, with 4 pipelines of 8 partitions | What do more cores give? | Stream DaQ, section 5.1 |
 | `replay` (not yet) | 100,000 to 500,000 records as fast as possible; time windows of 1, 5, 30 and 60 min | Total time and throughput on finite streams | Stream DaQ, section 5.1 |
+
+`core` is not an end to end scenario: it measures the time per record of extraction and checks on
+one thread without a broker, with `null_ratio` alone, with each other check added to it, and with
+all of them (`./dqdev bench -- core`).
 
 In `overload` and `fluctuating` the report includes the time series of latency, intake and
 backlog (Karimov, experiments 7 and 8). Event-time against processing-time latency under
