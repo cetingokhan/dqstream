@@ -38,6 +38,18 @@ Every rebalance takes all partitions away from every instance and gives them out
 keeps again, by reading their records once more. `count` and `duration` windows come out as they
 would have; an `idle` window can cover different records.
 
+### When the brokers are gone
+
+The source logs the error and tries again, waiting 0.5 seconds, then twice as long each time up
+to 30 seconds, until a read works. A consumer that is not polled while the brokers refuse
+connections queues one error for every attempt, hundreds in half a minute. A poll treats them as
+one: it reports the first, skips the rest, and still hands over a record that is behind them. So
+reading goes on at the first poll after the brokers are back and the group is joined again, that
+is within one wait of 30 seconds plus the time the client needs to reconnect and rejoin; it does
+not depend on how long the brokers were away. The same holds while a commit or a publish waits
+and the consumer is only kept in its group. Errors that cannot get better still stop the
+pipeline, as [below](#when-the-pipeline-stops).
+
 ## Output: `kafka`
 
 Writes one message per result, in the format of the
@@ -140,6 +152,9 @@ its default settings, and the pipeline goes on. It does not create a source topi
   after the results that its new owner published, and an older window after a newer one; the
   `id` and the window's positions tell them apart.
 - While results cannot be published, the consumer pauses its partitions and stays in its group.
+- While a commit waits for the brokers for more than a second, the consumer pauses its partitions and
+  stays in its group in the same way, so that a lost connection does not keep it from hearing of a
+  rebalance.
 - A partition that moves while its results are being published can get them written twice, with
   the same `id`, or, for an `idle` window, two results whose offsets overlap. The same happens
   when an instance learns only afterwards that it had dropped out of the group.
