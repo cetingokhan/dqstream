@@ -84,19 +84,66 @@
     percentile</span></li>
     <li><strong>15 MiB</strong><span>peak memory at 100,000 records per second</span></li>
   </ul>
-  <p class="fine">Measured on 19 December 2026 on one Apple M2 Pro, with the broker and the load
-  generator on the same machine in Docker: no network, no TLS. At the highest rate, the 99th
-  percentile of latency was 117 ms (51 ms to 512 ms over five runs). Every window was checked
-  against what was sent. With four checks on each field, one pipeline sustained 541,000 records
-  per second.</p>
-  <p class="fine">The method follows Karimov et al.,
-  <a href="https://arxiv.org/abs/1802.08496">Benchmarking Distributed Stream Data Processing
-  Systems</a> (ICDE 2018), and takes its data quality side from Papastergios and Gounaris,
-  <a href="https://arxiv.org/abs/2506.06147">Stream DaQ: Stream-First Data Quality Monitoring</a>
-  (2025). The workload is our own, so these figures are not comparable with those in the
-  papers.</p>
+  <h3>Main results</h3>
+  <div class="table-scroll" tabindex="0" role="region" aria-labelledby="results-caption">
+  <table>
+    <caption id="results-caption">Main results, with one check on each field and with four checks on
+    each field</caption>
+    <thead>
+      <tr>
+        <th scope="col">Question</th>
+        <th scope="col"><code>null_ratio</code> on each field</th>
+        <th scope="col">Four checks on each field</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><th scope="row">Latency at 100,000 records/s</th><td>median 13 ms, 99th percentile 18 ms</td><td>median 14 ms, 99th percentile 19 ms</td></tr>
+      <tr><th scope="row">Memory at 100,000 records/s</th><td>15 MiB peak</td><td>17 MiB peak</td></tr>
+      <tr><th scope="row">CPU at 100,000 records/s</th><td>0.18 of one core</td><td>0.24 of one core</td></tr>
+      <tr><th scope="row">Highest rate one pipeline sustains</th><td>673,000 records/s, 45 MiB, 0.76 cores</td><td>541,000 records/s, 47 MiB, 0.81 cores</td></tr>
+      <tr><th scope="row">Working off a backlog, windows of 1,000</th><td>688,000 records/s, 41 MiB</td><td>545,000 records/s, 46 MiB</td></tr>
+      <tr><th scope="row">Working off a backlog, windows of 100,000</th><td>1,104,000 records/s, 39 MiB</td><td>873,000 records/s, 41 MiB</td></tr>
+      <tr><th scope="row">Extraction and checks alone</th><td>331 ns per record, one thread</td><td>632 ns per record, one thread</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="fine">The four checks are <code>null_ratio</code>, <code>duplicate_ratio</code>,
+  <code>text_pattern</code> and <code>numeric_statistics</code>.</p>
+
+  <h3>What to expect</h3>
+  <ul class="facts">
+    <li>Memory does not grow with the window: records are counted and dropped, not kept.</li>
+    <li>At 150% of the sustained rate (1,010,000 records per second for 20 s), latency grew to 13 s.
+    24 s after the load dropped to 50% the backlog was gone. Every window arrived and was right,
+    and memory peaked at 44 MiB.</li>
+    <li>8 pipelines of 12 partitions with 20 fields and four checks on each reached 783,000 records
+    per second. The broker is the limit: generator and broker alone carried 809,000. Memory
+    peaked at 439 MiB.</li>
+  </ul>
+
+  <h3>How it was measured</h3>
+  <ul class="facts">
+    <li>Machine: Apple M2 Pro, 12 cores, 32 GB. One Kafka 3.9.0 broker, on the same machine, with
+    no TLS and no SASL.</li>
+    <li>Measured on 2026-12-19, at commit
+    <a href="https://github.com/cetingokhan/dqstream/commit/5a174ee"><code>5a174ee</code></a>.</li>
+    <li>Reference load: 1 pipeline, 3 partitions, 5 fields, 1 KiB records and a window of 1,000
+    records. Every window of every run was checked: its result had to arrive once, with the
+    <code>null_ratio</code> that the generator sent.</li>
+    <li>Latency is the time from the newest record of a window being due until its result is read
+    back from Kafka. A run lasts 160 s and the first 25% is left out. A range is the median of five
+    runs.</li>
+    <li>The method follows Karimov et al.,
+    <a href="https://arxiv.org/abs/1802.08496">Benchmarking Distributed Stream Data Processing
+    Systems</a> (ICDE 2018, arXiv 1802.08496), and takes its data quality side from Papastergios and
+    Gounaris, <a href="https://arxiv.org/abs/2506.06147">Stream DaQ: Stream-First Data Quality
+    Monitoring</a> (arXiv 2506.06147). The workload is our own: no figure here is comparable with a
+    figure from either paper.</li>
+  </ul>
+
   <p class="actions">
-    <a class="button" href="docs/benchmarks.html">All results and how to repeat them</a>
+    <a class="button primary" href="docs/benchmarks.html">Full results and how to repeat them</a>
+    <a class="button" href="docs/benchmarks/results-2026-12-19.json">Raw report (JSON)</a>
   </p>
 </section>
 
