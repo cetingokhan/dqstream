@@ -544,7 +544,13 @@ fn stops_when_only_the_sink_cannot_authenticate() {
     );
     let password = "not-the-password-4711";
 
-    let engine = Engine::start_with(&directory, &[("TEST_KAFKA_PASSWORD", password)]);
+    let engine = Engine::start_with(
+        &directory,
+        &[
+            ("TEST_KAFKA_PASSWORD", password),
+            ("RUST_LOG", "info,dqstream_server=debug"),
+        ],
+    );
     // Not at the first refusal: the client has to report it again, which takes about a minute.
     let log = engine.failure(Duration::from_secs(300));
 
