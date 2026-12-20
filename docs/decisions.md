@@ -24,6 +24,20 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Result producer: `linger.ms` 5 (librdkafka default) vs 0
+
+- **Date and version:** 2026-12-20, `0.1.0` at commit `9d7d6f6`
+- **Goal:** the engine waits for every receipt of a publish, so a producer that lingers to batch
+  only adds latency to every round.
+- **Options:** (a) the default `linger.ms=5`; (b) `linger.ms=0`. `1` was not measured.
+- **Metrics:** latency p50 and p99 at the reference load, cores, peak memory.
+- **Benchmark:** `./dqdev bench -- scenario reference --checks all --runs 3`, Apple M2 Pro,
+  Docker with 12 CPUs, Kafka 3.9.0 on the same machine, nothing else running.
+- **Result:** p50 14, 13, 14 ms became 4, 4, 4 ms; p99 19, 18, 19 ms became 8, 7, 8 ms; cores
+  0.22 to 0.24 in both; peak memory 16 to 19 MiB before and 15 to 18 MiB after.
+- **Chosen:** (b), because a publish already waits for all its receipts and nothing is gained by
+  waiting for more records.
+
 ### Queued read errors after a broker outage: skip them in the Kafka source vs wait less in the engine
 
 - **Date and version:** 2026-12-19, `0.1.0` at commit `a7b59d3`

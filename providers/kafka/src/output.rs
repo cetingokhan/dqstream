@@ -229,6 +229,8 @@ impl KafkaOutput {
             .set("bootstrap.servers", &config.connection)
             .set("enable.idempotence", "true")
             .set("acks", "all")
+            // Every publish waits for all its receipts, so lingering only adds latency.
+            .set("linger.ms", "0")
             .set(
                 "message.timeout.ms",
                 DELIVERY_TIMEOUT.as_millis().to_string(),
