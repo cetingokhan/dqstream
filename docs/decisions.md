@@ -73,6 +73,56 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 - **Chosen:** (b), because a publish already waits for all its receipts and nothing is gained by
   waiting for more records.
 
+### Hash of `duplicate_ratio` values: SipHash vs foldhash
+
+- **Date and version:** 2026-12-20, `0.1.0` at commit `9d7d6f6`, with the record shapes later
+  added to `core`
+- **Goal:** see whether a faster seeded hash should replace the keyed hash of each value, which is
+  most of what `duplicate_ratio` costs.
+- **Options:** (a) SipHash-1-3 through `std`'s `RandomState` (current); (b) `foldhash` 0.2
+  `quality`; (c) `foldhash` 0.2 `fast`; (d) SipHash for text, `foldhash` for numbers and booleans.
+- **Metrics:** ns per record of the check and of all checks; ns per hash; resistance to values made
+  to collide.
+- **Benchmark:** `dqstream_bench core` with the hash chosen at build time, three alternating rounds,
+  and a throwaway microbenchmark of the hash alone; Apple M2 Pro, macOS, host, one thread.
+- **Result:** with the check on five fields it added 91 ns per record with SipHash, 38 with either
+  `foldhash` and 55 with the mix; all checks went from 497 to 440 and 438 ns. One hash took 12.5 ns
+  against 2.9 ns for 36 B of text, and 53 against 7 ns for 200 B. On one ID field of 36 B that is
+  about 10 ns per record, about 0.001 of a core at 100,000 records/s. `foldhash` claims only minimal
+  resistance to chosen collisions.
+- **Chosen:** keep SipHash: DQStream reads data it does not control, values made to collide could
+  raise false duplicates and slow the lookups, and the gain is small for the usual setup.
+
+### Kafka fetch: answer as soon as there is data vs wait for 64 KiB or 5 ms
+
+- **Date and version:** 2026-12-20, `0.1.0` at commit `9d7d6f6` with `linger.ms=0` on the results
+- **Goal:** see whether fewer, larger fetches lower the CPU of a steady load.
+- **Options:** (a) the client defaults (current); (b) `fetch.min.bytes=65536` with
+  `fetch.wait.max.ms=5`. Other values were not tried.
+- **Metrics:** cores, latency and peak memory at 100,000 records/s.
+- **Benchmark:** `./dqdev bench -- scenario reference --checks all --runs 3`, Apple M2 Pro, Docker
+  with 12 CPUs, Kafka 3.9.0 on the same machine.
+- **Result:** latency was 4 ms at p50 and 8 ms at p99 with both, cores 0.23 to 0.24 against 0.22 to
+  0.24, and peak memory 16 to 21 MiB against 17 to 23. A low rate, where waiting could show in the
+  latency, was not measured.
+- **Chosen:** keep the defaults: no gain.
+
+### Kafka source: a new stream for every record vs one stream per poll
+
+- **Date and version:** 2026-12-20, `0.1.0`, a trial on top of commit `9d7d6f6` or a branch of it
+  (the report does not record which)
+- **Goal:** `recv()` builds and drops a message stream for every record.
+- **Options:** (a) `consumer.recv()` per record (current); (b) one `consumer.stream()` per poll,
+  drained with `now_or_never`, which needs `futures-util`.
+- **Metrics:** records per second and peak memory while working off a backlog.
+- **Benchmark:** `./dqdev bench -- scenario catch-up --checks all --runs 3`, Apple M2 Pro, Docker
+  with 12 CPUs, Kafka 3.9.0 on the same machine.
+- **Result:** windows of 1,000 went from 828,835 to 837,017 records/s (+1.0%) and windows of
+  100,000 from 869,754 to 878,045 (+1.0%), within the noise of about 1%. Peak memory was 42 and
+  40 MiB against 43 and 42.
+- **Chosen:** keep `recv()`: no gain worth a new dependency.
+
+
 ### Queued read errors after a broker outage: skip them in the Kafka source vs wait less in the engine
 
 - **Date and version:** 2026-12-19, `0.1.0` at commit `a7b59d3`
