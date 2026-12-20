@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use crate::{
     checks::{Checks, EXTRA},
     records::{RECORD_BYTES, Records, field_name},
+    shapes,
 };
 
 /// Checked fields of each record.
@@ -21,6 +22,8 @@ const FIELDS: usize = 5;
 
 /// Records of each run.
 const RECORDS: u32 = 3_000_000;
+/// Records a lane delivers in a row in the other shapes.
+const LANE_RUN: u32 = 500;
 /// Runs, of which the median is reported.
 const RUNS: usize = 5;
 
@@ -30,14 +33,16 @@ pub(crate) fn run() -> Result<Value> {
     println!(
         "core: {RECORD_BYTES} B records, {FIELDS} fields, window 1000, one thread, median of {RUNS} runs"
     );
-    let baseline = measure(Checks::NULL_RATIO)?;
+    let records = Records::new(FIELDS);
+    let reference = |number: u32| (number % 3, records.payload(0, u64::from(number)));
+    let baseline = measure(Checks::NULL_RATIO, reference)?;
     let mut with = serde_json::Map::new();
     for set in EXTRA
         .iter()
         .filter_map(|kind| Checks::with(kind))
         .chain([Checks::ALL])
     {
-        let nanos = measure(set)?;
+        let nanos = measure(set, reference)?;
         println!(
             "    {:+.0} ns per record more than null_ratio alone",
             nanos[RUNS / 2] - baseline[RUNS / 2]
@@ -47,7 +52,28 @@ pub(crate) fn run() -> Result<Value> {
     Ok(json!({
         "nanoseconds_per_record": figures(&baseline),
         "with": with,
+        "shapes": shapes()?,
     }))
+}
+
+/// Measures the other record shapes with `null_ratio` alone and with all checks. Each lane
+/// delivers [`LANE_RUN`] records in a row, as one Kafka partition does.
+fn shapes() -> Result<Value> {
+    let mut report = serde_json::Map::new();
+    for shape in shapes::ALL {
+        println!("core, {} records:", shape.name());
+        let payloads = shape.payloads();
+        let source = |number: u32| {
+            let index = usize::try_from(number).unwrap_or(0) % payloads.len();
+            ((number / LANE_RUN) % 3, payloads[index].as_slice())
+        };
+        let mut sets = serde_json::Map::new();
+        for set in [Checks::NULL_RATIO, Checks::ALL] {
+            sets.insert(set.name(), figures(&measure(set, source)?));
+        }
+        report.insert(shape.name().into(), Value::Object(sets));
+    }
+    Ok(Value::Object(report))
 }
 
 /// The median and the range of the sorted times of the runs.
@@ -64,23 +90,24 @@ fn figures(nanos: &[f64]) -> Value {
 /// # Arguments
 ///
 /// * `checks` - the checks of every field.
+/// * `source` - the lane and the bytes of record `n`.
 ///
 /// # Returns
 ///
 /// The nanoseconds per record of each run, sorted.
-fn measure(checks: Checks) -> Result<Vec<f64>> {
-    let records = Records::new(FIELDS);
+fn measure<'a>(checks: Checks, source: impl Fn(u32) -> (u32, &'a [u8])) -> Result<Vec<f64>> {
     let mut nanos = Vec::with_capacity(RUNS);
     for _ in 0..RUNS {
         let mut processor = processor(checks)?;
         let mut windows = 0;
         let start = Instant::now();
         for number in 0..RECORDS {
+            let (lane, payload) = source(number);
             processor.record(Record {
-                lane: number % 3,
+                lane,
                 position: u128::from(number),
                 timestamp_ms: Some(i64::from(number)),
-                payload: black_box(records.payload(0, u64::from(number))),
+                payload: black_box(payload),
             });
             if number % 1000 == 999 {
                 windows += black_box(processor.take_closed()).len();
