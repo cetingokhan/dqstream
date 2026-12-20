@@ -128,6 +128,8 @@ impl KafkaSource {
             .set("group.id", &config.group_id)
             // Positions are committed by the engine, after it has published the results.
             .set("enable.auto.commit", "false")
+            // The engine tracks the positions; the client's own stored offsets are never used.
+            .set("enable.auto.offset.store", "false")
             .set("queued.max.messages.kbytes", PREFETCH_KIB)
             .set("fetch.queue.backoff.ms", PREFETCH_BACKOFF_MS)
             // Start from earliest unread offset on first run.
