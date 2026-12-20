@@ -161,6 +161,8 @@ pub(crate) struct Setup {
     pub runs: std::cell::Cell<u32>,
     /// The checks of every field.
     pub checks: Checks,
+    /// Most peak memory of the engine that a run may reach, in MiB; no limit if `None`.
+    pub max_rss_mib: Option<u64>,
 }
 
 /// The topics of one run.
@@ -299,6 +301,27 @@ fn mib(kib: u64) -> f64 {
     float(kib) / 1024.0
 }
 
+/// Fails if the engine reached more memory in a run than the limit allows.
+///
+/// # Arguments
+///
+/// * `limit` - most peak memory a run may reach, in MiB; anything goes if `None`.
+/// * `peak_mib` - what the engine reached.
+///
+/// # Errors
+///
+/// Returns both figures if `peak_mib` is above `limit`.
+fn within_limit(limit: Option<u64>, peak_mib: f64) -> Result<()> {
+    if let Some(limit) = limit {
+        ensure!(
+            peak_mib <= float(limit),
+            "the engine reached a peak of {peak_mib:.1} MiB, above the limit of {limit} MiB \
+             (--max-rss-mib)"
+        );
+    }
+    Ok(())
+}
+
 impl Setup {
     /// Creates the topics of a new run.
     ///
@@ -430,7 +453,7 @@ impl Setup {
     /// # Arguments
     ///
     /// * `error` - why the run failed.
-    fn with_log(&self, error: &anyhow::Error) -> anyhow::Error {
+    pub(crate) fn with_log(&self, error: &anyhow::Error) -> anyhow::Error {
         let log = fs::read_to_string(self.directory.join("engine.log")).unwrap_or_default();
         let lines: Vec<&str> = log.lines().collect();
         let last = lines[lines.len().saturating_sub(LOG_LINES)..].join("\n");
@@ -464,10 +487,9 @@ impl Setup {
         let rate = float(observer.covered) / start.elapsed().as_secs_f64();
         drop(engine);
         self.remove(topics)?;
-        Ok(CaughtUp {
-            rate,
-            peak_mib: mib(peak),
-        })
+        let peak_mib = mib(peak);
+        within_limit(self.max_rss_mib, peak_mib)?;
+        Ok(CaughtUp { rate, peak_mib })
     }
 
     /// Sends the load on its schedule and measures the engine while it takes it.
@@ -540,12 +562,14 @@ impl Setup {
             .saturating_sub(watched.covered_at_warm_up);
         let cpu = watched.used_at_end.cpu_seconds - watched.used_at_warm_up.cpu_seconds;
         let seconds = float(schedule.millis() - warm_up_ms) / 1000.0;
+        let peak_mib = mib(watched.peak_kib);
+        within_limit(self.max_rss_mib, peak_mib)?;
         Ok(Measured {
             rate,
             latency: Latency::of(after.iter().map(|sample| sample.1).collect()),
             latency_slope: slope(&after),
             waiting_seconds: float(waiting) / float(rate),
-            peak_mib: mib(watched.peak_kib),
+            peak_mib,
             cpu_seconds_per_million: cpu * 1e6 / float(taken.max(1)),
             cores_busy: cpu / seconds,
             generator_late_ms,
@@ -708,4 +732,21 @@ fn series(samples: &[(f64, f64)], seconds: BTreeMap<u64, (u64, u64)>) -> Vec<Sec
             waiting,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::within_limit;
+
+    #[test]
+    fn fails_only_above_the_memory_limit() {
+        assert!(within_limit(None, 4096.0).is_ok());
+        assert!(within_limit(Some(40), 16.5).is_ok());
+        assert!(within_limit(Some(40), 40.0).is_ok());
+        let error = within_limit(Some(40), 40.1).expect_err("above the limit");
+        assert_eq!(
+            error.to_string(),
+            "the engine reached a peak of 40.1 MiB, above the limit of 40 MiB (--max-rss-mib)"
+        );
+    }
 }

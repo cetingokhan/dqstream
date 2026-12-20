@@ -14,7 +14,9 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 
 [dev-dependencies]
+dqstream_sdk = { workspace = true, features = ["conformance"] }
 proptest = { workspace = true }
+stats_alloc = { workspace = true }
 
 [lints]
 workspace = true

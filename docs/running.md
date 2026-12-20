@@ -113,6 +113,12 @@ acts on [`alert.firing`](contracts.md#alerts).
   `idle` window can cover other records when it is read again, and counts as it then comes out.
 - Only the latest committed windows are remembered. A lane rewound further back than that, for
   example by resetting the offsets of the consumer group, starts from zero there.
+- While positions cannot be committed, every window since the last commit is remembered, so that
+  it counts once when it is read again. The memory for this is bounded: 16,384 windows for each
+  partition and check with `alert_after`, and 2,097,152 for a whole pipeline (64 MiB, and at
+  worst as much again in room to grow). A pipeline with more than 128 of these pairs gives each
+  an equal part of the total. The oldest windows are forgotten first, and a partition read again
+  from before what is left starts from zero.
 - After a restart, and after a partition was taken away, the count goes on only if reading
   resumes right behind a counted window. If it resumes further on, windows were missed, and the
   count starts from zero: it rather alerts later than without cause.

@@ -24,6 +24,104 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Counting allocations in tests: `stats_alloc` vs `dhat` vs a counting allocator of our own vs review alone
+
+- **Date and version:** 2026-12-20, `0.1.0` at commit `c81b214`
+- **Goal:** make "no allocation per record" a test instead of a matter for review, for the
+  processor and for every check, without a new dependency in a release build.
+- **Options:** (a) `stats_alloc` 0.1.10; (b) `dhat` 0.3.3 in its heap usage testing mode; (c) a
+  `GlobalAlloc` that counts, written here; (d) no test, review alone, as before.
+- **Metrics:** whether it counts what a stretch of code allocates, `unsafe` in our crates,
+  dependencies, license, how it shares a process with other tests, and whether it finds an
+  allocation that is put into a check on purpose.
+- **Benchmark:** none for the choice, which was judged on the documentation of the crates and
+  tried on this code: an allocation added to `observe` of each of the four built-in checks, and
+  16 kinds of record through the processor in a throwaway probe, of which the test keeps six.
+  Apple M2 Pro, debug build.
+- **Result:** `stats_alloc` (MIT, one file, no dependencies) counts what is allocated since a
+  `Region` was made, and its `INSTRUMENTED_SYSTEM` installs without `unsafe` in our crates.
+  `dhat` has eight direct dependencies and is called experimental by its author, and a counting
+  allocator of our own needs `unsafe impl GlobalAlloc`, which `unsafe_code = "forbid"` refuses.
+  An allocation added to `observe` of each built-in check was found, at 0.94 to 1.00 for each
+  additional record. The processor test measured one allocation for each record that has an
+  object or a list nested two levels deep that no rule reads, a string with an escape that a rule
+  reads, or a key with an escape, and three for each record that is not JSON, all inside
+  `serde_json`; flat records cost none, which qualifies "the record path does not allocate" of the
+  [allocator entry](#global-allocator-system-vs-mimalloc-vs-jemalloc). The release tree is the same
+  before and after (`cargo tree -e normal -p dqstream`).
+- **Chosen:** (a), behind the `conformance` feature of the SDK: it is the smallest, needs no
+  `unsafe`, and the test crate installs it and hands it to the kit, which does not re-export it
+  (a macro of the SDK that installs it would have to).
+
+### Window history of an alert counter: `Vec` and `remove(0)` vs `VecDeque` and `pop_front`
+
+- **Date and version:** 2026-12-20, `0.1.0` at commit `c81b214`
+- **Goal:** a counter whose positions cannot be committed remembers up to 16,384 windows, and
+  once it was full each new window shifted all 512 KiB of them to forget the oldest.
+- **Options:** (a) a `Vec`, forgetting with `remove(0)` (current); (b) a `VecDeque`, forgetting
+  with `pop_front`.
+- **Metrics:** ns per window counted with a full history, for one counter and for 60 counters
+  (12 lanes with 5 checks); and with commits arriving, where a counter holds 2 windows.
+- **Benchmark:** the ignored test `history_speed`, `cargo test --release -p dqstream_processor --
+  --ignored history_speed --nocapture`: median of 7 runs, two rounds with (a) and (b) one after
+  the other, Apple M2 Pro, on the host while other builds were running (load average 6 to 20).
+- **Result:** with a full history one counter took 10,031 and 10,821 ns per window with (a) and
+  21 and 21 ns with (b); 60 counters took 15,859 and 11,916 ns with (a) and 48 and 58 ns with
+  (b). With commits arriving both took 26 to 27 ns.
+- **Chosen:** (b): the cost no longer grows with the history, and the usual case is unchanged.
+
+### Memory limit of the CI `smoke` gate: 26 MiB vs 40 MiB vs 64 MiB
+
+- **Date and version:** 2026-12-20, `0.1.0` at commit `c81b214`, and `37cd478` for the stop of 9 s
+  and the check of the chosen limit (issue #41)
+- **Goal:** the CI run of `smoke` fails when `dqstream` reaches more memory than a limit, which has
+  to be low enough to catch a leak or a large new buffer and high enough that a slow shared runner
+  does not trip it.
+- **Options:** 26 MiB (twice the highest normal peak), 40 MiB and 64 MiB.
+- **Metrics:** peak resident set (`VmHWM`) of `dqstream` in `smoke` (10,000 records/s for 60 s, one
+  pipeline, `null_ratio` on 5 fields): in normal runs, on 4 CPUs like a CI runner, and with the
+  engine stopped for 6 s and for 9 s, as a starved runner would leave it.
+- **Benchmark:** `./dqdev bench -- scenario smoke --report ...`: 4 runs on 12 CPUs, 2 under `taskset
+  -c 0-3`, and 2 with `SIGSTOP` and then `SIGCONT` sent to the engine; Apple M2 Pro, Docker with 12
+  CPUs, Kafka 3.9.0 on the same machine, other jobs running (load average 25 to 35).
+- **Result:** normal runs peaked at 11.6 to 11.8 MiB on 12 CPUs and at 12.2 and 13.2 MiB on 4. A
+  stop of 6 s raised the peak to 24.1 MiB and one of 9 s to 35.7 MiB; beyond 10 s of records
+  waiting the run is given up and fails anyway. 26 MiB fails on a stop of 6 s, and 64 MiB lets a
+  run use five times the normal peak.
+- **Chosen:** 40 MiB: three times the normal peak, above the 35.7 MiB of a stop of 9 s, and it
+  still fails a leak of more than about 50 bytes per record (28 MiB over the 600,000 records of a
+  run). It is the limit of "about 40 MiB" in the
+  [decisions of the performance review](#decisions-of-the-performance-review-of-2026-12-20-what-is-done-tried-first-or-left-out).
+
+### Result messages of the Kafka sink: a key and a body of their own per result vs buffers reused
+
+- **Date and version:** 2026-12-20, `0.1.0` at commit `c81b214`
+- **Goal:** the sink wrote every result into a new `Vec`, built its key with `format!` and kept
+  all the messages of a publish until the last was sent, although the client copies the key and
+  the body when it queues a message.
+- **Options:** (a) as before: `serde_json::to_vec` and `format!` for every result, all collected,
+  then sent in groups of at most 4 MiB; (b) one buffer for the key and one for the body, reused
+  for every result, each message queued as soon as it is written, and the receipts of a group
+  awaited when the next message would take it beyond 4 MiB.
+- **Metrics:** microseconds per publish of 100 results of 1.2 KB with ten violation records each,
+  until the messages are queued and until every receipt is in; calls to the allocator; the bytes
+  of every key and body, which must not change.
+- **Benchmark:** `cargo test --release -p dqstream_provider_kafka --lib -- --ignored
+  publish_speed --nocapture`, a mock broker in the same process; two sessions in which the builds
+  of (a) and (b) alternated eight times, each time the median of 7 runs of 200 publishes. The
+  step that makes the messages alone was timed with a throwaway program that counts the calls to
+  the allocator, which is not kept because the workspace forbids `unsafe`. Apple M2 Pro, host,
+  other builds running (load average about 18 in the second session).
+- **Result:** in the second session queued after 183 µs became 171 µs (-7%), and every receipt
+  was in after 602 µs became 540 µs (-10%); the first, under heavier load, gave -10% and -16%,
+  and (b) was faster in all 16 pairs of runs. The step that makes the messages alone went from
+  163 µs to 117 µs per publish (-29%) and from 707 to 11 calls to the allocator; for one result
+  it is unchanged. The bytes of keys and bodies are the same, pinned by a test.
+- **Chosen:** (b), because it saves about seven calls to the allocator per result, holds one
+  message instead of the whole batch, and the receipts arrive sooner too, probably because the
+  first messages are on their way while the later ones are written.
+
+
 ### Decisions of the performance review of 2026-12-20: what is done, tried first, or left out
 
 These were judged in discussion with the maintainer, without a benchmark of their own; the
@@ -62,6 +160,7 @@ measured comparisons of the same review have their own entries. The review is th
 - **Chosen:** as listed, because the project prefers few dependencies and no `unsafe`, and keeps
   speed work that has a measured gain.
 
+
 ### Commits: after every round vs at most every 500 ms
 
 - **Date and version:** 2026-12-20, `0.1.0` at commit `9d7d6f6`
@@ -96,6 +195,7 @@ measured comparisons of the same review have their own entries. The review is th
 - **Result:** 1,116 ns per line (runs 1,055 to 1,458) became 147 ns (142 to 225). The source costs
   248 KiB more memory.
 - **Chosen:** (b), 7.6 times faster at 248 KiB more memory; 256 KiB is where the gain flattens.
+
 
 ### Result producer: `linger.ms` 5 (librdkafka default) vs 0
 

@@ -3,7 +3,7 @@
 
 //! The scenarios of `docs/design/benchmarking.md`.
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -131,7 +131,19 @@ struct Search {
 pub(crate) fn run(setup: &Setup, name: &str, options: &mut Options) -> Result<Value> {
     let reference = Load::default();
     let value = match name {
-        "smoke" => json!(repeat(setup, &reference.at(10_000, 60), 1)?),
+        "smoke" => {
+            let smoke = repeat(setup, &reference.at(10_000, 60), 1)?;
+            // A run that was given up did not wait for every window, and has no figures. The
+            // engine's log often says why it stopped producing results.
+            if !smoke.kept_up {
+                return Err(setup.with_log(&anyhow!(
+                    "the engine fell more than {GIVE_UP_SECONDS} s behind at {} records/s, so \
+                     its windows were not all checked",
+                    smoke.rate
+                )));
+            }
+            json!(smoke)
+        }
         "reference" => json!(repeat(
             setup,
             &reference.at(REFERENCE, SECONDS),

@@ -68,6 +68,10 @@ rdkafka = { version = "0.36", features = [
 # Property tests. No forking or timeouts, which keeps the dependencies few.
 proptest = { version = "1", default-features = false, features = ["std"] }
 
+# Counts the allocations of the allocation tests. Only the SDK's `conformance` feature and tests
+# use it, so it is not in a release build.
+stats_alloc = "0.1.10"
+
 # Internal crates
 dqstream_sdk = { path = "sdk" }
 dqstream_server = { path = "core/server" }

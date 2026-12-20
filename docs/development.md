@@ -88,6 +88,47 @@ python3 -m http.server --bind 127.0.0.1 --directory target/site
 
 Examples: `providers/kafka/tests/kafka_source.rs` and `bin/dqstream/tests/engine.rs`.
 
+## The smoke benchmark in CI
+
+After the integration tests, the `integration tests` job runs the `smoke` benchmark: one pipeline at
+10,000 records per second for a minute. The job fails if a result is wrong or missing, or if
+`dqstream` reaches more resident memory than the limit given with `--max-rss-mib` in
+[ci.yml](../.github/workflows/ci.yml). Speed and latency never fail it: shared runners are too
+noisy for them. The report is kept for five days as the `smoke-report` artifact of the run.
+
+To see what CI sees, run the benchmark yourself. The log and the report (`peak_mib`) give the peak
+memory; add `--max-rss-mib` with the number from `ci.yml` to fail the way CI does.
+
+```bash
+./dqdev bench -- scenario smoke --report target/smoke.json
+```
+
+A change that needs more memory raises the limit in `ci.yml` and says why in its pull request.
+How the current limit was chosen is in [decisions](decisions.md), and the design in
+[benchmarking](design/benchmarking.md#the-smoke-gate-in-ci).
+
+## Allocation tests
+
+The rule that a record costs no allocation ([standards](standards.md#code)) is tested, not left to
+review. A test runs the same number of windows of 1,000 and of 4,000 records and compares the
+allocations in all: what a window costs is the same for both, and what a record costs shows as the
+difference. The kit is `dqstream_sdk::conformance`, see
+[writing a check](writing-a-check.md#the-allocation-test); it counts with
+[`stats_alloc`](https://docs.rs/stats_alloc), which only the kit and tests depend on.
+
+| File | What it holds |
+|---|---|
+| `providers/standard/tests/allocation.rs` | Each built-in check allocates nothing for each record |
+| `core/processor/tests/allocation.rs` | The processor, from the bytes of a record to the results of a window, does not either, except for the kinds of record the file lists, each with its measure and reason |
+| `sdk/tests/allocation.rs` | The kit finds what it should, and no more |
+
+- A file has one test only. The counters are those of the whole process, and the tests of a file
+  run in parallel, so a second test would add its allocations to the count.
+- Run them all with `./dqdev test -- allocation`, or one with
+  `cargo test -p dqstream_processor --test allocation`.
+- A listed exception is exact: a change that makes the code allocate more fails the test, and so
+  does one that makes it allocate less, until the number is lowered.
+
 ## Property tests and fuzzing
 
 A property test says what has to hold for any input and tries it on random ones, with
