@@ -6,10 +6,14 @@
 # The program is built on AlmaLinux 9, so that it runs with glibc 2.34 or newer: RHEL 9,
 # Ubuntu 22.04, Debian 12 and later. OpenSSL, zlib and zstd are built into it.
 # Keep the Rust version in step with rust-toolchain.toml.
+#
+# Every base image is pinned by digest, that of the multi-architecture index, so amd64 and arm64
+# share it. The tag is for the reader: Docker uses only the digest, so change the two together.
+# Dependabot updates the digests, see docs/releasing.md.
 
-FROM rust:1.100.1-bookworm AS toolchain
+FROM rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS toolchain
 
-FROM almalinux:9 AS build
+FROM almalinux:9@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047 AS build
 RUN dnf install -y --setopt=install_weak_deps=False gcc gcc-c++ make cmake perl && dnf clean all
 COPY --from=toolchain /usr/local/rustup /usr/local/rustup
 COPY --from=toolchain /usr/local/cargo /usr/local/cargo
@@ -33,7 +37,7 @@ COPY --from=build /out/dqstream /out/THIRD-PARTY-LICENSES.txt /
 COPY LICENSE NOTICE deploy/package/ deploy/systemd/dqstream.service /
 COPY pipelines.yaml /pipelines.yaml
 
-FROM debian:trixie-slim
+FROM debian:trixie-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747
 LABEL org.opencontainers.image.title="DQStream" \
       org.opencontainers.image.source="https://github.com/cetingokhan/dqstream" \
       org.opencontainers.image.licenses="Apache-2.0"

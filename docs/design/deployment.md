@@ -34,6 +34,9 @@ also offers binaries.
 - The image is Debian slim with a non-root user. The binary is built on AlmaLinux 9, so the
   same one runs from glibc 2.34 on; Vector
   [advises against `musl`](https://vector.dev/docs/setup/installation/) for multi-threaded use.
+- The base images are pinned by digest and moved by Dependabot pull requests, which CI builds and
+  tries. A published image is never rebuilt; a fix in a base image is a patch release. See
+  [releasing](../releasing.md#base-images).
 - An OCI chart needs no chart index to host.
 - Providers are compiled in ([rule](../standards.md#extension-model)), so the published
   artifacts hold the official providers. Someone with their own provider builds an image and

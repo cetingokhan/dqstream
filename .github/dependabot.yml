@@ -1,0 +1,32 @@
+# Keeps the base images of the Dockerfiles up to date. They are pinned by digest, so a pull request
+# a week moves the digest of every image that has a new build. For a change of the Dockerfile, the
+# Package workflow builds and tries the release image. See docs/releasing.md.
+version: 2
+
+updates:
+  - package-ecosystem: docker
+    directories:
+      - /
+      - /dev
+    schedule:
+      interval: weekly
+    groups:
+      base-images:
+        patterns:
+          - "*"
+    ignore:
+      # The compiler is chosen with rust-toolchain.toml and the workflows, so only the digest of
+      # the tag in use moves, never the version.
+      - dependency-name: rust
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+      # The binary is built on AlmaLinux 9 for its glibc 2.34, and 10 has a newer one.
+      - dependency-name: almalinux
+        update-types:
+          - version-update:semver-major
+    labels:
+      - "area:release"
+    commit-message:
+      prefix: ci
