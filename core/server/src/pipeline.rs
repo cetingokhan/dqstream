@@ -256,7 +256,7 @@ impl PipelineRunner {
                 results: window_results,
             } in windows
             {
-                info!(
+                debug!(
                     pipeline = %self.name,
                     lane,
                     records = record_count,
