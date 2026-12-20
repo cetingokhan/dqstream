@@ -24,6 +24,41 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Kafka fetch size: `fetch.max.bytes` left to the client (16 MiB) vs 8 MiB vs 4 MiB
+
+- **Date and version:** 2026-12-20, `0.1.0` at commit `c81b214`
+- **Goal:** the 16 MiB read-ahead is bounded, but a fetch response lands on top of it, up to 1 MiB
+  per partition; see whether capping `fetch.max.bytes` lowers the memory of a source with many
+  partitions that is behind, without costing speed.
+- **Options:** (a) not set (current): `librdkafka` 2.16 lowers its default of 50 MiB to the
+  read-ahead, so a response holds at most 16 MiB; (b) 8 MiB; (c) 4 MiB. Lower values were not
+  measured, nor was a distant broker, where a smaller response also limits what one connection
+  carries per round trip.
+- **Metrics:** records per second, processor seconds per million records and peak memory while
+  working off a backlog, and when each partition's windows were done.
+- **Benchmark:** `./dqdev bench -- scenario catch-up --checks all --runs 3` on 3 partitions, two
+  rounds. On 12 partitions (four rounds with 1.5 million records and four with 1.2 million) and on
+  24 (two rounds, 2.4 million) the same scenario, with the partitions and records changed in
+  `tools/bench` and `fetch.max.bytes` read from an environment variable in the Kafka source, both
+  temporary and not committed. Every value ran once per round, in alternating order and back to
+  back; one more pass, one run per value, noted when each partition's windows arrived. Apple M2 Pro,
+  Docker with 12 CPUs, Kafka 3.9.0 on the same machine, with other work running (load average 5 to
+  20).
+- **Result:** On 3 partitions a response holds at most 3 MiB, so the three were the same: 783,000 to
+  788,000 records/s in windows of 1,000, at 43 to 44 MiB. On 12 partitions, with 1.2 million records
+  so that every window closes, peak memory fell from 68 MiB (default) to 53 (8 MiB) and 47 (4 MiB)
+  in windows of 1,000, and from 65 to 55 and 45 in windows of 100,000, while the speed stayed the
+  same: 756,000, 763,000 and 757,000 records/s, and 834,000, 848,000 and 843,000. But a response
+  that cannot hold every partition makes them advance unevenly: the 12 were done within 20 ms of
+  each other by default, and 0.4 s (8 MiB) or 0.6 s (4 MiB) apart in a run of 1.5 s with the smaller
+  values. With 1.5 million records, where the last 25,000 of each partition lie outside the windows
+  of 100,000, that showed as 13% and 10% fewer records per second. The default does the same above
+  16 partitions (on 24, 15 were done after 2.2 s and 7 only after 3.0 s), and its 16 MiB holds: 24
+  partitions with 16 MiB set peaked at 69 MiB, like the default, and with 50 MiB at 117 MiB.
+- **Chosen:** (a), as it is: the 13 to 20 MiB saved on 12 partitions, none on 3, cost partitions
+  that advance unevenly while behind, and a memory budget
+  ([#41](https://github.com/cetingokhan/dqstream/issues/41)) is the better way to save it.
+
 ### Counting allocations in tests: `stats_alloc` vs `dhat` vs a counting allocator of our own vs review alone
 
 - **Date and version:** 2026-12-20, `0.1.0` at commit `c81b214`
@@ -92,6 +127,7 @@ How and when to add an entry is in the [project standards](standards.md#comparis
   still fails a leak of more than about 50 bytes per record (28 MiB over the 600,000 records of a
   run). It is the limit of "about 40 MiB" in the
   [decisions of the performance review](#decisions-of-the-performance-review-of-2026-12-20-what-is-done-tried-first-or-left-out).
+
 
 ### Result messages of the Kafka sink: a key and a body of their own per result vs buffers reused
 
