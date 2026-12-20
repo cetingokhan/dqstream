@@ -24,6 +24,23 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Window history of an alert counter: `Vec` and `remove(0)` vs `VecDeque` and `pop_front`
+
+- **Date and version:** 2026-12-20, `0.1.0` at commit `c81b214`
+- **Goal:** a counter whose positions cannot be committed remembers up to 16,384 windows, and
+  once it was full each new window shifted all 512 KiB of them to forget the oldest.
+- **Options:** (a) a `Vec`, forgetting with `remove(0)` (current); (b) a `VecDeque`, forgetting
+  with `pop_front`.
+- **Metrics:** ns per window counted with a full history, for one counter and for 60 counters
+  (12 lanes with 5 checks); and with commits arriving, where a counter holds 2 windows.
+- **Benchmark:** the ignored test `history_speed`, `cargo test --release -p dqstream_processor --
+  --ignored history_speed --nocapture`: median of 7 runs, two rounds with (a) and (b) one after
+  the other, Apple M2 Pro, on the host while other builds were running (load average 6 to 20).
+- **Result:** with a full history one counter took 10,031 and 10,821 ns per window with (a) and
+  21 and 21 ns with (b); 60 counters took 15,859 and 11,916 ns with (a) and 48 and 58 ns with
+  (b). With commits arriving both took 26 to 27 ns.
+- **Chosen:** (b): the cost no longer grows with the history, and the usual case is unchanged.
+
 ### Memory limit of the CI `smoke` gate: 26 MiB vs 40 MiB vs 64 MiB
 
 - **Date and version:** 2026-12-20, `0.1.0` at commit `c81b214`, and `37cd478` for the stop of 9 s
