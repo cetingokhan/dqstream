@@ -24,6 +24,34 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Result messages of the Kafka sink: a key and a body of their own per result vs buffers reused
+
+- **Date and version:** 2026-12-20, `0.1.0` at commit `c81b214`
+- **Goal:** the sink wrote every result into a new `Vec`, built its key with `format!` and kept
+  all the messages of a publish until the last was sent, although the client copies the key and
+  the body when it queues a message.
+- **Options:** (a) as before: `serde_json::to_vec` and `format!` for every result, all collected,
+  then sent in groups of at most 4 MiB; (b) one buffer for the key and one for the body, reused
+  for every result, each message queued as soon as it is written, and the receipts of a group
+  awaited when the next message would take it beyond 4 MiB.
+- **Metrics:** microseconds per publish of 100 results of 1.2 KB with ten violation records each,
+  until the messages are queued and until every receipt is in; calls to the allocator; the bytes
+  of every key and body, which must not change.
+- **Benchmark:** `cargo test --release -p dqstream_provider_kafka --lib -- --ignored
+  publish_speed --nocapture`, a mock broker in the same process; two sessions in which the builds
+  of (a) and (b) alternated eight times, each time the median of 7 runs of 200 publishes. The
+  step that makes the messages alone was timed with a throwaway program that counts the calls to
+  the allocator, which is not kept because the workspace forbids `unsafe`. Apple M2 Pro, host,
+  other builds running (load average about 18 in the second session).
+- **Result:** in the second session queued after 183 µs became 171 µs (-7%), and every receipt
+  was in after 602 µs became 540 µs (-10%); the first, under heavier load, gave -10% and -16%,
+  and (b) was faster in all 16 pairs of runs. The step that makes the messages alone went from
+  163 µs to 117 µs per publish (-29%) and from 707 to 11 calls to the allocator; for one result
+  it is unchanged. The bytes of keys and bodies are the same, pinned by a test.
+- **Chosen:** (b), because it saves about seven calls to the allocator per result, holds one
+  message instead of the whole batch, and the receipts arrive sooner too, probably because the
+  first messages are on their way while the later ones are written.
+
 ### Decisions of the performance review of 2026-12-20: what is done, tried first, or left out
 
 These were judged in discussion with the maintainer, without a benchmark of their own; the
@@ -62,6 +90,7 @@ measured comparisons of the same review have their own entries. The review is th
 - **Chosen:** as listed, because the project prefers few dependencies and no `unsafe`, and keeps
   speed work that has a measured gain.
 
+
 ### Commits: after every round vs at most every 500 ms
 
 - **Date and version:** 2026-12-20, `0.1.0` at commit `9d7d6f6`
@@ -96,6 +125,7 @@ measured comparisons of the same review have their own entries. The review is th
 - **Result:** 1,116 ns per line (runs 1,055 to 1,458) became 147 ns (142 to 225). The source costs
   248 KiB more memory.
 - **Chosen:** (b), 7.6 times faster at 248 KiB more memory; 256 KiB is where the gain flattens.
+
 
 ### Result producer: `linger.ms` 5 (librdkafka default) vs 0
 
