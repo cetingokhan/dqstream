@@ -4,6 +4,7 @@
 //! Publishes results to a Kafka topic, and returns only when the brokers have them.
 
 use std::{
+    fmt::Write as _,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -13,7 +14,7 @@ use rdkafka::{
     ClientConfig, ClientContext,
     client::DefaultClientContext,
     error::KafkaError,
-    producer::{FutureProducer, FutureRecord, Producer},
+    producer::{DeliveryFuture, FutureProducer, FutureRecord, Producer},
 };
 use serde::Deserialize;
 use tokio::sync::watch;
@@ -39,33 +40,37 @@ const REFUSED_FOR: Duration = Duration::from_secs(5);
 /// that goes on about every 30 seconds.
 const REFUSAL_EXPIRES: Duration = Duration::from_secs(90);
 
-/// A result ready to be sent: its key and its body.
-type Message = (String, Vec<u8>);
-
-/// The messages in runs of at most `limit` bytes of keys and bodies, in their order. A message
-/// larger than that is a run of its own.
+/// Whether a message has to start a new group. A group takes messages up to a limit of bytes in
+/// all, and a message larger than that is a group of its own.
 ///
 /// # Arguments
 ///
-/// * `rest` - all the messages.
-/// * `limit` - the most bytes of one run.
-fn groups(mut rest: &[Message], limit: usize) -> impl Iterator<Item = &[Message]> {
-    std::iter::from_fn(move || {
-        if rest.is_empty() {
-            return None;
-        }
-        let mut bytes = 0;
-        let fitting = rest
-            .iter()
-            .take_while(|(key, body)| {
-                bytes += key.len() + body.len();
-                bytes <= limit
-            })
-            .count();
-        let (group, after) = rest.split_at(fitting.max(1));
-        rest = after;
-        Some(group)
-    })
+/// * `queued` - the bytes of keys and bodies in the group so far.
+/// * `size` - the bytes of the key and the body of the message.
+/// * `limit` - the most bytes of one group.
+fn starts_group(queued: usize, size: usize, limit: usize) -> bool {
+    queued > 0 && queued + size > limit
+}
+
+/// Writes a result as the message to send, into buffers that the next result reuses.
+///
+/// # Arguments
+///
+/// * `result` - what to write.
+/// * `key` - receives `pipeline/lane`, so that the results of a lane stay in order.
+/// * `body` - receives the result as JSON.
+///
+/// # Errors
+///
+/// Returns [`Error::Permanent`] if the result cannot be written.
+fn write_message(result: &CheckResult, key: &mut String, body: &mut Vec<u8>) -> Result<(), Error> {
+    let unwritable = |reason: &dyn std::fmt::Display| {
+        Error::Permanent(format!("cannot write a result: {reason}"))
+    };
+    key.clear();
+    write!(key, "{}/{}", result.pipeline, result.window.lane).map_err(|e| unwritable(&e))?;
+    body.clear();
+    serde_json::to_writer(&mut *body, result).map_err(|e| unwritable(&e))
 }
 
 /// Whether an error that the client reports on its own, outside of any message, means that the
@@ -270,31 +275,73 @@ impl KafkaOutput {
             .await
     }
 
-    /// Queues the messages together, so that they travel together, then waits for every receipt.
+    /// Writes the results as messages and queues them, a group of messages at a time, waiting for
+    /// every receipt of a group before it queues the next.
     ///
     /// # Arguments
     ///
-    /// * `group` - sent in this order.
+    /// * `results` - sent in this order.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Transient`] or [`Error::Permanent`] if a message could not be queued or
-    /// was not delivered, and [`Error::Permanent`] without waiting for the receipts if the
-    /// brokers keep refusing the producer.
-    async fn send(&self, group: &[Message]) -> Result<(), Error> {
-        let since = Instant::now();
-        let mut pending = Vec::with_capacity(group.len());
-        for (key, body) in group {
-            let record = FutureRecord::to(&self.topic).key(key).payload(body);
+    /// Returns [`Error::Permanent`] if a result cannot be written, [`Error::Transient`] or
+    /// [`Error::Permanent`] if a message could not be queued or was not delivered, and
+    /// [`Error::Permanent`] without waiting for the receipts if the brokers keep refusing the
+    /// producer.
+    async fn send(&self, results: &[CheckResult]) -> Result<(), Error> {
+        // The client copies the key and the body when it queues a message, so one buffer of each
+        // serves every result.
+        let mut key = String::new();
+        let mut body = Vec::new();
+        let mut pending = Vec::with_capacity(results.len());
+        let mut queued = 0;
+        let mut since = Instant::now();
+        // One group after the other, so the order also holds between them. Nothing tells the
+        // output about a shutdown or a lost lane while this runs, so neither is looked at
+        // between groups; the documentation of the sink says so.
+        for result in results {
+            write_message(result, &mut key, &mut body)?;
+            let size = key.len() + body.len();
+            if starts_group(queued, size, GROUP_BYTES) {
+                self.delivered(&mut pending, since).await?;
+                queued = 0;
+                since = Instant::now();
+            }
+            let record = FutureRecord::to(&self.topic).key(&key).payload(&body);
             // Fails at once for a topic the client has given up on: then there is no receipt.
             let delivery = self
                 .producer
                 .send_result(record)
                 .map_err(|(e, _)| self.failed(&e))?;
             pending.push(delivery);
+            queued += size;
         }
+        if pending.is_empty() {
+            return Ok(());
+        }
+        self.delivered(&mut pending, since).await
+    }
+
+    /// Waits for the receipt of every message that was queued, so that they have all arrived.
+    ///
+    /// # Arguments
+    ///
+    /// * `pending` - the receipts, in the order of the messages; empty afterwards.
+    /// * `since` - when the first of the messages began to be queued; a refusal reported before
+    ///   it says nothing about them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Transient`] or [`Error::Permanent`] if a message was not delivered, and
+    /// [`Error::Permanent`] without waiting for the other receipts if the brokers keep refusing
+    /// the producer.
+    async fn delivered(
+        &self,
+        pending: &mut Vec<DeliveryFuture>,
+        since: Instant,
+    ) -> Result<(), Error> {
         let mut refused = std::pin::pin!(self.refusals.persisting(since));
-        for delivery in pending {
+        for delivery in pending.drain(..) {
             let receipt = tokio::select! {
                 biased;
 
@@ -319,31 +366,16 @@ impl KafkaOutput {
 impl Output for KafkaOutput {
     fn publish<'a>(&'a mut self, results: &'a [CheckResult]) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(async move {
-            let messages = results
-                .iter()
-                .map(|result| {
-                    let body = serde_json::to_vec(result)
-                        .map_err(|e| Error::Permanent(format!("cannot write a result: {e}")))?;
-                    // Results of one lane stay in order.
-                    let key = format!("{}/{}", result.pipeline, result.window.lane);
-                    Ok((key, body))
-                })
-                .collect::<Result<Vec<Message>, Error>>()?;
             // Refusals from before say nothing about this publish, unless it is a retry.
             if !self.failing {
                 self.refusals.clear();
             }
             self.failing = true;
-            // One group after the other, so the order also holds between them. Nothing tells the
-            // output about a shutdown or a lost lane while this runs, so neither is looked at
-            // between groups; the documentation of the sink says so.
-            for group in groups(&messages, GROUP_BYTES) {
-                if let Err(error) = self.send(group).await {
-                    if matches!(error, Error::Transient(_)) {
-                        self.check_topic().await?;
-                    }
-                    return Err(error);
+            if let Err(error) = self.send(results).await {
+                if matches!(error, Error::Transient(_)) {
+                    self.check_topic().await?;
                 }
+                return Err(error);
             }
             self.failing = false;
             Ok(())
@@ -353,11 +385,15 @@ impl Output for KafkaOutput {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::{
+        task::Poll,
+        time::{Duration, Instant},
+    };
 
     use dqstream_sdk::{CheckResult, Output};
     use rdkafka::{
-        ClientConfig, ClientContext,
+        ClientConfig, ClientContext, Message as _, Offset, TopicPartitionList,
+        consumer::{BaseConsumer, Consumer},
         error::KafkaError,
         mocking::MockCluster,
         producer::{DefaultProducerContext, FutureRecord},
@@ -365,8 +401,8 @@ mod tests {
     };
 
     use super::{
-        KafkaOutput, KafkaOutputConfig, Message, REFUSAL_EXPIRES, REFUSED_FOR, Refusals, groups,
-        is_refusal,
+        GROUP_BYTES, KafkaOutput, KafkaOutputConfig, REFUSAL_EXPIRES, REFUSED_FOR, Refusals,
+        is_refusal, starts_group,
     };
     use crate::Security;
 
@@ -423,6 +459,162 @@ mod tests {
         .expect("a result")
     }
 
+    /// A result of a check that failed, as the engine writes it: with violations that carry
+    /// their values, an alert and the counts of its extraction.
+    ///
+    /// # Arguments
+    ///
+    /// * `number` - makes it differ from the others: its id, lane and values.
+    /// * `records` - how many records its violations name.
+    fn failed(number: u32, records: u32) -> CheckResult {
+        let violations: Vec<_> = (0..records)
+            .map(|index| {
+                serde_json::json!({
+                    "position": (2000 + index * 7).to_string(),
+                    "value": format!("customer {number} of order {index}"),
+                })
+            })
+            .collect();
+        serde_json::from_value(serde_json::json!({
+            "schema_version": 1,
+            "id": format!("{number:064x}"),
+            "pipeline": "orders-quality",
+            "window": {
+                "stream": "orders", "lane": number % 12, "first_position": "2000",
+                "last_position": "2999", "record_count": 1000,
+                "start_time": "2026-12-17T10:01:12Z", "end_time": "2026-12-17T10:02:30Z",
+                "close_reason": "count"
+            },
+            "target": "amount",
+            "check": { "name": "null_ratio", "kind": "null_ratio" },
+            "status": "failed",
+            "severity": "warning",
+            "observed": 0.12,
+            "threshold": 0.05,
+            "records": { "evaluated": 975, "malformed": 25 },
+            "violations": { "count": 117, "records": violations },
+            "alert": { "consecutive_failures": 3, "firing": true },
+            "message": "null ratio 0.12 is above 0.05",
+            "details": { "extraction": { "composite": 0, "missing": 25, "null": 12 } }
+        }))
+        .expect("a result")
+    }
+
+    /// The key and the body of the first `count` messages of the topic `results`, in the order
+    /// they were written.
+    fn written(
+        cluster: &MockCluster<'_, DefaultProducerContext>,
+        count: usize,
+    ) -> Vec<(String, String)> {
+        let consumer: BaseConsumer = ClientConfig::new()
+            .set("bootstrap.servers", cluster.bootstrap_servers())
+            .set("group.id", "reader")
+            .create()
+            .expect("a consumer");
+        let mut from = TopicPartitionList::new();
+        from.add_partition_offset("results", 0, Offset::Beginning)
+            .expect("a partition");
+        consumer.assign(&from).expect("assigned");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut messages = Vec::new();
+        while messages.len() < count {
+            assert!(
+                Instant::now() < deadline,
+                "read {} of {count}",
+                messages.len()
+            );
+            if let Some(message) = consumer.poll(Duration::from_millis(100)) {
+                let message = message.expect("a message");
+                let text = |bytes: Option<&[u8]>| {
+                    String::from_utf8(bytes.expect("present").to_vec()).expect("UTF-8")
+                };
+                messages.push((text(message.key()), text(message.payload())));
+            }
+        }
+        messages
+    }
+
+    /// Pins the bytes of the messages: one JSON object per result, in the field order of the
+    /// contract, under the key `pipeline/lane`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn writes_each_result_as_json_under_the_key_of_its_pipeline_and_lane() {
+        let cluster = broker();
+        let mut output = output(&cluster, ClientConfig::new());
+        let mut violating = failed(7, 4);
+        if let Some(violations) = violating.violations.as_mut() {
+            violations.records[1].value = None;
+            violations.records[2].truncated = true;
+            violations.records[3].value = Some(serde_json::Value::Null);
+        }
+
+        output
+            .publish(&[result(), violating, result()])
+            .await
+            .expect("published");
+
+        let plain = concat!(
+            r#"{"schema_version":1,"id":"id","pipeline":"orders","window":{"stream":"orders","#,
+            r#""lane":0,"first_position":"0","last_position":"0","record_count":1,"#,
+            r#""start_time":null,"end_time":null,"close_reason":"count"},"target":"amount","#,
+            r#""check":{"name":"null_ratio","kind":"null_ratio"},"status":"passed","#,
+            r#""severity":"info","observed":null,"threshold":null,"#,
+            r#""records":{"evaluated":1,"malformed":0},"message":"within limits"}"#,
+        );
+        let with_violations = concat!(
+            r#"{"schema_version":1,"#,
+            r#""id":"0000000000000000000000000000000000000000000000000000000000000007","#,
+            r#""pipeline":"orders-quality","window":{"stream":"orders","lane":7,"#,
+            r#""first_position":"2000","last_position":"2999","record_count":1000,"#,
+            r#""start_time":"2026-12-17T10:01:12Z","end_time":"2026-12-17T10:02:30Z","#,
+            r#""close_reason":"count"},"target":"amount","#,
+            r#""check":{"name":"null_ratio","kind":"null_ratio"},"status":"failed","#,
+            r#""severity":"warning","observed":0.12,"threshold":0.05,"#,
+            r#""records":{"evaluated":975,"malformed":25},"#,
+            r#""violations":{"count":117,"records":[{"position":"2000","#,
+            r#""value":"customer 7 of order 0"},{"position":"2007"},{"position":"2014","#,
+            r#""value":"customer 7 of order 2","truncated":true},{"position":"2021","value":null}]},"#,
+            r#""alert":{"consecutive_failures":3,"firing":true},"message":"null ratio 0.12 is "#,
+            r#"above 0.05","details":{"extraction":{"composite":0,"missing":25,"null":12}}}"#,
+        );
+        let expected = [
+            ("orders/0", plain),
+            ("orders-quality/7", with_violations),
+            ("orders/0", plain),
+        ];
+        let written = written(&cluster, expected.len());
+        for (index, ((key, body), (want_key, want_body))) in
+            written.iter().zip(expected).enumerate()
+        {
+            assert_eq!(key, want_key, "key of message {index}");
+            assert_eq!(body, want_body, "body of message {index}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_batch_of_more_than_one_group_arrives_whole_and_in_order() {
+        let cluster = broker();
+        let mut output = output(&cluster, ClientConfig::new());
+        // About 7 KB each, so that together they are more than the 4 MiB of a group.
+        let batch: Vec<CheckResult> = (0..700).map(|number| failed(number, 100)).collect();
+        let bodies: Vec<String> = batch
+            .iter()
+            .map(|result| serde_json::to_string(result).expect("JSON"))
+            .collect();
+        assert!(bodies.iter().map(String::len).sum::<usize>() > GROUP_BYTES);
+
+        output.publish(&batch).await.expect("published");
+
+        for (number, ((key, body), (result, want_body))) in written(&cluster, batch.len())
+            .iter()
+            .zip(batch.iter().zip(&bodies))
+            .enumerate()
+        {
+            assert_eq!(*key, format!("orders-quality/{}", result.window.lane));
+            assert_eq!(body, want_body, "body of message {number}");
+        }
+        assert!(!output.failing);
+    }
+
     /// A refusal that was reported before the attempt, while the brokers are fine now.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_refusal_from_before_does_not_stop_a_publish_that_works() {
@@ -452,8 +644,8 @@ mod tests {
         let mut client = ClientConfig::new();
         client.set("topic.metadata.propagation.max.ms", "0");
         let output = output(&cluster, client);
-        let message = [("k".to_string(), b"v".to_vec())];
-        output.send(&message).await.expect_err("no such topic");
+        let results = [result()];
+        output.send(&results).await.expect_err("no such topic");
         // Until the client has learned that the topic is not there, which it does in its own
         // time: it queues the message and a receipt will come.
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -467,24 +659,28 @@ mod tests {
         }
         output.absence.clear();
 
-        output.send(&message).await.expect_err("no such topic");
+        output.send(&results).await.expect_err("no such topic");
 
         assert!(output.absence.is_doubted());
     }
 
-    /// Messages with a key of one byte and bodies of these lengths.
-    fn messages(bodies: &[usize]) -> Vec<Message> {
-        bodies
-            .iter()
-            .map(|&length| ("k".to_string(), vec![0; length]))
-            .collect()
-    }
-
-    /// The body lengths of each group.
+    /// The body lengths of each group that messages with a key of one byte and bodies of these
+    /// lengths are sent in.
     fn grouped(bodies: &[usize], limit: usize) -> Vec<Vec<usize>> {
-        groups(&messages(bodies), limit)
-            .map(|group| group.iter().map(|(_, body)| body.len()).collect())
-            .collect()
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        let mut queued = 0;
+        for &length in bodies {
+            let size = length + 1;
+            if groups.is_empty() || starts_group(queued, size, limit) {
+                groups.push(Vec::new());
+                queued = 0;
+            }
+            if let Some(group) = groups.last_mut() {
+                group.push(length);
+            }
+            queued += size;
+        }
+        groups
     }
 
     #[test]
@@ -578,5 +774,68 @@ mod tests {
     #[test]
     fn nothing_makes_no_group() {
         assert_eq!(grouped(&[], 10), [] as [Vec<usize>; 0]);
+    }
+
+    /// Publishes `batch` and says how long it took until the messages were queued and the task
+    /// first had to wait, and until every receipt was in.
+    async fn timed(output: &mut KafkaOutput, batch: &[CheckResult]) -> (Duration, Duration) {
+        let started = Instant::now();
+        let mut publishing = output.publish(batch);
+        let first = std::future::poll_fn(|cx| Poll::Ready(publishing.as_mut().poll(cx))).await;
+        let queued = started.elapsed();
+        if first.is_pending() {
+            publishing.await.expect("published");
+        }
+        (queued, started.elapsed())
+    }
+
+    /// What it costs to publish a batch of results to a broker that runs in the same process:
+    /// the time until the messages are queued and the task first has to wait for the broker, and
+    /// the time until every receipt is in. Run it with
+    /// `cargo test --release -p dqstream_provider_kafka --lib -- --ignored publish_speed --nocapture`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "a measurement, not a test"]
+    async fn publish_speed() {
+        const RESULTS: u32 = 100;
+        const PUBLISHES: u32 = 200;
+        const RUNS: usize = 7;
+        let cluster = broker();
+        let mut output = output(&cluster, ClientConfig::new());
+        let batch: Vec<CheckResult> = (0..RESULTS).map(|number| failed(number, 10)).collect();
+        let bytes: usize = batch
+            .iter()
+            .map(|result| serde_json::to_vec(result).expect("JSON").len())
+            .sum();
+
+        for _ in 0..PUBLISHES {
+            timed(&mut output, &batch).await;
+        }
+        let mut queueing = Vec::new();
+        let mut delivering = Vec::new();
+        for _ in 0..RUNS {
+            let (mut queued, mut delivered) = (Duration::ZERO, Duration::ZERO);
+            for _ in 0..PUBLISHES {
+                let (first, all) = timed(&mut output, &batch).await;
+                queued += first;
+                delivered += all;
+            }
+            queueing.push(queued / PUBLISHES);
+            delivering.push(delivered / PUBLISHES);
+        }
+        let median = |mut times: Vec<Duration>| {
+            times.sort();
+            format!(
+                "{:?} (fastest {:?}, slowest {:?})",
+                times[RUNS / 2],
+                times[0],
+                times[RUNS - 1]
+            )
+        };
+        println!(
+            "{RESULTS} results, {bytes} bytes, per publish, median of {RUNS} runs of {PUBLISHES}: \
+             queued {}, delivered {}",
+            median(queueing),
+            median(delivering)
+        );
     }
 }
