@@ -159,9 +159,12 @@ security advisories.
 | Rule | Enforced by |
 |---|---|
 | Only the Release workflow publishes, and only a maintainer starts it; merging publishes nothing | [release.yml](../.github/workflows/release.yml) |
-| A released version has a changelog entry and is the version in `Cargo.toml` | Release workflow |
+| The workflow is a dry run unless `dry_run` is switched off, and a dry run writes nothing | Release workflow |
+| A real run starts on `main`, and CI passed on that commit | Release workflow |
+| A released version has a changelog entry and is the version in `Cargo.toml`; a prerelease (`X.Y.Z-rc.N`) has an entry of its own | Release workflow |
 | What is published was built and tried by the same run | Release workflow |
 | Base images are pinned by digest, and move only in a pull request that CI builds and tries ([releasing](releasing.md#base-images)) | review, [dependabot.yml](../.github/dependabot.yml), [package.yml](../.github/workflows/package.yml) |
+| A published version is never replaced; a prerelease has no image tag but its own, and is marked as a pre-release | Release workflow |
 
 The steps are in [releasing](releasing.md).
 

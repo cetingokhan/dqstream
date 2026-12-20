@@ -6,7 +6,9 @@ Nothing is released yet. From the first release on:
 
 - **Container:** `ghcr.io/cetingokhan/dqstream:<version>`. Mount your pipeline file at
   `/etc/dqstream/pipelines.yaml` and pass the passwords it needs as environment variables.
-  [Health probes](#health) answer on port 9000.
+  [Health probes](#health) answer on port 9000. `:<major>.<minor>` follows the patches of a minor
+  version. There is no `latest`: before 1.0 a minor version may change the configuration or the
+  results. A release candidate (`<version>-rc.<n>`) has only its own tag.
 - **Linux server:** the archive of the GitHub release holds the binary, a systemd unit and
   `INSTALL.md`. It needs glibc 2.34 or newer.
 

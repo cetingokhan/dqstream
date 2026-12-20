@@ -4,19 +4,99 @@
 //! The steps of a release that change or check files, see `docs/releasing.md`. Publishing is
 //! done by `.github/workflows/release.yml`.
 
-use std::{fmt::Write as _, fs, path::Path, process::Command};
+use std::{
+    cmp::Ordering,
+    fmt::{self, Write as _},
+    fs,
+    path::Path,
+    process::Command,
+};
 
 /// The line of `CHANGELOG.md` below which releases are listed, newest first.
 const MARKER: &str = "<!-- releases -->";
 
 /// What `release` accepts.
 pub(crate) const USAGE: &str = "usage: cargo xtask release <step>
-  prepare <patch|minor|major|X.Y.Z>   set the version and add its changelog entry
-  verify <X.Y.Z>                      fail unless this version is ready to be published
-  notes <X.Y.Z>                       print the changelog entry of a version";
+  prepare <patch|minor|major|VERSION>   set the version and add its changelog entry
+  verify <VERSION>                      fail unless this version is ready to be published
+  notes <VERSION>                       print the changelog entry of a version
+  plan <VERSION>                        print how a version is published: prerelease, image tags
 
-/// A version without a pre-release part.
-type Version = (u64, u64, u64);
+A VERSION is X.Y.Z, or X.Y.Z-rc.N for a release candidate.";
+
+/// A version: `X.Y.Z`, or `X.Y.Z-rc.N` for a prerelease, which comes before `X.Y.Z`. Build
+/// metadata (`+...`) is refused, because the tag of an image cannot hold it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Version {
+    /// Major, minor and patch.
+    core: (u64, u64, u64),
+    /// What follows the hyphen, split at the dots; empty for a final version.
+    pre: Vec<Identifier>,
+}
+
+/// One dot-separated part of a prerelease. Semantic Versioning puts numbers before words, numbers
+/// by value and words by their bytes, which the order of the variants and of their contents gives.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Identifier {
+    /// Digits only, without a leading zero.
+    Number(u64),
+    /// Letters, digits and hyphens, at least one of them not a digit.
+    Word(String),
+}
+
+impl Version {
+    /// Whether this version comes before the final version it leads up to.
+    fn is_prerelease(&self) -> bool {
+        !self.pre.is_empty()
+    }
+
+    /// The final version that this one leads up to; a final version is its own.
+    fn release(&self) -> Self {
+        Self {
+            core: self.core,
+            pre: Vec::new(),
+        }
+    }
+}
+
+impl Ord for Version {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.core
+            .cmp(&other.core)
+            .then_with(|| match (self.pre.is_empty(), other.pre.is_empty()) {
+                (true, true) => Ordering::Equal,
+                (true, false) => Ordering::Greater,
+                (false, true) => Ordering::Less,
+                (false, false) => self.pre.cmp(&other.pre),
+            })
+    }
+}
+
+impl PartialOrd for Version {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl fmt::Display for Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (major, minor, patch) = self.core;
+        write!(f, "{major}.{minor}.{patch}")?;
+        for (position, part) in self.pre.iter().enumerate() {
+            write!(f, "{}{part}", if position == 0 { '-' } else { '.' })?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for Identifier {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Number(number) => write!(f, "{number}"),
+            Self::Word(word) => f.write_str(word),
+        }
+    }
+}
 
 /// Runs one release step.
 ///
@@ -36,13 +116,47 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<(), String> {
         ["verify", version] => verify(root, version),
         ["notes", version] => {
             let changelog = read(&root.join("CHANGELOG.md"))?;
-            let notes = section(&changelog, parse(version)?)
+            let notes = section(&changelog, &parse(version)?)
                 .ok_or_else(|| format!("CHANGELOG.md has no entry for {version}"))?;
             println!("{notes}");
             Ok(())
         }
+        ["plan", version] => {
+            print!("{}", plan(&parse(version)?));
+            Ok(())
+        }
         _ => Err(USAGE.to_string()),
     }
+}
+
+/// How a version is published, as the lines `name=value` that a workflow can append to its output
+/// file: whether it is a prerelease, and the tags of its image, separated by spaces.
+///
+/// # Arguments
+///
+/// * `version` - to be published.
+fn plan(version: &Version) -> String {
+    format!(
+        "prerelease={}\ntags={}\n",
+        version.is_prerelease(),
+        image_tags(version).join(" ")
+    )
+}
+
+/// The tags that the image of a version is published under: its own, and for a final version also
+/// `X.Y`, which follows the newest patch. There is no `latest`: before 1.0 a minor version may
+/// break a configuration, and a tag that moves to it would take people across without asking.
+///
+/// # Arguments
+///
+/// * `version` - to be published.
+fn image_tags(version: &Version) -> Vec<String> {
+    let mut tags = vec![version.to_string()];
+    if !version.is_prerelease() {
+        let (major, minor, _) = version.core;
+        tags.push(format!("{major}.{minor}"));
+    }
+    tags
 }
 
 /// Writes the new version to the manifest, the lock file and the changelog.
@@ -57,17 +171,20 @@ fn prepare(root: &Path, wanted: &str) -> Result<(), String> {
     let manifest = read(&manifest_path)?;
     let changelog = read(&changelog_path)?;
 
-    let version = next(current(&manifest)?, wanted)?;
-    let name = written(version);
-    if section(&changelog, version).is_some() || tagged(root, &name)? {
+    let version = next(&current(&manifest)?, wanted)?;
+    let name = version.to_string();
+    if section(&changelog, &version).is_some() || tagged(root, &name)? {
         return Err(format!("{name} has been released or prepared already"));
     }
+    after_release(root, &version)?;
 
-    let since = git(
-        root,
-        &["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"],
-    )
-    .ok();
+    // What a reader of the entry needs: for a final version everything since the last final
+    // version, candidates included; for a candidate, what is new since the last tag.
+    let mut describe = vec!["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"];
+    if !version.is_prerelease() {
+        describe.extend(["--exclude", "v*-*"]);
+    }
+    let since = git(root, &describe).ok();
     let range = since
         .as_ref()
         .map_or_else(|| "HEAD".to_string(), |tag| format!("{}..HEAD", tag.trim()));
@@ -78,7 +195,7 @@ fn prepare(root: &Path, wanted: &str) -> Result<(), String> {
         &changelog,
         &entry(&name, date.trim(), &subjects.lines().collect::<Vec<_>>()),
     )?;
-    let manifest = set(&manifest, version)?;
+    let manifest = set(&manifest, &version)?;
     fs::write(&changelog_path, changelog).map_err(|e| format!("CHANGELOG.md: {e}"))?;
     fs::write(&manifest_path, manifest).map_err(|e| format!("Cargo.toml: {e}"))?;
 
@@ -94,13 +211,15 @@ fn prepare(root: &Path, wanted: &str) -> Result<(), String> {
         "Prepared {name}. Now:
   1. edit its entry in CHANGELOG.md, for the people who upgrade
   2. ./dqdev all
-  3. open a pull request named 'chore: release {name}' and merge it
-  4. start the Release workflow on main with version {name}"
+  3. open a pull request named 'chore: release {name}'
+  4. start the Release workflow with version {name}: as a dry run (the default) on the branch of
+     the pull request, then for real on main once it is merged"
     );
     Ok(())
 }
 
-/// Fails unless `version` is the one in the manifest, has a changelog entry and no tag.
+/// Fails unless `version` is the one in the manifest, has a changelog entry and no tag, and does
+/// not come after its own release.
 ///
 /// # Arguments
 ///
@@ -111,41 +230,105 @@ fn verify(root: &Path, version: &str) -> Result<(), String> {
     let have = current(&read(&root.join("Cargo.toml"))?)?;
     if wanted != have {
         return Err(format!(
-            "Cargo.toml has version {}, not {version}; prepare the release first",
-            written(have)
+            "Cargo.toml has version {have}, not {version}; prepare the release first"
         ));
     }
-    if section(&read(&root.join("CHANGELOG.md"))?, wanted).is_none() {
+    if section(&read(&root.join("CHANGELOG.md"))?, &wanted).is_none() {
         return Err(format!("CHANGELOG.md has no entry for {version}"));
     }
     if tagged(root, version)? {
         return Err(format!("the tag v{version} exists already"));
     }
-    println!("{version} can be released");
+    after_release(root, &wanted)?;
+    let kind = if wanted.is_prerelease() {
+        " as a prerelease"
+    } else {
+        ""
+    };
+    println!("{version} can be released{kind}");
     Ok(())
 }
 
-/// Reads `X.Y.Z`.
+/// Fails if `version` is a prerelease of a version that has been released: a candidate that comes
+/// after its release would be older than what people run.
 ///
 /// # Arguments
 ///
-/// * `text` - three numbers joined by dots.
+/// * `root` - the folder of the repository.
+/// * `version` - to be released.
+fn after_release(root: &Path, version: &Version) -> Result<(), String> {
+    let release = version.release();
+    if version.is_prerelease() && tagged(root, &release.to_string())? {
+        return Err(format!(
+            "{release} has been released already; {version} would come after it"
+        ));
+    }
+    Ok(())
+}
+
+/// Reads `X.Y.Z`, or `X.Y.Z-rc.N` with any prerelease label of Semantic Versioning.
+///
+/// # Arguments
+///
+/// * `text` - a version written the way [`Version`] writes it, so that what a workflow turns into
+///   a tag is exactly what was checked.
 fn parse(text: &str) -> Result<Version, String> {
-    let mut parts = text.split('.').map(str::parse::<u64>);
-    match (parts.next(), parts.next(), parts.next(), parts.next()) {
-        (Some(Ok(major)), Some(Ok(minor)), Some(Ok(patch)), None) => Ok((major, minor, patch)),
-        _ => Err(format!("'{text}' is not a version like 1.2.3")),
+    let invalid = || format!("'{text}' is not a version like 1.2.3 or 1.2.3-rc.1");
+    let (core, pre) = match text.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (text, None),
+    };
+    let numbers: Vec<Option<u64>> = core.split('.').map(number).collect();
+    let &[Some(major), Some(minor), Some(patch)] = numbers.as_slice() else {
+        return Err(invalid());
+    };
+    let pre = match pre {
+        Some(pre) => pre
+            .split('.')
+            .map(identifier)
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(invalid)?,
+        None => Vec::new(),
+    };
+    let version = Version {
+        core: (major, minor, patch),
+        pre,
+    };
+    // A leading zero or a plus sign is read by Rust, but written differently by `Display`.
+    if version.to_string() == text {
+        Ok(version)
+    } else {
+        Err(invalid())
     }
 }
 
-/// The version as `X.Y.Z`.
+/// A number of digits only, which `str::parse` is not: it also takes a leading `+`.
 ///
 /// # Arguments
 ///
-/// * `version` - major, minor and patch.
-fn written(version: Version) -> String {
-    let (major, minor, patch) = version;
-    format!("{major}.{minor}.{patch}")
+/// * `text` - what should be a number.
+fn number(text: &str) -> Option<u64> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+/// One part of a prerelease.
+///
+/// # Arguments
+///
+/// * `text` - letters, digits and hyphens; a number if it has digits only, which have to fit one.
+fn identifier(text: &str) -> Option<Identifier> {
+    if text.is_empty() {
+        return None;
+    }
+    if text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return text.parse().ok().map(Identifier::Number);
+    }
+    text.bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        .then(|| Identifier::Word(text.to_string()))
 }
 
 /// The version that `wanted` asks for.
@@ -153,20 +336,29 @@ fn written(version: Version) -> String {
 /// # Arguments
 ///
 /// * `current` - the version in the manifest.
-/// * `wanted` - `patch`, `minor`, `major` or a version not below the current one.
-fn next(current: Version, wanted: &str) -> Result<Version, String> {
-    let (major, minor, patch) = current;
+/// * `wanted` - `patch`, `minor`, `major` or a version not below the current one. The manifest
+///   holds a version before it is released, so a candidate of it is not below it.
+fn next(current: &Version, wanted: &str) -> Result<Version, String> {
+    if current.is_prerelease() && matches!(wanted, "patch" | "minor" | "major") {
+        return Err(format!(
+            "Cargo.toml has the prerelease {current}; name the version to prepare, such as {}",
+            current.release()
+        ));
+    }
+    let (major, minor, patch) = current.core;
+    let raised = |core| Version {
+        core,
+        pre: Vec::new(),
+    };
     Ok(match wanted {
-        "patch" => (major, minor, patch + 1),
-        "minor" => (major, minor + 1, 0),
-        "major" => (major + 1, 0, 0),
+        "patch" => raised((major, minor, patch + 1)),
+        "minor" => raised((major, minor + 1, 0)),
+        "major" => raised((major + 1, 0, 0)),
         exact => {
             let version = parse(exact)?;
-            if version < current {
-                return Err(format!(
-                    "{exact} is older than the current {}",
-                    written(current)
-                ));
+            let candidate_of_current = version.is_prerelease() && version.release() == *current;
+            if version < *current && !candidate_of_current {
+                return Err(format!("{exact} is older than the current {current}"));
             }
             version
         }
@@ -209,9 +401,9 @@ fn current(manifest: &str) -> Result<Version, String> {
 ///
 /// * `manifest` - the workspace's `Cargo.toml`.
 /// * `version` - the new one.
-fn set(manifest: &str, version: Version) -> Result<String, String> {
+fn set(manifest: &str, version: &Version) -> Result<String, String> {
     let line = version_line(manifest)?;
-    let replaced = format!("[workspace.package]\nversion = \"{}\"", written(version));
+    let replaced = format!("[workspace.package]\nversion = \"{version}\"");
     Ok(manifest.replacen(&format!("[workspace.package]\n{line}"), &replaced, 1))
 }
 
@@ -274,14 +466,15 @@ fn insert(changelog: &str, entry: &str) -> Result<String, String> {
     Ok(format!("{head}{MARKER}\n\n{entry}{gap}{releases}"))
 }
 
-/// What the changelog says about a version, without its heading.
+/// What the changelog says about a version, without its heading. A candidate has an entry of its
+/// own, apart from the one of its final version.
 ///
 /// # Arguments
 ///
 /// * `changelog` - the text of `CHANGELOG.md`.
 /// * `version` - of the release.
-fn section(changelog: &str, version: Version) -> Option<&str> {
-    let heading = format!("## [{}]", written(version));
+fn section<'a>(changelog: &'a str, version: &Version) -> Option<&'a str> {
+    let heading = format!("## [{version}]");
     let start = changelog.find(&heading)?;
     let rest = &changelog[start..];
     let body = &rest[rest.find('\n')?..];
@@ -345,28 +538,134 @@ fn read(path: &Path) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{current, entry, insert, next, section, set};
+    use super::{Version, current, entry, image_tags, insert, next, parse, plan, section, set};
 
     const MANIFEST: &str = "[workspace]\n\n[workspace.package]\nversion = \"0.1.0\"\n\
                             edition = \"2024\"\n\n[workspace.dependencies]\n\
                             serde = { version = \"1\" }\n";
 
+    fn version(text: &str) -> Version {
+        parse(text).expect("a version")
+    }
+
+    #[test]
+    fn reads_a_prerelease_and_refuses_what_a_tag_cannot_hold() {
+        for text in [
+            "1.2.3",
+            "0.1.0-rc.1",
+            "1.0.0-alpha",
+            "1.0.0-0.3.7",
+            "1.0.0-x-y.z",
+        ] {
+            assert_eq!(version(text).to_string(), text);
+        }
+        // The text of the workflow input becomes a tag, so only the canonical form passes.
+        for text in [
+            "",
+            "1.2",
+            "1.2.3.4",
+            "v1.2.3",
+            "+1.2.3",
+            "01.2.3",
+            " 1.2.3",
+            "1.2.3+build",
+            "1.2.3-",
+            "1.2.3-rc.",
+            "1.2.3-rc..1",
+            "1.2.3-rc.01",
+            "1.2.3-rc_1",
+            "1.2.3-rc.1 ",
+            "1.2.3-99999999999999999999",
+        ] {
+            assert!(parse(text).is_err(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn orders_prereleases_as_semantic_versioning_does() {
+        // The example of the specification, then the neighbours of a candidate.
+        let ascending = [
+            "1.0.0-alpha",
+            "1.0.0-alpha.1",
+            "1.0.0-alpha.beta",
+            "1.0.0-beta",
+            "1.0.0-beta.2",
+            "1.0.0-beta.11",
+            "1.0.0-rc.1",
+            "1.0.0",
+            "1.0.1-rc.1",
+            "1.1.0",
+        ];
+        for pair in ascending.windows(2) {
+            assert!(
+                version(pair[0]) < version(pair[1]),
+                "{} < {}",
+                pair[0],
+                pair[1]
+            );
+        }
+    }
+
     #[test]
     fn raises_the_version_of_the_workspace_only() {
-        assert_eq!(current(MANIFEST), Ok((0, 1, 0)));
+        assert_eq!(current(MANIFEST), Ok(version("0.1.0")));
         for (wanted, expected) in [
-            ("patch", (0, 1, 1)),
-            ("minor", (0, 2, 0)),
-            ("major", (1, 0, 0)),
-            ("0.1.0", (0, 1, 0)),
+            ("patch", "0.1.1"),
+            ("minor", "0.2.0"),
+            ("major", "1.0.0"),
+            ("0.1.0", "0.1.0"),
         ] {
-            assert_eq!(next((0, 1, 0), wanted), Ok(expected), "{wanted}");
+            assert_eq!(
+                next(&version("0.1.0"), wanted),
+                Ok(version(expected)),
+                "{wanted}"
+            );
         }
-        assert!(next((0, 2, 0), "0.1.9").is_err());
-        assert!(next((0, 2, 0), "v1").is_err());
+        assert!(next(&version("0.2.0"), "0.1.9").is_err());
+        assert!(next(&version("0.2.0"), "v1").is_err());
 
-        let raised = set(MANIFEST, (0, 2, 0)).expect("a version line");
+        let raised = set(MANIFEST, &version("0.2.0")).expect("a version line");
         assert_eq!(raised, MANIFEST.replace("\"0.1.0\"", "\"0.2.0\""));
+    }
+
+    #[test]
+    fn a_candidate_follows_the_version_before_it_and_leads_up_to_its_own() {
+        // The manifest holds a version before it is released, so its candidates are not below it.
+        for (current, wanted) in [
+            ("0.1.0", "0.1.0-rc.1"),
+            ("0.1.0", "0.2.0-rc.1"),
+            ("0.1.0-rc.1", "0.1.0-rc.2"),
+            ("0.1.0-rc.2", "0.1.0"),
+        ] {
+            assert_eq!(
+                next(&version(current), wanted),
+                Ok(version(wanted)),
+                "{wanted}"
+            );
+        }
+        assert!(next(&version("0.1.0-rc.2"), "0.1.0-rc.1").is_err());
+        assert!(next(&version("0.2.0"), "0.1.0-rc.1").is_err());
+        // Which version `patch` means after a candidate is not clear, so it is not guessed.
+        for keyword in ["patch", "minor", "major"] {
+            assert!(next(&version("0.1.0-rc.1"), keyword).is_err(), "{keyword}");
+        }
+
+        let candidate = set(MANIFEST, &version("0.1.0-rc.1")).expect("a version line");
+        assert_eq!(current(&candidate), Ok(version("0.1.0-rc.1")));
+    }
+
+    #[test]
+    fn a_prerelease_is_published_under_its_own_tag_only() {
+        assert_eq!(image_tags(&version("1.12.3")), ["1.12.3", "1.12"]);
+        assert_eq!(image_tags(&version("0.1.0-rc.1")), ["0.1.0-rc.1"]);
+        assert_eq!(
+            plan(&version("0.1.0")),
+            "prerelease=false\ntags=0.1.0 0.1\n"
+        );
+        assert_eq!(
+            plan(&version("0.1.0-rc.1")),
+            "prerelease=true\ntags=0.1.0-rc.1\n"
+        );
     }
 
     #[test]
@@ -397,9 +696,36 @@ mod tests {
         let second = insert(&first, &entry("0.2.0", "d", &["ci: two"])).expect("a marker");
 
         assert!(second.find("[0.2.0]") < second.find("[0.1.0]"), "{second}");
-        assert_eq!(section(&second, (0, 2, 0)), Some("No changes for users."));
-        assert_eq!(section(&second, (0, 1, 0)), Some("### Added\n\n- one"));
-        assert_eq!(section(&second, (0, 3, 0)), None);
+        assert_eq!(
+            section(&second, &version("0.2.0")),
+            Some("No changes for users.")
+        );
+        assert_eq!(
+            section(&second, &version("0.1.0")),
+            Some("### Added\n\n- one")
+        );
+        assert_eq!(section(&second, &version("0.3.0")), None);
         assert!(insert("# Changelog\n", "x").is_err());
+    }
+
+    #[test]
+    fn a_candidate_has_an_entry_of_its_own() {
+        let empty = "# Changelog\n\n<!-- releases -->\n";
+        let candidate = insert(empty, &entry("0.1.0-rc.1", "d", &["feat: one"])).expect("a marker");
+        assert_eq!(
+            section(&candidate, &version("0.1.0-rc.1")),
+            Some("### Added\n\n- one")
+        );
+        assert_eq!(section(&candidate, &version("0.1.0")), None);
+
+        let both = insert(&candidate, &entry("0.1.0", "d", &["fix: two"])).expect("a marker");
+        assert_eq!(
+            section(&both, &version("0.1.0")),
+            Some("### Fixed\n\n- two")
+        );
+        assert_eq!(
+            section(&both, &version("0.1.0-rc.1")),
+            Some("### Added\n\n- one")
+        );
     }
 }

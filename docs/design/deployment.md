@@ -47,7 +47,9 @@ also offers binaries.
 
 Publishing is its own process, started by hand: see [releasing](../releasing.md). There is no
 image of the main branch and no `latest`, so what runs somewhere is always a version somebody
-decided on. The chart will have its own version; its `appVersion` is the release it installs.
+decided on. A release candidate (`0.1.0-rc.1`) is published like a release, to try the publishing
+before the final version, and has only its own image tag. The chart will have its own version; its
+`appVersion` is the release it installs.
 
 ## Helm chart
 
@@ -76,6 +78,6 @@ So the chart can use a liveness probe on `/livez`, a readiness probe on `/readyz
 
 ## Order of work
 
-1. Done: image, archive, systemd unit, release workflow.
+1. Done: image, archive, systemd unit, release workflow with a dry run and release candidates.
 2. The Helm chart, tested in CI, and added to the release.
-3. `v0.1.0`.
+3. `v0.1.0-rc.1`, which is the first time the steps that publish run, then `v0.1.0`.
