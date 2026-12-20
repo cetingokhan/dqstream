@@ -24,6 +24,29 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Memory limit of the CI `smoke` gate: 26 MiB vs 40 MiB vs 64 MiB
+
+- **Date and version:** 2026-12-20, `0.1.0` at commit `c81b214`, and `37cd478` for the stop of 9 s
+  and the check of the chosen limit (issue #41)
+- **Goal:** the CI run of `smoke` fails when `dqstream` reaches more memory than a limit, which has
+  to be low enough to catch a leak or a large new buffer and high enough that a slow shared runner
+  does not trip it.
+- **Options:** 26 MiB (twice the highest normal peak), 40 MiB and 64 MiB.
+- **Metrics:** peak resident set (`VmHWM`) of `dqstream` in `smoke` (10,000 records/s for 60 s, one
+  pipeline, `null_ratio` on 5 fields): in normal runs, on 4 CPUs like a CI runner, and with the
+  engine stopped for 6 s and for 9 s, as a starved runner would leave it.
+- **Benchmark:** `./dqdev bench -- scenario smoke --report ...`: 4 runs on 12 CPUs, 2 under `taskset
+  -c 0-3`, and 2 with `SIGSTOP` and then `SIGCONT` sent to the engine; Apple M2 Pro, Docker with 12
+  CPUs, Kafka 3.9.0 on the same machine, other jobs running (load average 25 to 35).
+- **Result:** normal runs peaked at 11.6 to 11.8 MiB on 12 CPUs and at 12.2 and 13.2 MiB on 4. A
+  stop of 6 s raised the peak to 24.1 MiB and one of 9 s to 35.7 MiB; beyond 10 s of records
+  waiting the run is given up and fails anyway. 26 MiB fails on a stop of 6 s, and 64 MiB lets a
+  run use five times the normal peak.
+- **Chosen:** 40 MiB: three times the normal peak, above the 35.7 MiB of a stop of 9 s, and it
+  still fails a leak of more than about 50 bytes per record (28 MiB over the 600,000 records of a
+  run). It is the limit of "about 40 MiB" in the
+  [decisions of the performance review](#decisions-of-the-performance-review-of-2026-12-20-what-is-done-tried-first-or-left-out).
+
 ### Result messages of the Kafka sink: a key and a body of their own per result vs buffers reused
 
 - **Date and version:** 2026-12-20, `0.1.0` at commit `c81b214`
@@ -51,6 +74,7 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 - **Chosen:** (b), because it saves about seven calls to the allocator per result, holds one
   message instead of the whole batch, and the receipts arrive sooner too, probably because the
   first messages are on their way while the later ones are written.
+
 
 ### Decisions of the performance review of 2026-12-20: what is done, tried first, or left out
 

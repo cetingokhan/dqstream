@@ -332,5 +332,7 @@ scenarios take `--checks all` (or one check) to put the others on every field th
 ./dqdev bench -- scenario reference --checks all --runs 5 --report target/checks-all.json
 ```
 
-Memory is the peak resident set of the `dqstream` process (`VmHWM`). The scenarios are listed in
+Memory is the peak resident set of the `dqstream` process (`VmHWM`). `--max-rss-mib <n>` makes a run
+fail when that peak is above n MiB; CI uses it with `smoke`, see
+[the smoke benchmark in CI](development.md#the-smoke-benchmark-in-ci). The scenarios are listed in
 the [design](design/benchmarking.md#scenarios).

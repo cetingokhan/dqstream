@@ -36,12 +36,14 @@ const USAGE: &str = "usage: cargo xtask bench [-- <command>]
   core       time per record of extraction and checks, without Kafka: null_ratio alone, with
              each other check added to it, and with all of them
   scenario <name>... [--runs <n>] [--rate <records/s>] [--checks <set>] [--report <file>]
-             [--commit <hash>]
+             [--max-rss-mib <n>] [--commit <hash>]
              measure the dqstream binary against the Kafka at KAFKA_BOOTSTRAP_SERVERS
              (default localhost:9092); names: core, all, smoke, reference, soak, catch-up,
              sustainable, windows, skew, fluctuating, overload, dense, scaling
              --checks: null_ratio (default), all, or null_ratio plus one of duplicate_ratio,
-             text_pattern, numeric_statistics, on every field the check reads";
+             text_pattern, numeric_statistics, on every field the check reads
+             --max-rss-mib: fail a scenario in which dqstream reaches more than n MiB of resident
+             memory in a run (core has no engine to measure)";
 
 /// What the command line asks for.
 #[derive(Debug, Default)]
@@ -54,6 +56,8 @@ struct Request {
     checks: Checks,
     /// Where the figures are written as JSON.
     report: Option<PathBuf>,
+    /// Most peak memory of `dqstream` in a run, in MiB; a run above it fails.
+    max_rss_mib: Option<u64>,
     /// Commit that is measured, noted in the report.
     commit: Option<String>,
 }
@@ -82,6 +86,7 @@ fn parse(args: &[String]) -> Option<Request> {
             "--rate" => request.options.rate = Some(args.next()?.parse().ok()?),
             "--checks" => request.checks = Checks::parse(args.next()?)?,
             "--report" => request.report = Some(args.next()?.into()),
+            "--max-rss-mib" => request.max_rss_mib = Some(args.next()?.parse().ok()?),
             "--commit" => request.commit = Some(args.next()?.clone()),
             "all" => {
                 request.scenarios.push("core".into());
@@ -133,7 +138,8 @@ fn machine() -> Value {
 /// # Arguments
 ///
 /// * `checks` - the checks of every field.
-fn setup(checks: Checks) -> Result<Setup> {
+/// * `max_rss_mib` - most peak memory of the engine that a run may reach, in MiB.
+fn setup(checks: Checks, max_rss_mib: Option<u64>) -> Result<Setup> {
     let address =
         std::env::var("KAFKA_BOOTSTRAP_SERVERS").unwrap_or_else(|_| "localhost:9092".into());
     let engine = std::env::current_exe()?.with_file_name("dqstream");
@@ -152,6 +158,7 @@ fn setup(checks: Checks) -> Result<Setup> {
         name: format!("bench-{stamp}"),
         runs: Cell::new(0),
         checks,
+        max_rss_mib,
     })
 }
 
@@ -167,6 +174,7 @@ fn measure(request: Request) -> Result<()> {
         mut options,
         checks,
         report,
+        max_rss_mib,
         commit,
     } = request;
     let mut document = json!({
@@ -175,6 +183,7 @@ fn measure(request: Request) -> Result<()> {
         "machine": machine(),
         "runs_per_headline_figure": options.runs,
         "checks": checks.name(),
+        "max_rss_mib": max_rss_mib,
         "scenarios": {},
     });
     let mut started = None;
@@ -185,7 +194,7 @@ fn measure(request: Request) -> Result<()> {
             core_speed::run()
         } else {
             if started.is_none() {
-                started = Some(setup(checks)?);
+                started = Some(setup(checks, max_rss_mib)?);
             }
             let setup = started.as_ref().context("no setup")?;
             scenario::run(setup, &name, &mut options)
@@ -257,6 +266,22 @@ mod tests {
         let request = parse(&line("scenario reference")).expect("valid");
         assert_eq!(request.checks, Checks::NULL_RATIO);
         assert!(parse(&line("scenario reference --checks magic")).is_none());
+    }
+
+    #[test]
+    fn takes_a_memory_limit_in_whole_mebibytes() {
+        let request = parse(&line("scenario smoke --max-rss-mib 40")).expect("valid");
+        assert_eq!(request.max_rss_mib, Some(40));
+        let request = parse(&line("scenario smoke")).expect("valid");
+        assert_eq!(request.max_rss_mib, None);
+        for text in [
+            "scenario smoke --max-rss-mib",
+            "scenario smoke --max-rss-mib forty",
+            "scenario smoke --max-rss-mib 40.5",
+            "scenario smoke --max-rss-mib -1",
+        ] {
+            assert!(parse(&line(text)).is_none(), "{text}");
+        }
     }
 
     #[test]
