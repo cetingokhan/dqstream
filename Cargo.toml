@@ -90,6 +90,16 @@ missing_docs_in_private_items = "warn"
 dbg_macro = "warn"
 todo = "warn"
 unwrap_used = "warn"
+# Hidden copies, allocations and stack use. Named one by one: most are nursery or restriction
+# lints, and one that moves between clippy groups must not drop out.
+redundant_clone = "warn"
+needless_collect = "warn"
+large_futures = "warn"
+large_stack_frames = "warn"
+format_push_string = "warn"
+set_contains_or_insert = "warn"
+iter_with_drain = "warn"
+rc_buffer = "warn"
 
 [profile.release]
 lto = true
