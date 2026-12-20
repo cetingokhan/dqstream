@@ -38,7 +38,8 @@ How and when to add an entry is in the [project standards](standards.md#comparis
   with 12 CPUs, Kafka 3.9.0 on the same machine (a local broker: the gain on a distant one is
   larger).
 - **Result:** windows of 1,000: 804,170 to 843,857 records/s (+4.9%); windows of 100,000: 875,050
-  to 892,661 (+2.0%). A restart or rebalance reads at most 500 ms more again; results are stored
+  to 892,661 (+2.0%). A restart or rebalance reads again what was published since the last commit,
+  about 500 ms of the stream; on a quiet source that commit can be up to 5 s old. Results are stored
   before every commit and carry deterministic IDs. Positions of a lane taken away are dropped.
 - **Chosen:** (b), because results are always stored before their positions are committed and the
   cost of waiting is only a little more to read again.

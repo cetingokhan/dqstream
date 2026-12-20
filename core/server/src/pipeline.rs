@@ -23,8 +23,10 @@ use crate::{
 /// Most records taken from the source before results are published.
 const MAX_BATCH: usize = 10_000;
 
-/// How long positions wait before they are committed. A restart or a rebalance reads at most this
-/// much again; a commit is a request to the broker and two file syncs of the state.
+/// Least time between two commits of positions, because a commit is a request to the broker and
+/// two file syncs of the state. A restart or a rebalance reads again what was published since the
+/// last commit: about this much of the stream. A commit that is due waits until the source hands
+/// back, so on a quiet one up to the length of a poll (5 s for Kafka), and longer while it fails.
 const COMMIT_EVERY: Duration = Duration::from_millis(500);
 
 /// Waits between attempts to read or publish: doubling from the first to the second.
@@ -254,7 +256,7 @@ impl PipelineRunner {
                 results: window_results,
             } in windows
             {
-                debug!(
+                info!(
                     pipeline = %self.name,
                     lane,
                     records = record_count,
