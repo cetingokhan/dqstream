@@ -226,6 +226,7 @@ version = "0.1.0"
 dependencies = [
  "dqstream_processor",
  "dqstream_sdk",
+ "memchr",
  "proptest",
  "regex",
  "serde",

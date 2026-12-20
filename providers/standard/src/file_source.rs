@@ -22,6 +22,10 @@ use tokio::{
 /// How long a poll waits when there is nothing new.
 const IDLE_WAIT: Duration = Duration::from_millis(200);
 
+/// Bytes read from the file at a time. Each read of a `tokio` file is a trip to a thread pool,
+/// so a small block makes the trip often.
+const READ_BLOCK: usize = 256 * 1024;
+
 /// Longest line that is accepted, so that memory use stays bounded.
 const MAX_LINE: usize = 16 * 1024 * 1024;
 
@@ -76,7 +80,7 @@ impl FileSource {
         };
         Ok(Self {
             stream: config.path.display().to_string(),
-            reader: BufReader::new(fs::File::from_std(file)),
+            reader: BufReader::with_capacity(READ_BLOCK, fs::File::from_std(file)),
             position_file: config.position_file,
             line: Vec::new(),
             next: 0,
@@ -98,7 +102,10 @@ impl FileSource {
             .map_err(|e| Error::Permanent(format!("cannot write '{}': {e}", path.display())))
     }
 
-    /// Reads on until a whole line is in `self.line`; `false` at the end of the file.
+    /// Hands over the lines of the file, until `max` records or the end of the file.
+    ///
+    /// A line that lies in the block that was read is handed over from it; only one that goes
+    /// beyond the block is collected in `self.line` first.
     ///
     /// The end of the file is also where a shortened input shows. Every line below `resume_at`
     /// was complete when an earlier run committed it, and a file that is only appended to keeps
@@ -109,12 +116,26 @@ impl FileSource {
     ///
     /// May be cancelled at any time: what was read stays in `self.line`.
     ///
+    /// # Arguments
+    ///
+    /// * `max` - most records to hand over.
+    /// * `handler` - receives the records.
+    ///
+    /// # Returns
+    ///
+    /// How many records were handed over.
+    ///
     /// # Errors
     ///
     /// Returns [`Error::Transient`] if the file cannot be read, and [`Error::Permanent`] if a
     /// line is too long or the file has fewer lines than the position file says were committed.
-    async fn read_line(&mut self) -> Result<bool, Error> {
-        loop {
+    async fn read_lines(
+        &mut self,
+        max: usize,
+        handler: &mut dyn RecordHandler,
+    ) -> Result<usize, Error> {
+        let mut count = 0;
+        while count < max {
             let available = self
                 .reader
                 .fill_buf()
@@ -124,9 +145,9 @@ impl FileSource {
                 if self.next < self.resume_at {
                     return Err(self.shortened());
                 }
-                return Ok(false);
+                break;
             }
-            let newline = available.iter().position(|byte| *byte == b'\n');
+            let newline = memchr::memchr(b'\n', available);
             let take = newline.unwrap_or(available.len());
             if self.line.len() + take > MAX_LINE {
                 return Err(Error::Permanent(format!(
@@ -134,12 +155,20 @@ impl FileSource {
                     self.next, self.stream
                 )));
             }
-            self.line.extend_from_slice(&available[..take]);
-            self.reader.consume(take + usize::from(newline.is_some()));
-            if newline.is_some() {
-                return Ok(true);
+            if newline.is_some() && self.line.is_empty() {
+                count += hand_over(handler, &mut self.next, self.resume_at, &available[..take]);
+            } else {
+                self.line.extend_from_slice(&available[..take]);
+                if newline.is_some() {
+                    count += hand_over(handler, &mut self.next, self.resume_at, &self.line);
+                    self.line.clear();
+                    // A line of megabytes does not keep its memory.
+                    self.line.shrink_to(READ_BLOCK);
+                }
             }
+            self.reader.consume(take + usize::from(newline.is_some()));
         }
+        Ok(count)
     }
 
     /// The refusal for an input that ends before the saved position.
@@ -154,6 +183,34 @@ impl FileSource {
             self.stream, self.next, self.resume_at
         ))
     }
+}
+
+/// Hands over the line numbered `*next`, unless it is blank or was committed by an earlier run,
+/// and counts it. Returns how many records were handed over, 0 or 1.
+///
+/// # Arguments
+///
+/// * `handler` - receives the record.
+/// * `next` - the number of the line; counted on.
+/// * `resume_at` - lines below this number were committed.
+/// * `line` - the line without its newline.
+fn hand_over(
+    handler: &mut dyn RecordHandler,
+    next: &mut u128,
+    resume_at: u128,
+    line: &[u8],
+) -> usize {
+    let handed = *next >= resume_at && !line.trim_ascii().is_empty();
+    if handed {
+        handler.record(Record {
+            lane: 0,
+            position: *next,
+            timestamp_ms: None,
+            payload: line,
+        });
+    }
+    *next += 1;
+    usize::from(handed)
 }
 
 /// The temporary file that a new position is written to before it replaces the old one.
@@ -229,21 +286,7 @@ impl Source for FileSource {
                 self.probe()?;
                 self.probed = true;
             }
-            let mut count = 0;
-            while count < max && self.read_line().await? {
-                // Blank lines and committed lines keep their numbers but are not handed over.
-                if self.next >= self.resume_at && !self.line.trim_ascii().is_empty() {
-                    handler.record(Record {
-                        lane: 0,
-                        position: self.next,
-                        timestamp_ms: None,
-                        payload: &self.line,
-                    });
-                    count += 1;
-                }
-                self.next += 1;
-                self.line.clear();
-            }
+            let count = self.read_lines(max, handler).await?;
             if count == 0 && max > 0 {
                 tokio::time::sleep(IDLE_WAIT).await;
             }
@@ -442,5 +485,50 @@ mod tests {
             .await
             .expect_err("a refusal");
         assert!(refused.to_string().contains("cannot write"), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn hands_over_lines_that_cross_the_blocks_it_reads() {
+        let directory = TestDir::new("blocks");
+        let long = "x".repeat(super::READ_BLOCK * 2 + 7);
+        let text = format!("a\n{long}\nb\n{long}\n\nc");
+        std::fs::write(directory.path("in.ndjson"), text).expect("written");
+        let mut source = open(&directory, false);
+        let seen = poll(&mut source, 10).await;
+        assert_eq!(seen, records(&[(0, "a"), (1, &long), (2, "b"), (3, &long)]));
+    }
+
+    /// Time per line of a file of 200,000 lines of 1 KiB in the page cache. Run it with
+    /// `cargo test --release -p dqstream_provider_standard -- --ignored file_read_speed --nocapture`.
+    #[tokio::test]
+    #[ignore = "a measurement, not a test"]
+    async fn file_read_speed() {
+        struct Count(usize);
+        impl RecordHandler for Count {
+            fn record(&mut self, record: Record<'_>) {
+                self.0 += std::hint::black_box(record.payload).len();
+            }
+        }
+
+        const LINES: u32 = 200_000;
+        let directory = TestDir::new("speed");
+        let line = format!("{{\"pad\":\"{}\"}}\n", "x".repeat(1024 - 10));
+        std::fs::write(directory.path("in.ndjson"), line.repeat(LINES as usize)).expect("written");
+        let mut nanos = Vec::new();
+        for _ in 0..7 {
+            let mut source = open(&directory, false);
+            let mut count = Count(0);
+            let started = std::time::Instant::now();
+            let mut lines = 0;
+            while lines < LINES as usize {
+                lines += source.poll(10_000, &mut count).await.expect("a poll");
+            }
+            nanos.push(started.elapsed().as_secs_f64() * 1e9 / f64::from(LINES));
+        }
+        nanos.sort_by(f64::total_cmp);
+        println!(
+            "file source: {:.0} ns per line (runs: {:.0} to {:.0})",
+            nanos[3], nanos[0], nanos[6]
+        );
     }
 }

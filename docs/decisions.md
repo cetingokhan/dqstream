@@ -24,6 +24,21 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### File source: 8 KiB reads and a byte by byte search vs 256 KiB reads and `memchr`
+
+- **Date and version:** 2026-12-20, `0.1.0` at commit `9d7d6f6`
+- **Goal:** the file source cost more per line than all the checks together.
+- **Options:** (a) `BufReader` of 8 KiB (each read of a `tokio` file is a trip to a thread pool) and
+  `iter().position` for the line end, with every line copied to a buffer; (b) 256 KiB reads,
+  `memchr`, and a line that lies in the block handed over from it without a copy. The review
+  also measured 64 KiB (205 ns) and 1 MiB (129 ns) with `memchr`.
+- **Metrics:** ns per line of a file of 200,000 lines of 1 KiB in the page cache, median of 7.
+- **Benchmark:** the ignored test `file_read_speed`, `cargo test --release -p
+  dqstream_provider_standard -- --ignored file_read_speed --nocapture`, Apple M2 Pro, macOS, host.
+- **Result:** 1,116 ns per line (runs 1,055 to 1,458) became 147 ns (142 to 225). The source costs
+  248 KiB more memory.
+- **Chosen:** (b), 7.6 times faster at 248 KiB more memory; 256 KiB is where the gain flattens.
+
 ### Result producer: `linger.ms` 5 (librdkafka default) vs 0
 
 - **Date and version:** 2026-12-20, `0.1.0` at commit `9d7d6f6`
