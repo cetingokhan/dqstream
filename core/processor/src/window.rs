@@ -549,8 +549,9 @@ fn close(
         malformed: lane.malformed,
     };
 
+    let id_prefix = id_prefix(pipeline, &window);
+    let mut results = Vec::with_capacity(lane.checks.len());
     let mut checks = lane.checks.iter_mut();
-    let mut results = Vec::new();
     for (target, counts) in targets.iter().zip(&lane.fields) {
         let extraction = serde_json::json!({
             "missing": counts.missing,
@@ -580,7 +581,7 @@ fn close(
             });
             results.push(CheckResult {
                 schema_version: RESULT_SCHEMA_VERSION,
-                id: result_id(pipeline, &window, &target.field, &spec.name),
+                id: id_of(&id_prefix, &target.field, &spec.name),
                 pipeline: pipeline.to_string(),
                 window: window.clone(),
                 target: target.field.clone(),
@@ -623,20 +624,46 @@ fn close(
 /// * `check` - name of the check, not its kind.
 #[must_use]
 pub fn result_id(pipeline: &str, window: &Window, target: &str, check: &str) -> String {
-    let parts = [
-        "dqstream.result.v1",
-        pipeline,
-        &window.stream,
-        &window.lane.to_string(),
-        &window.first_position.to_string(),
-        &window.last_position.to_string(),
-        target,
-        check,
-    ];
+    id_of(&id_prefix(pipeline, window), target, check)
+}
+
+/// What every result ID of a window starts with: the parts the results share, each followed by
+/// the separator.
+///
+/// # Arguments
+///
+/// * `pipeline` - name of the pipeline.
+/// * `window` - the records covered; its stream, lane and positions are used.
+fn id_prefix(pipeline: &str, window: &Window) -> Sha256 {
+    let mut prefix = String::with_capacity(64 + pipeline.len() + window.stream.len());
+    // Writing to a `String` cannot fail.
+    let _ = write!(
+        prefix,
+        "dqstream.result.v1\u{1f}{pipeline}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}",
+        window.stream, window.lane, window.first_position, window.last_position
+    );
+    Sha256::new_with_prefix(prefix)
+}
+
+/// The ID of one result of a window.
+///
+/// # Arguments
+///
+/// * `prefix` - what the IDs of the window start with, from [`id_prefix`].
+/// * `target` - the configured field.
+/// * `check` - name of the check, not its kind.
+fn id_of(prefix: &Sha256, target: &str, check: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = prefix
+        .clone()
+        .chain_update(target)
+        .chain_update("\u{1f}")
+        .chain_update(check)
+        .finalize();
     let mut id = String::with_capacity(64);
-    for byte in Sha256::digest(parts.join("\u{1f}")) {
-        // Writing to a `String` cannot fail.
-        let _ = write!(id, "{byte:02x}");
+    for byte in digest {
+        id.push(char::from(HEX[usize::from(byte >> 4)]));
+        id.push(char::from(HEX[usize::from(byte & 15)]));
     }
     id
 }
@@ -1244,6 +1271,68 @@ mod tests {
         assert_eq!(
             only_result(&mut processor).id,
             "cc1f37ef8b3c25f4cda7ec014ccf25d065816cc433ba2b5efa0ef3a56ec5a1e6"
+        );
+    }
+
+    #[test]
+    fn result_ids_of_unusual_names_and_positions_are_pinned() {
+        let window = |stream: &str, lane, first, last| dqstream_sdk::Window {
+            stream: stream.into(),
+            lane,
+            first_position: first,
+            last_position: last,
+            record_count: 1,
+            start_time: None,
+            end_time: None,
+            close_reason: CloseReason::Count,
+        };
+        for (id, pipeline, window, target, check) in [
+            (
+                "c9aebfa27bee1da30b87856a1a0ac030f21395624959be8485a969b4296d18cf",
+                "p é",
+                window("s/1", u32::MAX, 0, u128::MAX),
+                "a.b",
+                "c d",
+            ),
+            (
+                "8b29e05fafbcdb84c7156d48597bfeeccf315cbf06266de24d4602b3a79147e0",
+                "p",
+                window("", 7, 5, 5),
+                "x",
+                "y",
+            ),
+        ] {
+            assert_eq!(super::result_id(pipeline, &window, target, check), id);
+        }
+    }
+
+    /// Time per record when windows are small, so that closing them is most of the work. Run it
+    /// with `cargo test --release -p dqstream_processor -- --ignored close_speed --nocapture`.
+    #[test]
+    #[ignore = "a measurement, not a test"]
+    fn close_speed() {
+        const RECORDS: u32 = 1_000_000;
+        let payload = r#"{"f0":1,"f1":2,"f2":3,"f3":4,"f4":5}"#;
+        let mut nanos = Vec::new();
+        for _ in 0..7 {
+            let targets = (0..5)
+                .map(|n| target(&format!("f{n}"), &["a", "b", "c", "d"]))
+                .collect();
+            let mut processor =
+                Processor::new("bench", "orders", counted(10), targets).expect("a configuration");
+            let started = Instant::now();
+            for number in 0..RECORDS {
+                feed(&mut processor, number % 3, u128::from(number), payload);
+                if number % 100 == 99 {
+                    std::hint::black_box(processor.take_closed());
+                }
+            }
+            nanos.push(started.elapsed().as_secs_f64() * 1e9 / f64::from(RECORDS));
+        }
+        nanos.sort_by(f64::total_cmp);
+        println!(
+            "windows of 10, 20 results each: {:.0} ns per record (runs: {:.0} to {:.0})",
+            nanos[3], nanos[0], nanos[6]
         );
     }
 
