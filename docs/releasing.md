@@ -1,17 +1,38 @@
 # Releasing
 
 A release is a decision, not a side effect: merging publishes nothing. A maintainer prepares the
-release in a pull request and then starts the publishing by hand.
+release in a pull request, tries it with a dry run, and then starts the publishing by hand.
 
 ## What a release publishes
 
 | Artifact | Name |
 |---|---|
-| Container image, `amd64` and `arm64` | `ghcr.io/cetingokhan/dqstream:X.Y.Z` and `:X.Y` |
+| Container image, `amd64` and `arm64` | `ghcr.io/cetingokhan/dqstream:X.Y.Z`, and for a final version also `:X.Y` |
 | Archive per architecture: binary, example configuration, systemd unit, licenses | `dqstream-X.Y.Z-linux-<arch>.tar.gz` |
 | Checksums | `SHA256SUMS` |
 | Build provenance | GitHub attestations of the archives and the image |
 | Tag and GitHub release with the changelog entry | `vX.Y.Z` |
+
+`X.Y.Z` is the version as it is written in `Cargo.toml`, so `0.1.0-rc.1` for a
+[release candidate](#release-candidates).
+
+### Image tags
+
+| Version | Image tags |
+|---|---|
+| `1.2.3` | `:1.2.3` and `:1.2` |
+| `1.2.3-rc.1` | `:1.2.3-rc.1` only |
+
+- `:X.Y` follows the newest patch of a minor version. Patches only fix things, so it is safe to
+  follow. A prerelease never gets it: pulling `:X.Y` never gives a candidate.
+- There is no `latest`, and no tag for `main`. Before 1.0 a minor version may change the
+  configuration or the results, and a tag that moves to it would take people across that change on
+  their next pull. Whoever wants to follow a minor version names it, and a decision about `latest`
+  is made at 1.0.
+- The two images that the tag is made of stay visible as `:X.Y.Z-amd64` and `:X.Y.Z-arm64`. Pull
+  the tag without a suffix.
+
+`./dqdev release plan X.Y.Z` prints the tags of a version; the workflow takes them from it.
 
 ## Versions
 
@@ -25,6 +46,40 @@ One version for the whole workspace, following [Semantic Versioning](https://sem
 
 A change of the configuration or result format also needs what [contracts](contracts.md) says.
 
+### Release candidates
+
+A version with a hyphen and a label, such as `0.1.0-rc.1`, is a prerelease: it comes before
+`0.1.0`, the version it leads up to. A release candidate (`rc.N`) is published to try a release,
+the publishing included, before the final version is. Other labels of Semantic Versioning work the
+same; build metadata (`+...`) does not, because the tag of an image cannot hold it.
+
+| | Final `X.Y.Z` | Candidate `X.Y.Z-rc.N` |
+|---|---|---|
+| Image tags | `:X.Y.Z` and `:X.Y` | `:X.Y.Z-rc.N` only |
+| GitHub release | an ordinary release | marked as a pre-release |
+| Changelog entry | `## [X.Y.Z]`, everything since the last final version | `## [X.Y.Z-rc.N]`, what is new since the last tag |
+
+The order to follow is `0.1.0-rc.1`, then `0.1.0-rc.2` and so on while fixes are needed, then
+`0.1.0`. The final version is built again, not promoted from the candidate: the program prints the
+version of `Cargo.toml` (`dqstream --version`), which has to be `0.1.0`. So that the final is what
+was tried, the pull request that releases `0.1.0` changes nothing but the version and the
+changelog: it is built from the code of the last candidate. Nothing enforces the order, and a
+patch release usually has no candidate.
+
+`prepare` takes a candidate as the version itself: `./dqdev release prepare 0.1.0-rc.1`.
+`Cargo.toml` may hold a version that is not released yet (`0.1.0` is where the project starts), so
+a candidate of it is accepted although it comes before it. `patch`, `minor` and `major` count from
+a final version; after a candidate, name the next one, `0.1.0-rc.2` or `0.1.0`. A candidate of a
+version that has a tag is refused, because it would come after its own release.
+
+### The changelog
+
+[CHANGELOG.md](../CHANGELOG.md) has an entry for every published version, candidates included,
+newest first. `prepare` writes it from the subjects of the commits since the last tag (`feat`,
+`fix`, `perf`, `refactor`, and anything marked `!`), but for a final version since the last final
+version. Someone who upgrades from a final version then reads one entry, with what the candidates
+brought. The text of the GitHub release is the entry; `./dqdev release notes X.Y.Z` prints it.
+
 ## Steps
 
 **1. Prepare**, on a branch of its own from an up to date `main`:
@@ -33,21 +88,45 @@ A change of the configuration or result format also needs what [contracts](contr
 ./dqdev release prepare minor
 ```
 
-`patch`, `minor`, `major` or the version itself. It sets the version in `Cargo.toml` and
-`Cargo.lock` and adds an entry to [CHANGELOG.md](../CHANGELOG.md) from the commit subjects since
-the last tag (`feat`, `fix`, `perf`, `refactor`, and anything marked `!`).
+`patch`, `minor`, `major` or the version itself, such as `0.1.0-rc.1`. It sets the version in
+`Cargo.toml` and `Cargo.lock` and adds an entry to [CHANGELOG.md](../CHANGELOG.md).
 
 **2. Review.** Edit the changelog entry for the people who upgrade: say what they have to do, if
-anything. Run `./dqdev all`, open a pull request named `chore: release X.Y.Z`, and merge it once CI
-is green.
+anything. Run `./dqdev all` and open a pull request named `chore: release X.Y.Z`.
 
-**3. Publish.** On GitHub, under Actions, start the **Release** workflow on `main` with the
-version. It refuses unless the version is the one in `Cargo.toml`, has a changelog entry and no
-tag, and CI passed on that commit. Then it builds, tries the image, publishes and creates the tag.
-If a build fails, nothing is published and no tag exists; fix and start it again.
+**3. Try it with a dry run.** On GitHub, under Actions, start the **Release** workflow on the
+branch of the pull request, with the version and `dry_run` left on, which is the default. It does
+everything a real run does until something would be written, and then reports what it would have
+published. Merge the pull request once the dry run and CI have passed.
 
-**4. Check.** Run the published image (`docker run --rm ghcr.io/cetingokhan/dqstream:X.Y.Z
---version`) and verify an archive:
+| | Real run | Dry run |
+|---|---|---|
+| Started on | `main` only | any branch, `main` included |
+| Version prepared, changelog entry, no tag | required | required |
+| CI passed on the commit | required | required on `main`, not elsewhere |
+| Builds both images and archives, tries the images | yes | yes |
+| Shows names, image tags, checksums and release notes | yes | yes, and keeps the archives, `SHA256SUMS` and the notes for 5 days as the artifact `release-X.Y.Z` |
+| Login to the registry, image push, attestations, tag, GitHub release | yes, after an approval | never |
+
+A dry run is how the release pull request is tried before it is merged, when CI may still be
+running, so it may start on a branch. On `main` it is held to the rules of a real run, which shows
+whether the real run would start. It needs no approval, and it can run while a real run waits for
+one. The images are in the artifacts `package-amd64` and `package-arm64` of the run, as
+`image-<arch>.tar.gz` for `docker load`; every run keeps them for 5 days.
+
+**4. Publish.** Once the pull request is merged, start **Release** on `main` with the same version
+and `dry_run` switched off. It refuses unless the version is the one in `Cargo.toml`, has a
+changelog entry and no tag, and CI passed on that commit. Then it builds, tries the images and
+shows what it will publish. A maintainer approves the environment `release`; then it pushes the
+image, writes the checksums and the attestations, and creates the tag and the GitHub release. If a
+build fails, or the approval is refused, nothing is published and no tag exists; fix and start it
+again.
+
+**5. Check.** Run the published image and verify the archive and the image:
+
+```bash
+docker run --rm ghcr.io/cetingokhan/dqstream:X.Y.Z --version
+```
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
@@ -56,6 +135,13 @@ sha256sum --check --ignore-missing SHA256SUMS
 ```bash
 gh attestation verify dqstream-X.Y.Z-linux-amd64.tar.gz --repo cetingokhan/dqstream
 ```
+
+```bash
+gh attestation verify oci://ghcr.io/cetingokhan/dqstream:X.Y.Z --repo cetingokhan/dqstream
+```
+
+For a candidate, also check that the GitHub release is marked as a pre-release and that `:X.Y`
+has not moved.
 
 ## Base images
 
@@ -85,11 +171,31 @@ the Dependabot pull request, or change it by hand) and release a patch.
 
 ## When a release is bad
 
-Releases are not replaced: a tag and an image that someone may have pulled stay as they are. Mark
-the GitHub release as a pre-release, say what is wrong in its notes, and release a patch.
+A published version stays as it was published. Its tag, its image and its archives are never
+replaced, moved or deleted, because someone may have pulled, pinned or verified them, and the
+workflow refuses a version whose tag or image `:X.Y.Z` exists already. So:
+
+- Edit the GitHub release and tick *pre-release*, so that it is not offered as the latest, say what
+  is wrong in its notes, and release a patch.
+- A vulnerability in the base image (`debian:trixie-slim`) is fixed the same way: by a patch
+  release, built on the current base. The image of the old version is not rebuilt.
+- A run that failed after it pushed the image leaves that version spent: no tag, no GitHub release,
+  and no way to publish it again. Fix the cause and release the next version, a candidate or a
+  patch.
 
 ## Once, before the first release
 
-- [ ] Check that the name is free where it will be published, and record the result.
-- [ ] In the repository settings, create the environment `release` and require an approval.
-- [ ] After the first publish, make the `dqstream` package public in the package settings.
+- [ ] Check that the name is free where it will be published (`ghcr.io/cetingokhan/dqstream`, and
+  the GitHub repository), and record the result in
+  [#42](https://github.com/cetingokhan/dqstream/issues/42).
+- [ ] In the repository settings, create the environment `release`, require an approval by a
+  reviewer, and allow deployments from `main` only. A dry run does not use the environment.
+- [ ] Protect the tags `v*` with a ruleset that blocks updating and deleting them, so that a
+  published tag cannot be moved. Creating must stay allowed: the workflow creates the tags.
+- [ ] Try the workflow with a dry run on the branch of the release pull request of `0.1.0-rc.1`.
+- [ ] Publish `0.1.0-rc.1` for real. It is the first run of the steps that write (login, push,
+  attestations, release), so check the result as in step 5. If something fails, fix it and release
+  `0.1.0-rc.2`.
+- [ ] After the first publish, make the `dqstream` package public in the package settings, and
+  check that the image can be pulled without logging in. It is created private.
+- [ ] Release `0.1.0`, built from the code of the last candidate.
