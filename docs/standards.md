@@ -39,6 +39,7 @@ Changing this rule needs an issue and the agreement of the maintainers first.
 | Public functions returning `Result` document their errors | CI (`clippy`) |
 | Errors are typed; a failure says which pipeline, topic or field | review |
 | Borrow instead of copying; no allocation per message without a measured reason | review |
+| No needless copies, allocations or hash lookups, and no large futures or stack frames | CI (`clippy`: `redundant_clone`, `needless_collect`, `format_push_string`, `set_contains_or_insert`, `iter_with_drain`, `rc_buffer`, `large_futures`, `large_stack_frames`) |
 | Queues and buffers are bounded | review |
 | The core stays free of broker and async dependencies | review |
 | Anything specific to one external system lives in a provider; the core never depends on a provider ([design](design/providers.md)) | review |
