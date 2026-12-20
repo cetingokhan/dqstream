@@ -23,6 +23,12 @@ use crate::{
 /// Most records taken from the source before results are published.
 const MAX_BATCH: usize = 10_000;
 
+/// Least time between two commits of positions, because a commit is a request to the broker and
+/// two file syncs of the state. A restart or a rebalance reads again what was published since the
+/// last commit: about this much of the stream. A commit that is due waits until the source hands
+/// back, so on a quiet one up to the length of a poll (5 s for Kafka), and longer while it fails.
+const COMMIT_EVERY: Duration = Duration::from_millis(500);
+
 /// Waits between attempts to read or publish: doubling from the first to the second.
 const RETRY: (Duration, Duration) = (Duration::from_millis(500), Duration::from_secs(30));
 
@@ -53,6 +59,10 @@ pub struct PipelineRunner {
     state: Option<Box<dyn StateStore>>,
     /// The optional sinks and notifiers while the pipeline runs.
     fed: Option<Extras>,
+    /// Positions whose results are published and that wait to be committed, by lane.
+    pending: BTreeMap<u32, u128>,
+    /// When positions were last committed; `None` until then.
+    committed_at: Option<Instant>,
 }
 
 impl std::fmt::Debug for PipelineRunner {
@@ -94,6 +104,8 @@ impl PipelineRunner {
             reporter,
             state: None,
             fed: None,
+            pending: BTreeMap::new(),
+            committed_at: None,
         }
     }
 
@@ -226,53 +238,84 @@ impl PipelineRunner {
             }
         }
         // A window may have been completed by the poll that was interrupted.
-        self.deliver().await
+        self.deliver().await?;
+        self.commit(true).await
     }
 
-    /// Publishes the completed windows, saves the state and only then commits their positions.
+    /// Publishes the completed windows, and commits the positions of what is published once
+    /// [`COMMIT_EVERY`] has passed since the last commit.
     async fn deliver(&mut self) -> Result<(), Error> {
         let windows = self.processor.take_closed();
-        if windows.is_empty() {
+        if !windows.is_empty() {
+            let mut positions = BTreeMap::new();
+            let mut results = Vec::new();
+            for ClosedWindow {
+                lane,
+                last_position,
+                record_count,
+                results: window_results,
+            } in windows
+            {
+                debug!(
+                    pipeline = %self.name,
+                    lane,
+                    records = record_count,
+                    last_position = %last_position,
+                    results = window_results.len(),
+                    "Window complete"
+                );
+                positions.insert(lane, last_position);
+                results.extend(window_results);
+            }
+            if !results.is_empty() && !self.publish(results, &mut positions).await? {
+                return Ok(());
+            }
+            self.pending.extend(positions);
+        }
+        self.commit(false).await
+    }
+
+    /// Saves the state and then commits the published positions, if `now` is asked for or the
+    /// time has come. The results are stored before this, so a failure only means they are read
+    /// again.
+    ///
+    /// # Arguments
+    ///
+    /// * `now` - commit even if the last commit was not long ago, as at the end.
+    async fn commit(&mut self, now: bool) -> Result<(), Error> {
+        for lane in self.processor.take_revoked() {
+            self.pending.remove(&lane);
+        }
+        let due = now
+            || self
+                .committed_at
+                .is_none_or(|at| at.elapsed() >= COMMIT_EVERY);
+        if self.pending.is_empty() || !due {
             return Ok(());
         }
-        let mut positions = BTreeMap::new();
-        let mut results = Vec::new();
-        for ClosedWindow {
-            lane,
-            last_position,
-            record_count,
-            results: window_results,
-        } in windows
-        {
-            debug!(
-                pipeline = %self.name,
-                lane,
-                records = record_count,
-                last_position = %last_position,
-                results = window_results.len(),
-                "Window complete"
-            );
-            positions.insert(lane, last_position);
-            results.extend(window_results);
-        }
-
-        // Taken now, so that it matches the results.
-        let snapshot = self.state.is_some().then(|| {
-            Snapshot::new(
+        if let Some(state) = &mut self.state {
+            let snapshot = Snapshot::new(
                 self.name.clone(),
                 self.source.stream(),
                 self.processor.alert_counters(),
+            );
+            let saved = save(
+                &self.name,
+                state.as_mut(),
+                &self.cancel_token,
+                &mut self.reporter,
+                &snapshot,
             )
-        });
-        if !results.is_empty() && !self.publish(results, snapshot, &mut positions).await? {
-            return Ok(());
+            .await?;
+            if !saved {
+                return Ok(());
+            }
         }
-        if positions.is_empty() {
-            return Ok(());
-        }
-        let positions: Vec<(u32, u128)> = positions.into_iter().collect();
+        let positions: Vec<(u32, u128)> = self.pending.iter().map(|(l, p)| (*l, *p)).collect();
         match self.source.commit(&positions).await {
             Ok(()) => {
+                self.pending.clear();
+                self.committed_at = Some(Instant::now());
                 for (lane, position) in positions {
                     self.processor.committed(lane, position);
                 }
@@ -286,8 +329,7 @@ impl PipelineRunner {
         Ok(())
     }
 
-    /// Tries until the results are stored, and then the state. Returns `false` if cancelled
-    /// first.
+    /// Tries until the results are stored. Returns `false` if cancelled first.
     ///
     /// Nothing is read meanwhile, so memory stays as it is; a source that is kept waiting is
     /// told to stand by. A lane that is taken away meanwhile loses its windows: once the source
@@ -296,12 +338,10 @@ impl PipelineRunner {
     /// # Arguments
     ///
     /// * `results` - the results of the completed windows.
-    /// * `snapshot` - the state after those windows, if it is kept.
     /// * `positions` - what to commit after them, by lane.
     async fn publish(
         &mut self,
         results: Vec<CheckResult>,
-        snapshot: Option<Snapshot>,
         positions: &mut BTreeMap<u32, u128>,
     ) -> Result<bool, Error> {
         let started = Instant::now();
@@ -313,7 +353,6 @@ impl PipelineRunner {
             outputs,
             cancel_token,
             reporter,
-            state,
             ..
         } = self;
         let mut note = |lanes: &[u32]| {
@@ -326,21 +365,8 @@ impl PipelineRunner {
             tokio::time::sleep(STAND_BY_AFTER).await;
             source.stand_by(&mut note).await
         };
-        let storing = async {
-            let Some(stored) =
-                store(name, outputs, cancel_token, reporter, results, &revoked).await?
-            else {
-                return Ok(None);
-            };
-            match (state, &snapshot) {
-                (Some(state), Some(snapshot)) => {
-                    let saved =
-                        save(name, state.as_mut(), cancel_token, reporter, snapshot).await?;
-                    Ok(saved.then_some(stored))
-                }
-                _ => Ok(Some(stored)),
-            }
-        };
+        let storing =
+            async { store(name, outputs, cancel_token, reporter, results, &revoked).await };
         let stored = tokio::select! {
             biased;
             stored = storing => stored,
@@ -762,6 +788,114 @@ mod tests {
 
         assert!(outcome.is_ok(), "{outcome:?}");
         assert_eq!(calls, ["published", "commit 3 9"]);
+    }
+
+    /// Hands over one record in lane 3 for each poll of `script`: `Some(position)` is a record,
+    /// `None` takes the lane away. Ends the run after the script.
+    struct Stepped {
+        script: Vec<Option<u128>>,
+        calls: Calls,
+        stop: CancellationToken,
+    }
+
+    impl Source for Stepped {
+        fn stream(&self) -> &'static str {
+            "s"
+        }
+
+        fn poll<'a>(
+            &'a mut self,
+            _: usize,
+            handler: &'a mut dyn RecordHandler,
+        ) -> BoxFuture<'a, Result<usize, Error>> {
+            Box::pin(async move {
+                if self.script.is_empty() {
+                    self.stop.cancel();
+                    return Ok(0);
+                }
+                match self.script.remove(0) {
+                    Some(position) => handler.record(Record {
+                        lane: 3,
+                        position,
+                        timestamp_ms: None,
+                        payload: b"{}",
+                    }),
+                    None => handler.revoked(&[3]),
+                }
+                Ok(1)
+            })
+        }
+
+        fn commit<'a>(
+            &'a mut self,
+            positions: &'a [(u32, u128)],
+        ) -> BoxFuture<'a, Result<(), Error>> {
+            for (lane, position) in positions {
+                note(&self.calls, format!("commit {lane} {position}"));
+            }
+            Box::pin(async { Ok(()) })
+        }
+
+        fn stand_by<'a>(
+            &'a mut self,
+            _: &'a mut (dyn FnMut(&[u32]) + Send),
+        ) -> BoxFuture<'a, Error> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    /// Runs the script through windows of one record.
+    async fn step(script: Vec<Option<u128>>) -> Vec<String> {
+        let calls = Calls::default();
+        let stop = CancellationToken::new();
+        let targets = vec![TargetSpec {
+            field: "a".into(),
+            path: "$.a".into(),
+            checks: vec![counting::spec()],
+        }];
+        let limits = WindowLimits {
+            records: Some(1),
+            ..WindowLimits::default()
+        };
+        let output = Flaky {
+            errors: Vec::new(),
+            calls: Arc::clone(&calls),
+        };
+        let mut runner = PipelineRunner::new(
+            "p".into(),
+            Box::new(Stepped {
+                script,
+                calls: Arc::clone(&calls),
+                stop: stop.clone(),
+            }),
+            only(output),
+            Processor::new("p", "s", limits, targets).expect("a valid configuration"),
+            stop,
+        );
+        runner.run().await.expect("a clean end");
+        calls.lock().expect("no poisoned lock").clone()
+    }
+
+    #[tokio::test]
+    async fn commits_the_windows_of_a_short_time_together() {
+        let calls = step(vec![Some(0), Some(1), Some(2), Some(3)]).await;
+        assert_eq!(
+            calls,
+            [
+                "published",
+                "commit 3 0",
+                "published",
+                "published",
+                "published",
+                "commit 3 3"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn does_not_commit_a_lane_that_was_taken_away_while_it_waited() {
+        let calls = step(vec![Some(0), Some(1), None]).await;
+        assert_eq!(calls, ["published", "commit 3 0", "published"]);
     }
 
     #[tokio::test]
