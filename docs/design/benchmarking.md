@@ -1,11 +1,11 @@
 # Design: benchmarking
 
-Status: 2026-12-19. The driver, the scenarios up to `scaling`, `core` and the `--checks` option are
-implemented. Every scenario but `scaling` was published on 2026-12-19, with `null_ratio` alone and
-with four checks on each field (`dense` with four checks only). **Not yet:** direct mode,
-`replay`, injected errors, adapters for other tools and, with their features, the join, sliding
-window and cluster experiments. How to run the benchmarks, and what they measured, is in
-[benchmarks](../benchmarks.md).
+Status: 2026-12-20. The driver, the scenarios up to `scaling`, `core`, the `--checks` option and
+the `--max-rss-mib` limit are implemented, and CI runs `smoke` with that limit. Every scenario but
+`scaling` was published on 2026-12-19, with `null_ratio` alone and with four checks on each field
+(`dense` with four checks only). **Not yet:** direct mode, `replay`, injected errors, adapters for
+other tools and, with their features, the join, sliding window and cluster experiments. How to run
+the benchmarks, and what they measured, is in [benchmarks](../benchmarks.md).
 
 ## Goal
 
@@ -253,11 +253,26 @@ differ.
 | Processing-time latency in direct mode | Not done |
 | Sustains the reference load of 100,000 records/s | See [benchmarks](../benchmarks.md) |
 | Peak memory under 100 MB at the reference load | See [benchmarks](../benchmarks.md) |
-| `smoke` in CI fails on a wrong result or more memory | Not done (M2) |
+| `smoke` in CI fails on a wrong result or more memory | Done, [below](#the-smoke-gate-in-ci) |
 | Join, sliding window and cluster experiments | After v0.1 |
 
 Latency has no numeric target until it has been measured once. CI judges correctness and memory
 only; shared runners are too noisy for rates and latency.
+
+### The smoke gate in CI
+
+The `integration tests` job runs `smoke` after the integration tests, and fails if
+
+- a result is wrong or a window's result is missing. Every window is checked, as in any run. If
+  the engine falls more than 10 s behind (about 100,000 records waiting) the run is given up and
+  fails too, because windows were left unchecked;
+- `dqstream` reaches more resident memory than `--max-rss-mib` allows, counting the peak of the
+  run (`VmHWM`).
+
+Nothing else fails it: rate, latency and CPU are only reported. The limit is set once, in
+[ci.yml](../../.github/workflows/ci.yml), and the reason for its value is in
+[decisions](../decisions.md). The report is kept for five days as the `smoke-report` artifact of
+the run. How to repeat it is in the [development guide](../development.md#the-smoke-benchmark-in-ci).
 
 ## Order of work
 

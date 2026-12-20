@@ -53,6 +53,7 @@ Changing this rule needs an issue and the agreement of the maintainers first.
 | Tests that need Kafka are `#[ignore]`d with the reason, and run by `./dqdev it` | CI (`it`) |
 | Tests wait for a condition with a deadline, never a fixed sleep | review |
 | Claims about speed or memory come with a benchmark | review |
+| The `smoke` benchmark has right results, and `dqstream` stays under the memory limit set in [ci.yml](../.github/workflows/ci.yml) | CI (`bench`, in the integration job) |
 
 ## Documentation
 
