@@ -13,6 +13,7 @@ mod records;
 mod run;
 mod scenario;
 mod schedule;
+mod shapes;
 mod stats;
 
 use std::{

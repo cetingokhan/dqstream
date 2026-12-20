@@ -321,7 +321,10 @@ scenario; it takes hours.
 ```
 
 The checks on each field are `null_ratio` unless `--checks` says otherwise. `core` measures
-`null_ratio` alone, then with each other check added, then with all of them; the end to end
+`null_ratio` alone, then with each other check added, then with all of them, on the reference
+record. It then repeats `null_ratio` alone and all checks on records that are slower to read:
+about 100 small numeric fields, unread nested objects, escaped strings, non-ASCII text and unique
+values, with the lane changing every 500 records instead of every record. The end to end
 scenarios take `--checks all` (or one check) to put the others on every field they read:
 
 ```bash
