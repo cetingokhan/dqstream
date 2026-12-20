@@ -7,14 +7,21 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-# The test kit that every provider's sources and outputs have to pass. Off by default, so that it
-# is not part of a normal build; providers switch it on in their `[dev-dependencies]`.
-conformance = []
+# The test kit that every provider's sources, outputs and checks have to pass. Off by default, so
+# that it is not part of a normal build; providers switch it on in their `[dev-dependencies]`.
+# It brings `stats_alloc`, which counts allocations for the allocation test.
+conformance = ["dep:stats_alloc"]
 
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+stats_alloc = { workspace = true, optional = true }
 thiserror = { workspace = true }
+
+# The test of the kit's allocation test, which needs the kit.
+[[test]]
+name = "allocation"
+required-features = ["conformance"]
 
 [lints]
 workspace = true

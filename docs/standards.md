@@ -38,7 +38,7 @@ Changing this rule needs an issue and the agreement of the maintainers first.
 | No `unwrap` in library or binary code; return an error with context | CI (`clippy::unwrap_used`) |
 | Public functions returning `Result` document their errors | CI (`clippy`) |
 | Errors are typed; a failure says which pipeline, topic or field | review |
-| Borrow instead of copying; no allocation per message without a measured reason | review |
+| Borrow instead of copying; no allocation per message without a measured reason | review, and CI (`test`) where there is an [allocation test](development.md#allocation-tests): the processor and the built-in checks |
 | No needless copies, allocations or hash lookups, and no large futures or stack frames | CI (`clippy`: `redundant_clone`, `needless_collect`, `format_push_string`, `set_contains_or_insert`, `iter_with_drain`, `rc_buffer`, `large_futures`, `large_stack_frames`) |
 | Queues and buffers are bounded | review |
 | The core stays free of broker and async dependencies | review |
@@ -52,6 +52,7 @@ Changing this rule needs an issue and the agreement of the maintainers first.
 | `cargo test` needs no external service | CI (`test`) |
 | Tests that need Kafka are `#[ignore]`d with the reason, and run by `./dqdev it` | CI (`it`) |
 | Tests wait for a condition with a deadline, never a fixed sleep | review |
+| A check has an allocation test: nothing is allocated for each record, or the test lists the exception with its measure and reason | the test: CI (`test`); that a new check has one: review |
 | Claims about speed or memory come with a benchmark | review |
 | The `smoke` benchmark has right results, and `dqstream` stays under the memory limit set in [ci.yml](../.github/workflows/ci.yml) | CI (`bench`, in the integration job) |
 

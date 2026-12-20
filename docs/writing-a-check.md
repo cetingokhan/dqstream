@@ -66,9 +66,9 @@ is allowed. The engine adds the field and check name, and does not start.
 **4. Keep a summary, never the records.** Counters, a minimum, a fixed histogram. Anything that
 grows with the number of distinct values needs a limit.
 
-**5. `observe` runs for every record.** No allocation, no I/O, no logging of values. If the rule
-can be judged on one record, return `RecordVerdict::Violation` for those that break it, and
-`Pass` otherwise.
+**5. `observe` runs for every record.** No allocation (a [test](#the-allocation-test) checks it), no
+I/O, no logging of values. If the rule can be judged on one record, return
+`RecordVerdict::Violation` for those that break it, and `Pass` otherwise.
 
 **6. `finish` decides and resets.** Take your counters (`std::mem::take`), so the next window
 starts empty.
@@ -95,7 +95,8 @@ registry.add_check("empty_ratio", |settings| {
 
 **8. Test it**: passing at the limit, failing above it, an empty window, a second window after the
 first, refused settings and, if it judges records, which ones it reports. `Observation::new`
-builds what the engine would give it.
+builds what the engine would give it. Then add the [allocation test](#the-allocation-test), which
+shows that `observe` allocates nothing for each record.
 
 ```bash
 ./dqdev test -- empty_ratio
@@ -112,6 +113,90 @@ targets:
       - kind: empty_ratio
         config: { max_empty_ratio: 0.2 }
 ```
+
+## The allocation test
+
+Step 5 is tested, not left to review. `check_does_not_allocate_per_record`, in the
+[conformance kit](#the-conformance-kit), gives your check windows of 1,000 records and then of
+4,000, and counts the allocations of each. The counts have to be equal: what a window costs, such
+as the message that `finish` builds, is the same for both, and a record that costs an allocation
+shows as the difference. The first window of each size is not counted, so that what a check keeps
+between windows, such as the room of a set or the cache of a regular expression, is not held
+against it.
+
+The test is a file of its own, `tests/allocation.rs`, with one test in it. The counters are those
+of the whole process, and the tests of a file run in parallel, so a second test would add its
+allocations to the count. The file installs the counting allocator, which needs
+[`stats_alloc`](https://docs.rs/stats_alloc) among your dev-dependencies, next to the kit; the kit
+does not re-export it. The static is a reference to one that `stats_alloc` provides, so that your
+crate needs no `unsafe`.
+
+```toml
+[dev-dependencies]
+dqstream_sdk = { workspace = true, features = ["conformance"] }
+stats_alloc = { workspace = true }
+```
+
+Describe the check, and the field of the records of a healthy stream, in a fixture:
+
+```rust,ignore
+use std::alloc::System;
+
+use dqstream_sdk::{
+    Check, Error, Value,
+    conformance::{CheckFixture, check_does_not_allocate_per_record},
+};
+use stats_alloc::{INSTRUMENTED_SYSTEM, StatsAlloc};
+
+#[global_allocator]
+static GLOBAL: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
+
+/// The comment of each record, for the most records that the kit asks for: 4,000.
+struct Comments(Vec<String>);
+
+impl CheckFixture for Comments {
+    /// A new check, as the engine builds one for each lane.
+    fn check(&self) -> Result<Box<dyn Check>, Error> {
+        let settings = EmptyRatioSettings { max_empty_ratio: 0.2 };
+        Ok(Box::new(EmptyRatio::new(&settings)?))
+    }
+
+    /// The fields of the first `count` records, lent to the check.
+    fn values(&self, count: usize) -> Vec<Value<'_>> {
+        self.0[..count].iter().map(|text| Value::Text(text)).collect()
+    }
+}
+
+// The only test of this file.
+#[test]
+fn observe_does_not_allocate_per_record() {
+    // One comment in 20 is empty: that breaks the rule, and the window is still within its limit.
+    let comments = (0..4_000)
+        .map(|n| if n % 20 == 0 { String::new() } else { format!("comment {n}") })
+        .collect();
+    check_does_not_allocate_per_record(GLOBAL, &Comments(comments));
+}
+```
+
+- **Give the values of a healthy stream.** Every window has to pass, and the kit fails if one does
+  not, so that a check which is given nothing it works with cannot pass for doing nothing. Mix the
+  kinds of value as real records do, with some missing or null, and for a check that remembers
+  values, give values that are all different: that is the most it has to remember.
+- **An exception is written down, with its reason.** If a check has to allocate for each record,
+  override `CheckFixture::allocations_per_record` with the number you measured, and say why in its
+  doc comment. The number is exact: the test also fails when the check gets better, so that the
+  exception is lowered or removed and not forgotten.
+- **When it fails**, the message gives both counts and what a record costs. Look in `observe` for
+  `format!`, `to_string`, `clone`, `collect`, a `Vec`, a `HashSet` or a `Box` that is made for each
+  record. Allocate in `finish`, or keep the buffer in the check and `clear` it.
+- **The processor has one too**, in `core/processor/tests/allocation.rs`. It uses
+  `windows_do_not_allocate_per_record`, which takes any code that handles the records of a window,
+  and lists the kinds of record for which the JSON reader allocates, each with its measure and
+  reason. Every built-in check has a test in `providers/standard/tests/allocation.rs`.
+
+Run it with the other tests, alone with `./dqdev test -- allocation`, or with
+`cargo test -p <crate> --test allocation`. It counts in a debug build, as CI does: an optimizer may
+remove an allocation that nothing uses.
 
 ## A provider of your own
 
@@ -171,8 +256,8 @@ itself, and not in what a provider logs or returns once it is running.
 
 ### The conformance kit
 
-Every source and output has to pass the kit in `dqstream_sdk::conformance`. It checks what the
-engine relies on:
+Every source and output has to pass the kit in `dqstream_sdk::conformance`, and every check its
+[allocation test](#the-allocation-test). The kit checks what the engine relies on:
 
 | Part | The kit checks |
 |---|---|
@@ -181,6 +266,7 @@ engine relies on:
 | Source | `commit` of an empty slice succeeds and does nothing, and the same positions can be committed twice |
 | Output | `publish` returns `Ok` only when the results can be read back, and it takes an empty slice and the same results twice |
 | Both | a source or output that cannot work reports the kind of error you say it must: `Error::Config`, `Error::Transient` or `Error::Permanent` |
+| Check | windows of 1,000 and of 4,000 records make as many allocations, so that `observe` allocates nothing for each record |
 
 The kit is behind the cargo feature `conformance`, so that it is not in a normal build. Switch it
 on for your tests only:
@@ -242,6 +328,8 @@ receives a setting of that name.
 - [ ] `./dqdev all` passes
 - [ ] The behavior has tests, and a source or output passes the
   [conformance kit](#the-conformance-kit)
+- [ ] A check has the [allocation test](#the-allocation-test), with its exceptions, if any,
+  written down and explained
 - [ ] The code has [doc comments](standards.md#doc-comments), with each parameter under
   `# Arguments`
 - [ ] The `kind` has a section in the provider's `docs/index.md`, like those of the

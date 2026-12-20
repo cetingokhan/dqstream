@@ -1,10 +1,10 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
-//! The test kit that every source and output has to pass.
+//! The test kit that every source, output and check has to pass.
 //!
-//! A provider describes its source or output in a small fixture, and calls the checks from its
-//! own tests. The kit adds nothing to a normal build: it is behind the cargo feature
+//! A provider describes its source, output or check in a small fixture, and calls the checks from
+//! its own tests. The kit adds nothing to a normal build: it is behind the cargo feature
 //! `conformance`, which a provider switches on in its `[dev-dependencies]`. It needs no async
 //! runtime of its own: the checks are `async` functions that the test drives, and they wait
 //! with deadlines around [`Source::poll`], never with fixed sleeps. A failed check panics, as
@@ -30,6 +30,12 @@
 //! * report a failure as the kind of [`Error`] its documentation promises
 //!   ([`output_reports_errors_by_class`]).
 //!
+//! What a check has to do:
+//!
+//! * allocate nothing for each record: windows of 1,000 and of 4,000 records make as many
+//!   allocations in all ([`check_does_not_allocate_per_record`]). The same test serves the
+//!   engine's own path from record to window ([`windows_do_not_allocate_per_record`]).
+//!
 //! ```ignore
 //! struct Fixture { /* the stream, and a way to open a source on it */ }
 //!
@@ -43,16 +49,46 @@
 //!     conformance::check_source(Fixture::new).await;
 //! }
 //! ```
+//!
+//! # The allocation test
+//!
+//! It counts allocations with the [`stats_alloc`](https://docs.rs/stats_alloc) crate, which only
+//! this feature brings in, and which this module does not re-export. A library cannot choose the
+//! allocator of a program, so the test crate installs the counting one, with `stats_alloc` among
+//! its own `[dev-dependencies]`, and hands it to the kit. `INSTRUMENTED_SYSTEM` is a static that
+//! needs no `unsafe` to use, so the crate can stay under `unsafe_code = "forbid"`:
+//!
+//! ```ignore
+//! use std::alloc::System;
+//! use stats_alloc::{INSTRUMENTED_SYSTEM, StatsAlloc};
+//!
+//! #[global_allocator]
+//! static GLOBAL: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
+//!
+//! // One test only in this file: the counters are those of the whole process, so a test that
+//! // runs at the same time would add its own allocations to the count.
+//! #[test]
+//! fn observe_does_not_allocate_per_record() {
+//!     conformance::check_does_not_allocate_per_record(GLOBAL, &Fixture);
+//! }
+//! ```
+//!
+//! The file is a test of its own (`tests/allocation.rs`), because a test binary has one global
+//! allocator and its tests run in parallel threads. The kit fails if the allocator it is given
+//! is not the one that counts.
 
 use std::{
+    alloc::System,
     collections::BTreeMap,
     fmt,
     time::{Duration, Instant},
 };
 
+use stats_alloc::{Region, StatsAlloc};
+
 use crate::{
-    BoxFuture, CheckId, CheckResult, CloseReason, Error, Output, RESULT_SCHEMA_VERSION, Record,
-    RecordHandler, Records, Severity, Source, Status, Window,
+    BoxFuture, Check, CheckId, CheckResult, CloseReason, Error, Observation, Output,
+    RESULT_SCHEMA_VERSION, Record, RecordHandler, Records, Severity, Source, Status, Value, Window,
 };
 
 /// How long a check waits for something that has to happen, such as the records of a stream to
@@ -61,6 +97,15 @@ const WAIT: Duration = Duration::from_secs(60);
 
 /// How many records the kit asks for in one poll; small, so that a stream takes several polls.
 const BATCH: usize = 3;
+
+/// How many records a window of the smaller size has in the allocation test.
+const SMALL_WINDOW: usize = 1_000;
+
+/// How many records a window of the larger size has in the allocation test.
+const LARGE_WINDOW: usize = 4_000;
+
+/// How many windows of each size the allocation test counts, after the one that warms up.
+const COUNTED_WINDOWS: usize = 5;
 
 /// The records of a stream: for each lane, the positions of its records, oldest first.
 type Lanes = Vec<(u32, Vec<u128>)>;
@@ -605,6 +650,224 @@ pub async fn check_output<F: OutputFixture>(new_fixture: impl Fn() -> F) {
     output_stores_what_it_publishes(&new_fixture()).await;
     output_accepts_nothing_and_repeats(&new_fixture()).await;
     output_reports_errors_by_class(&new_fixture()).await;
+}
+
+/// A check, and the values of a stream to give it, for [`check_does_not_allocate_per_record`].
+pub trait CheckFixture {
+    /// Builds a new instance of the check, as the engine builds one for each lane.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`Error`] if the check cannot be built.
+    fn check(&self) -> Result<Box<dyn Check>, Error>;
+
+    /// The configured field of `count` records, as the engine lends it to the check.
+    ///
+    /// Give what a healthy stream holds, so that every window passes: the kinds of value that
+    /// real records have, a few of them missing or null, and, for a check that remembers values,
+    /// values that are all different, which is the most it has to remember. A window that does
+    /// not pass fails the test, because a check that is given nothing it works with does
+    /// little, and proves nothing.
+    ///
+    /// # Arguments
+    ///
+    /// * `count` - how many records; the kit asks for 1,000 and for 4,000.
+    fn values(&self, count: usize) -> Vec<Value<'_>>;
+
+    /// How many allocations the check makes for each record, if it cannot do without; 0, the
+    /// default, for none.
+    ///
+    /// A number above 0 is an exception to the rule that a record costs no allocation. Write the
+    /// reason and the measure in the doc comment of the override. The number is exact: a check
+    /// that comes to allocate less or more than it says fails the test, so that an improvement
+    /// is not missed.
+    fn allocations_per_record(&self) -> usize {
+        0
+    }
+}
+
+/// A check allocates nothing for each record: windows of 1,000 and of 4,000 records make as
+/// many allocations in all, once a first window has warmed the check up.
+///
+/// What a window costs, such as the message of `finish`, is the same for both sizes, and so does
+/// not count; what a record costs shows as the difference. The first window of each size is not
+/// counted, because a check makes what it keeps between windows then, such as the cache of a
+/// regular expression or the room of a set. Then five more windows of each size are counted.
+///
+/// The counters are those of the whole process, so the file of the test has this one test only,
+/// and installs `allocator` as the global allocator ([the module](self) shows how).
+///
+/// # Arguments
+///
+/// * `allocator` - the counting allocator that the test crate installed as the global one.
+/// * `fixture` - the check, and the values to give it.
+///
+/// # Panics
+///
+/// Panics if the allocator does not count, the check cannot be built, a window does not pass, or
+/// the larger windows make more allocations than the smaller ones, by more than the fixture
+/// allows for each additional record.
+#[track_caller]
+pub fn check_does_not_allocate_per_record<F: CheckFixture>(
+    allocator: &StatsAlloc<System>,
+    fixture: &F,
+) {
+    let what = std::any::type_name::<F>();
+    assert_allocations_do_not_grow(
+        allocator,
+        what,
+        fixture.allocations_per_record(),
+        |records| {
+            let mut check = fixture
+                .check()
+                .unwrap_or_else(|error| panic!("{what}: cannot build the check: {error}"));
+            let values = fixture.values(records);
+            assert_eq!(
+                values.len(),
+                records,
+                "{what}: the fixture gave {} values for {records} records",
+                values.len()
+            );
+            move || {
+                for (position, value) in (0..).zip(&values) {
+                    check.observe(Observation::new(position, *value));
+                }
+                let outcome = check.finish();
+                assert_eq!(
+                    outcome.status,
+                    Status::Passed,
+                    "{what}: a window of {records} records did not pass ({}); the values are \
+                     not those of a healthy stream",
+                    outcome.message
+                );
+            }
+        },
+    );
+}
+
+/// Handling the records of a window allocates nothing for each record: windows of 1,000 and of
+/// 4,000 records make as many allocations in all, once a first window has warmed the code up.
+///
+/// This is the test of [`check_does_not_allocate_per_record`] for anything that takes records
+/// and completes windows, such as the processor of the engine. It counts as that test does.
+///
+/// # Arguments
+///
+/// * `allocator` - the counting allocator that the test crate installed as the global one.
+/// * `what` - what is tested, for the message.
+/// * `allowed_per_record` - how many allocations a record costs, if it cannot do without; 0 for
+///   none. It is an exception to the rule, so explain it where the test names it. The number is
+///   exact: handling that comes to allocate less or more than it says fails the test.
+/// * `prepare` - gets the number of records of a window, and returns what handles one whole
+///   window of that many records, and completes it. It is called once for each size, outside
+///   the count, and its result once to warm up and then for each window that is counted. Make
+///   what a window needs in `prepare`, so that it costs nothing in the count: the records, the
+///   code that handles them, and their positions, which go on growing from one window to the
+///   next.
+///
+/// # Panics
+///
+/// Panics if the allocator does not count, or the larger windows make more allocations than the
+/// smaller ones, by more than `allowed_per_record` for each additional record.
+#[track_caller]
+pub fn windows_do_not_allocate_per_record<W: FnMut()>(
+    allocator: &StatsAlloc<System>,
+    what: &str,
+    allowed_per_record: usize,
+    prepare: impl Fn(usize) -> W,
+) {
+    assert_allocations_do_not_grow(allocator, what, allowed_per_record, prepare);
+}
+
+/// Counts the allocations of windows of two sizes, and fails if the larger ones make more than
+/// `allowed_per_record` for each additional record.
+///
+/// # Arguments
+///
+/// * `allocator` - the counting allocator that the test crate installed as the global one.
+/// * `what` - what is tested, for the message.
+/// * `allowed_per_record` - how many allocations a record costs.
+/// * `prepare` - makes what handles one window of the given number of records.
+#[track_caller]
+fn assert_allocations_do_not_grow<W: FnMut()>(
+    allocator: &StatsAlloc<System>,
+    what: &str,
+    allowed_per_record: usize,
+    prepare: impl Fn(usize) -> W,
+) {
+    assert!(
+        counts(allocator),
+        "{what}: the allocator given to the kit does not count. Install it in the test crate \
+         with `#[global_allocator] static GLOBAL: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;` \
+         and pass `GLOBAL`"
+    );
+    let small = allocations_of_windows(allocator, SMALL_WINDOW, &prepare);
+    let large = allocations_of_windows(allocator, LARGE_WINDOW, &prepare);
+    let additional = COUNTED_WINDOWS * (LARGE_WINDOW - SMALL_WINDOW);
+    let expected = small + allowed_per_record * additional;
+    if large != expected {
+        let rate = change_per_record(small, large, additional);
+        let advice = if allowed_per_record > 0 && large < expected {
+            "That is less than the allowance says: if the code was improved, lower the allowance"
+        } else {
+            "Allocate when a window ends, in `finish`, or reuse memory that is kept between \
+             windows, and not for each record"
+        };
+        panic!(
+            "{what}: {COUNTED_WINDOWS} windows of {SMALL_WINDOW} records made {small} allocations \
+             (reallocations included) and {COUNTED_WINDOWS} windows of {LARGE_WINDOW} records made \
+             {large}, that is {rate} for each of the {additional} records more; the allowance is \
+             {allowed_per_record}. {advice}"
+        );
+    }
+}
+
+/// Whether the allocator counts, which it does only if it is the global allocator of the program.
+///
+/// # Arguments
+///
+/// * `allocator` - what the test was given.
+fn counts(allocator: &StatsAlloc<System>) -> bool {
+    let region = Region::new(allocator);
+    drop(std::hint::black_box(Vec::<u8>::with_capacity(1)));
+    region.change().allocations > 0
+}
+
+/// How many times the allocator was asked for memory while the windows of `records` records were
+/// handled, not counting the first one.
+///
+/// # Arguments
+///
+/// * `allocator` - counts the allocations.
+/// * `records` - how many records a window has.
+/// * `prepare` - makes what handles one window of that many records.
+fn allocations_of_windows<W: FnMut()>(
+    allocator: &StatsAlloc<System>,
+    records: usize,
+    prepare: &impl Fn(usize) -> W,
+) -> usize {
+    let mut window = prepare(records);
+    window();
+    let region = Region::new(allocator);
+    for _ in 0..COUNTED_WINDOWS {
+        window();
+    }
+    let change = region.change();
+    change.allocations + change.reallocations
+}
+
+/// The change from `small` to `large` allocations for each of `records` more records, as text
+/// with two decimals.
+///
+/// # Arguments
+///
+/// * `small` - allocations of the smaller windows.
+/// * `large` - allocations of the larger windows.
+/// * `records` - how many records the larger windows have more, not 0.
+fn change_per_record(small: usize, large: usize, records: usize) -> String {
+    let sign = if large < small { "-" } else { "" };
+    let hundredths = large.abs_diff(small).saturating_mul(100) / records;
+    format!("{sign}{}.{:02}", hundredths / 100, hundredths % 100)
 }
 
 #[cfg(test)]
