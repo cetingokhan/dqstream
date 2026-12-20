@@ -159,6 +159,7 @@ security advisories.
 | Only the Release workflow publishes, and only a maintainer starts it; merging publishes nothing | [release.yml](../.github/workflows/release.yml) |
 | A released version has a changelog entry and is the version in `Cargo.toml` | Release workflow |
 | What is published was built and tried by the same run | Release workflow |
+| Base images are pinned by digest, and move only in a pull request that CI builds and tries ([releasing](releasing.md#base-images)) | review, [dependabot.yml](../.github/dependabot.yml), [package.yml](../.github/workflows/package.yml) |
 
 The steps are in [releasing](releasing.md).
 

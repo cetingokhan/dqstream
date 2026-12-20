@@ -57,6 +57,32 @@ sha256sum --check --ignore-missing SHA256SUMS
 gh attestation verify dqstream-X.Y.Z-linux-amd64.tar.gz --repo cetingokhan/dqstream
 ```
 
+## Base images
+
+The base images of the [Dockerfile](../Dockerfile) are pinned by digest, as in
+`debian:trixie-slim@sha256:…`. Docker uses only the digest, and the tag tells the reader what the
+image is. A release is then built on the images this repository names, not on whatever a tag points
+to on the day of the build. The digest is that of the multi-architecture index, so `amd64` and
+`arm64` take the same build. [dev/Dockerfile](../dev/Dockerfile) is pinned the same way: CI builds
+it, and its toolchain is the one the release is built with. The images of the demo and of the Kafka
+used in tests keep their tags, because nothing they build or run is released.
+
+[Dependabot](../.github/dependabot.yml) checks once a week and opens one pull request for all the
+base images that have a new build. [Package](../.github/workflows/package.yml) builds and tries the
+image for it, as for any change of the `Dockerfile`. Merge it when CI is green; before you prepare
+a release, check whether one is open. It never moves the version of `rust`, which changes together
+with `rust-toolchain.toml`, nor the major version of AlmaLinux, which keeps the binary at glibc 2.34.
+
+To move an image by hand, change its tag and digest together. This prints the digest to use, the
+one of the multi-architecture index and not of a single platform:
+
+```bash
+docker buildx imagetools inspect debian:trixie-slim --format '{{.Manifest.Digest}}'
+```
+
+**A published image is never rebuilt.** If a base image has a vulnerability, move its digest (merge
+the Dependabot pull request, or change it by hand) and release a patch.
+
 ## When a release is bad
 
 Releases are not replaced: a tag and an image that someone may have pulled stay as they are. Mark

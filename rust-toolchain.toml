@@ -1,5 +1,6 @@
 # The same toolchain for contributors, the dev container and CI.
-# Update this together with dev/Dockerfile and .github/workflows/ci.yml.
+# Update this together with Dockerfile and dev/Dockerfile (the tag and its digest, see
+# docs/releasing.md) and .github/workflows/ci.yml.
 [toolchain]
 channel = "1.100.1"
 components = ["clippy", "rustfmt"]
