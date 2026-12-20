@@ -24,6 +24,44 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Decisions of the performance review of 2026-12-20: what is done, tried first, or left out
+
+These were judged in discussion with the maintainer, without a benchmark of their own; the
+measured comparisons of the same review have their own entries. The review is the working file
+`docs/performance-review.md`, which is not committed.
+
+- **Date and version:** 2026-12-20, `0.1.0` at commit `37cd478`
+- **Goal:** settle the items of the review that need a decision before anyone writes code.
+- **Options and chosen:**
+  - **What a malformed record is (C3, #84):** (a) one whose configured fields cannot be read, or
+    (b) one that is not valid JSON and UTF-8 as a whole. Chosen (a): a record cut short or invalid as
+    JSON counts as malformed whatever is configured, as today, but text in fields nobody reads is not
+    checked for UTF-8, which keeps the fast path. To be written down in the contracts and in #84.
+  - **A SIMD JSON parser behind `Extractor` (C1):** (a) refuse, (b) measure a prototype first,
+    (c) adopt. Chosen (b): `sonic-rs` and `simd-json` use `unsafe` inside and change what is
+    read, so the benefit is measured first, with a conformance corpus, and nothing is merged;
+    the decision is taken again with the numbers.
+  - **Release profile (F):** `panic = "abort"`, `lto = "thin"`, profile guided optimization and
+    `target-cpu` are all measured, each with its own entry, and then compared with what DataFusion
+    recommends (`target-cpu=native`, `lto = true` with `codegen-units = 1`, PGO, optionally
+    `snmalloc`; no `panic = "abort"`). We ship one generic binary, so `native` does not apply.
+  - **Gates in CI (A4, A5):** the smoke run with a limit on peak memory (about 40 MiB, with
+    speed and latency not gated) is added. The gate on instruction counts is left out for now
+    (a new tool, Linux only, 3 to 5 more minutes); its analysis is in #153.
+  - **Changes of the SDK interface (D3, C5, D4, D7, B8):** none for now. Each changes what a
+    provider author sees and needs an issue first.
+  - **Allocation test (A2, A3):** `stats_alloc` behind the `conformance` feature of the SDK
+    (MIT, no dependencies, about 280 lines), on condition that `cargo deny` passes and the
+    release dependency tree does not change; the choice has its own entry in the change that adds it.
+  - **Hash of `duplicate_ratio` (D1):** SipHash stays, see the entry on its hash.
+- **Metrics:** none measured here; risk to correctness, `unsafe` and dependencies, size of the
+  change against the gain.
+- **Benchmark:** none.
+- **Result:** the items above are decided or have a next step; the rest of the review is not
+  affected.
+- **Chosen:** as listed, because the project prefers few dependencies and no `unsafe`, and keeps
+  speed work that has a measured gain.
+
 ### Commits: after every round vs at most every 500 ms
 
 - **Date and version:** 2026-12-20, `0.1.0` at commit `9d7d6f6`
