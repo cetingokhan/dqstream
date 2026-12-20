@@ -18,6 +18,7 @@ tokio = { workspace = true, features = ["fs", "io-util"] }
 dqstream_sdk = { workspace = true, features = ["conformance"] }
 dqstream_processor = { workspace = true }
 proptest = { workspace = true }
+stats_alloc = { workspace = true }
 
 [lints]
 workspace = true

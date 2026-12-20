@@ -271,6 +271,9 @@ fixed number of counters per window, whatever its size.
 - A check keeps no records. `null_ratio` and `text_pattern` keep two counters per window,
   `duplicate_ratio` a [bounded](#memory-limit) set of hashes, and `numeric_statistics` a fixed
   set of running statistics.
+- No check allocates for each record: windows of 1,000 and of 4,000 records of a healthy stream
+  make as many allocations, which the [allocation test](../../../docs/writing-a-check.md#the-allocation-test)
+  of each check shows. A window costs a few, for its message and details.
 - The engine counts the records that broke the rule of a check. It keeps their positions only for
   `violations.max_records` of them, none by default, and their values only with
   `violations.include_values`.

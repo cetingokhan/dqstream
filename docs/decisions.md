@@ -24,6 +24,35 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Counting allocations in tests: `stats_alloc` vs `dhat` vs a counting allocator of our own vs review alone
+
+- **Date and version:** 2026-12-20, `0.1.0` at commit `c81b214`
+- **Goal:** make "no allocation per record" a test instead of a matter for review, for the
+  processor and for every check, without a new dependency in a release build.
+- **Options:** (a) `stats_alloc` 0.1.10; (b) `dhat` 0.3.3 in its heap usage testing mode; (c) a
+  `GlobalAlloc` that counts, written here; (d) no test, review alone, as before.
+- **Metrics:** whether it counts what a stretch of code allocates, `unsafe` in our crates,
+  dependencies, license, how it shares a process with other tests, and whether it finds an
+  allocation that is put into a check on purpose.
+- **Benchmark:** none for the choice, which was judged on the documentation of the crates and
+  tried on this code: an allocation added to `observe` of each of the four built-in checks, and
+  16 kinds of record through the processor in a throwaway probe, of which the test keeps six.
+  Apple M2 Pro, debug build.
+- **Result:** `stats_alloc` (MIT, one file, no dependencies) counts what is allocated since a
+  `Region` was made, and its `INSTRUMENTED_SYSTEM` installs without `unsafe` in our crates.
+  `dhat` has eight direct dependencies and is called experimental by its author, and a counting
+  allocator of our own needs `unsafe impl GlobalAlloc`, which `unsafe_code = "forbid"` refuses.
+  An allocation added to `observe` of each built-in check was found, at 0.94 to 1.00 for each
+  additional record. The processor test measured one allocation for each record that has an
+  object or a list nested two levels deep that no rule reads, a string with an escape that a rule
+  reads, or a key with an escape, and three for each record that is not JSON, all inside
+  `serde_json`; flat records cost none, which qualifies "the record path does not allocate" of the
+  [allocator entry](#global-allocator-system-vs-mimalloc-vs-jemalloc). The release tree is the same
+  before and after (`cargo tree -e normal -p dqstream`).
+- **Chosen:** (a), behind the `conformance` feature of the SDK: it is the smallest, needs no
+  `unsafe`, and the test crate installs it and hands it to the kit, which does not re-export it
+  (a macro of the SDK that installs it would have to).
+
 ### Window history of an alert counter: `Vec` and `remove(0)` vs `VecDeque` and `pop_front`
 
 - **Date and version:** 2026-12-20, `0.1.0` at commit `c81b214`
