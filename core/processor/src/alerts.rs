@@ -15,7 +15,7 @@
 //! otherwise. Positions that no record has, as transaction markers and compaction leave them,
 //! cannot be told apart from records that were missed: better to alert later than without cause.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use dqstream_sdk::Status;
 use serde::{Deserialize, Serialize};
@@ -44,8 +44,8 @@ pub struct AlertCounter {
 /// What is remembered of one check in one lane.
 #[derive(Default)]
 struct History {
-    /// As [`AlertCounter::windows`].
-    windows: Vec<(u128, u32)>,
+    /// As [`AlertCounter::windows`]; the oldest is forgotten from the front.
+    windows: VecDeque<(u128, u32)>,
     /// The lane was not read continuously since the last counted window: the process was
     /// restarted, or the lane was taken away.
     interrupted: bool,
@@ -93,21 +93,21 @@ impl Alerts {
         // Whatever lies between was not counted here, and may have been anything.
         if std::mem::take(&mut history.interrupted)
             && windows
-                .last()
+                .back()
                 .is_some_and(|&(end, _)| end.checked_add(1) != Some(first))
         {
             windows.clear();
         }
-        let before = windows.last().map_or(0, |&(_, failures)| failures);
+        let before = windows.back().map_or(0, |&(_, failures)| failures);
         let failures = match status {
             Status::Failed => before.saturating_add(1),
             Status::Passed => 0,
             Status::Error => before,
         };
         if windows.len() >= MAX_WINDOWS {
-            windows.remove(0);
+            windows.pop_front();
         }
-        windows.push((last, failures));
+        windows.push_back((last, failures));
         failures
     }
 
@@ -154,7 +154,7 @@ impl Alerts {
                     lane,
                     target: target.to_string(),
                     check: check.to_string(),
-                    windows: history.windows.clone(),
+                    windows: history.windows.iter().copied().collect(),
                 })
             })
             .collect()
@@ -175,7 +175,7 @@ impl Alerts {
             });
             if let Some(index) = index {
                 let history = History {
-                    windows: counter.windows,
+                    windows: counter.windows.into(),
                     interrupted: true,
                 };
                 self.counters.insert((counter.lane, index), history);
@@ -203,6 +203,8 @@ fn names(targets: &[TargetSpec]) -> impl Iterator<Item = (&str, &str, bool)> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use dqstream_sdk::Status::{Error, Failed, Passed};
 
     use super::{Alerts, MAX_WINDOWS};
@@ -223,7 +225,37 @@ mod tests {
         for position in 0..2 * MAX_WINDOWS as u128 {
             alerts.count(1, 0, position, position, Failed);
         }
-        assert_eq!(alerts.counters[&(1, 0)].windows.len(), MAX_WINDOWS);
+        let windows = &alerts.counters[&(1, 0)].windows;
+        assert_eq!(windows.len(), MAX_WINDOWS);
+        // The oldest were forgotten, and the count went on without them.
+        let failures = u32::try_from(MAX_WINDOWS).expect("small");
+        assert_eq!(windows.front(), Some(&(MAX_WINDOWS as u128, failures + 1)));
+        assert_eq!(
+            windows.back(),
+            Some(&(2 * MAX_WINDOWS as u128 - 1, 2 * failures))
+        );
+    }
+
+    #[test]
+    fn a_window_read_again_after_the_oldest_were_forgotten_is_counted_from_what_is_left() {
+        let mut alerts = Alerts::default();
+        let limit = MAX_WINDOWS as u128;
+        // More than the limit, so that the oldest windows are gone.
+        for position in 0..limit + limit / 2 {
+            alerts.count(0, 0, position, position, Failed);
+        }
+        let at = limit + 10;
+        assert_eq!(
+            alerts.count(0, 0, at, at, Failed),
+            u32::try_from(at + 1).expect("small")
+        );
+        assert_eq!(
+            alerts.counters[&(0, 0)].windows.back().map(|&(end, _)| end),
+            Some(at)
+        );
+
+        // One that was forgotten has nothing to continue from.
+        assert_eq!(alerts.count(0, 0, 5, 5, Failed), 1);
     }
 
     #[test]
@@ -247,5 +279,52 @@ mod tests {
             .map(|(position, status)| alerts.count(0, 0, position, position, status))
             .collect();
         assert_eq!(counted, [1, 1, 2, 0, 0, 1]);
+    }
+
+    /// Time per window counted when commits never arrive and every counter has filled its
+    /// history, and when they do. Run it with
+    /// `cargo test --release -p dqstream_processor -- --ignored history_speed --nocapture`.
+    #[test]
+    #[ignore = "a measurement, not a test"]
+    fn history_speed() {
+        const COUNTED: u32 = 100_000;
+
+        /// Counts `COUNTED` windows, a lane after the other, after `filled` more of each.
+        fn run(lanes: u32, committing: bool) -> f64 {
+            let mut alerts = Alerts::default();
+            let mut position = 0_u128;
+            let filled = if committing { 0 } else { MAX_WINDOWS };
+            for _ in 0..filled {
+                for lane in 0..lanes {
+                    alerts.count(lane, 0, position, position, Failed);
+                }
+                position += 1;
+            }
+            let rounds = COUNTED / lanes;
+            let started = Instant::now();
+            for _ in 0..rounds {
+                for lane in 0..lanes {
+                    std::hint::black_box(alerts.count(lane, 0, position, position, Failed));
+                    if committing {
+                        alerts.committed(lane, position);
+                    }
+                }
+                position += 1;
+            }
+            started.elapsed().as_secs_f64() * 1e9 / f64::from(rounds * lanes)
+        }
+
+        for (lanes, committing, what) in [
+            (1, false, "1 counter, no commits"),
+            (60, false, "60 counters, no commits"),
+            (60, true, "60 counters, commits"),
+        ] {
+            let mut nanos: Vec<f64> = (0..7).map(|_| run(lanes, committing)).collect();
+            nanos.sort_by(f64::total_cmp);
+            println!(
+                "{what}: {:.0} ns per window (runs: {:.0} to {:.0})",
+                nanos[3], nanos[0], nanos[6]
+            );
+        }
     }
 }
