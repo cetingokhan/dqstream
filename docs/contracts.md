@@ -202,6 +202,49 @@ Within version 1:
 - **Needs version 2:** removing or renaming a field, changing its type or meaning, adding a value to
   `status`, `severity` or `close_reason`, or changing how `id` is computed.
 
+## Baseline file
+
+The distribution a field is expected to have, which the [`psi_drift`
+check](../providers/standard/docs/index.md#check-psi_drift) compares every window with. It is a
+JSON file described by [baseline-v1.schema.json](schemas/baseline-v1.schema.json), written by
+people or by a tool, and read once when the pipeline starts: to use a changed file, restart
+DQStream.
+
+```json
+{
+  "schema_version": 1,
+  "kind": "dqstream.baseline",
+  "description": "orders, 2026-12-01 to 2026-12-14",
+  "created_at": "2026-12-15T09:00:00Z",
+  "fields": {
+    "amount": {
+      "type": "numeric",
+      "edges": [10, 20, 50, 100],
+      "counts": [1200, 3400, 3100, 1800, 500]
+    }
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `schema_version` | `1` |
+| `kind` | `dqstream.baseline`, so that another JSON file is not taken for a baseline |
+| `description`, `created_at` | Optional, for people; checks do not read them |
+| `fields` | One distribution per name; a check chooses one with `baseline_field` |
+| `fields.*.type` | `numeric`; `categorical` is [planned](https://github.com/cetingokhan/dqstream/issues/38) |
+| `fields.*.edges` | Cut points: finite numbers in strictly increasing order, at least one |
+| `fields.*.counts` | How many values fell in each bin: one more than `edges`, not all zero |
+
+`k` edges make `k + 1` bins: below the first edge, from each edge up to the next one, and from the
+last edge on. A value equal to an edge belongs to the bin above it, and no number falls outside the
+bins. Counts are kept rather than shares, so that the file says how many values it was made from.
+
+A file is refused, and the pipeline does not start, if it is larger than 16 MiB, has a
+distribution of more than 1,000 bins, has a key it does not know, or breaks one of the rules above.
+Within version 1, adding an optional key or a distribution `type` is allowed; anything else needs
+version 2.
+
 ## Configuration version
 
 The pipeline file starts with its version:

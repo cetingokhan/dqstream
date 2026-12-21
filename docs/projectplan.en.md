@@ -165,7 +165,8 @@ Measured on 2026-12-19, see [benchmarks](benchmarks.md).
 - [x] Numeric statistics of a window ([#86](https://github.com/cetingokhan/dqstream/issues/86))
 - [ ] Groundwork for rules: the engine keeps aggregates over a reference window ([#93](https://github.com/cetingokhan/dqstream/issues/93))
 - [ ] Check for deviation from the average of the reference window ([#91](https://github.com/cetingokhan/dqstream/issues/91))
-- [ ] Baseline format and PSI for numeric and categorical fields ([#35](https://github.com/cetingokhan/dqstream/issues/35), [#37](https://github.com/cetingokhan/dqstream/issues/37), [#38](https://github.com/cetingokhan/dqstream/issues/38))
+- [x] Baseline format and PSI for numeric fields ([#35](https://github.com/cetingokhan/dqstream/issues/35), [#37](https://github.com/cetingokhan/dqstream/issues/37))
+- [ ] PSI for categorical fields ([#38](https://github.com/cetingokhan/dqstream/issues/38))
 - [ ] `profile` command ([#36](https://github.com/cetingokhan/dqstream/issues/36))
 
 ### M4 - v0.1.0 release

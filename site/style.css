@@ -132,6 +132,10 @@ h3 { font-size: 1.05rem; margin-bottom: 8px; }
 
 /* The stream: records arriving in rows, each full row gets a verdict. */
 .stream {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 0 28px;
   margin: 56px 0 0;
   padding: 20px;
   border: 1px solid var(--line);
@@ -141,7 +145,7 @@ h3 { font-size: 1.05rem; margin-bottom: 8px; }
 }
 .lane {
   display: grid;
-  grid-template-columns: 5.5em minmax(0, 1fr) 56px;
+  grid-template-columns: max-content minmax(0, 1fr) 56px;
   align-items: center;
   gap: 12px;
   padding-block: 7px;
@@ -166,8 +170,35 @@ h3 { font-size: 1.05rem; margin-bottom: 8px; }
 .lane output { text-align: right; }
 .lane output.failed { color: var(--bad); font-weight: 700; }
 .lane output.passed { color: var(--good); }
-.stream figcaption { margin-top: 12px; color: var(--muted); font-size: 0.85rem; }
+.stream figcaption { grid-column: 1 / -1; margin-top: 12px; color: var(--muted); font-size: 0.85rem; }
 .key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 2px; background: var(--issue); }
+.key.expected { background: none; border: 1.5px dashed var(--muted); }
+
+/* Next to the stream: one window's amounts against a baseline, and the index that judges them. */
+.drift { display: grid; gap: 10px; padding-left: 24px; border-left: 1px dashed var(--line); font: 0.8rem var(--mono); }
+.drift p { margin: 0; }
+.drift-head { color: var(--muted); }
+.drift-head code { color: var(--text); }
+.bins { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
+.bins li { display: grid; gap: 4px; text-align: center; color: var(--muted); font-size: 0.7rem; }
+.bins .bar { position: relative; height: 76px; border-bottom: 1px solid var(--line); }
+.bins .bar::before,
+.bins .bar::after { content: ""; position: absolute; bottom: 0; border-radius: 3px 3px 0 0; }
+.bins .bar::before { z-index: 1; inset-inline: 0; height: var(--expected); border: 1.5px dashed var(--muted); border-bottom: 0; }
+.bins .bar::after { inset-inline: 4px; height: var(--actual, 0%); background: var(--record); transition: height 120ms ease-out, background-color 200ms; }
+.drift[data-status="warning"] .bar::after { background: var(--issue); }
+.drift[data-status="critical"] .bar::after { background: var(--bad); }
+.psi { display: flex; align-items: center; gap: 10px; }
+.psi-meter { position: relative; flex: 1; height: 6px; border: 1px solid var(--line); border-radius: 3px; background: var(--soft); }
+.psi-meter i { position: absolute; inset-block: 0; left: 0; width: 0; border-radius: 3px; background: var(--record); transition: width 120ms ease-out; }
+/* The limits: max_psi 0.1 and critical_psi 0.25 on a meter that is full at 0.5. */
+.psi-meter b { position: absolute; top: -4px; bottom: -4px; width: 1px; background: var(--muted); }
+.psi-meter b:nth-of-type(1) { left: 20%; }
+.psi-meter b:nth-of-type(2) { left: 50%; }
+.psi output { min-width: 18ch; text-align: right; }
+.psi output.passed { color: var(--good); }
+.psi output.warning { color: var(--issue); font-weight: 700; }
+.psi output.critical { color: var(--bad); font-weight: 700; }
 
 .steps, .cards { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; }
 .steps { grid-template-columns: repeat(3, minmax(0, 1fr)); counter-reset: step; }
@@ -210,7 +241,8 @@ footer p { margin: 0; }
   .steps, .cards, .cards.three, .figures, .checks, .split, .status { grid-template-columns: minmax(0, 1fr); }
   .flow { grid-template-columns: minmax(0, 1fr); }
   .order { grid-template-columns: minmax(0, 1fr); }
-  .stream { padding: 12px; }
+  .stream { padding: 12px; grid-template-columns: minmax(0, 1fr); }
+  .drift { margin-top: 12px; padding: 12px 0 0; border-left: 0; border-top: 1px dashed var(--line); }
   .lane { gap: 8px; grid-template-columns: 1fr 56px; }
   .lane b { grid-column: 1 / -1; }
   .lane ol { gap: 2px; }
@@ -275,7 +307,10 @@ section + section { border-top: 1px solid var(--line); }
 .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 28px; margin: 28px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 0.95rem; }
 .facts b { color: var(--text); }
 
-.checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.checks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.check-card .bins { margin: 0 0 12px; }
+.check-card .bins .bar { height: 52px; }
+.bins.drifted .bar::after { background: var(--issue); }
 .check-card { padding: 22px; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); }
 .check-card p { margin: 0 0 14px; color: var(--muted); }
 .check-card .small { margin: 14px 0 0; font-size: 0.85rem; }
@@ -323,7 +358,7 @@ section + section { border-top: 1px solid var(--line); }
 @media (max-width: 900px) {
   .flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .flow li::after { content: none; }
-  .cards.three, .controls { grid-template-columns: minmax(0, 1fr); }
+  .cards.three, .controls, .checks { grid-template-columns: minmax(0, 1fr); }
   .rows { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .facts { grid-template-columns: minmax(0, 1fr); }
   .order li, .order li:first-child, .order li:last-child { border-width: 1px; border-radius: 0; }

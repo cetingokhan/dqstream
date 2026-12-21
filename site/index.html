@@ -45,8 +45,15 @@
       <div class="lane"><b>partition 1</b><ol></ol><output></output></div>
       <div class="lane"><b>partition 2</b><ol></ol><output></output></div>
     </div>
+    <div class="drift" id="drift" aria-hidden="true">
+      <p class="drift-head"><code>psi_drift</code> · amount</p>
+      <ol class="bins"></ol>
+      <p class="psi"><span class="psi-meter"><i></i><b></b><b></b></span><output></output></p>
+    </div>
     <figcaption id="stream-caption">An illustration: every partition fills a window of its own, and
-    each full window gets a verdict. <i class="key"></i> marks a record with a problem.</figcaption>
+    each full window gets a verdict. <i class="key"></i> marks a record with a problem. On the right,
+    the amounts of a window fill bins next to a baseline <i class="key expected"></i>; when their
+    shape drifts, the window fails though every record looks fine.</figcaption>
   </figure>
 </section>
 </div>
@@ -170,7 +177,7 @@ pipelines:
 <section class="wrap" id="checks">
   <h2>Checks that say which records</h2>
   <p class="intro">Each check keeps a summary of the window and nothing more, and a window can pass
-  while its results still count the records that broke the rule. Two of them:</p>
+  while its results still count the records that broke the rule. Three of them:</p>
 
   <div class="checks">
     <article class="check-card">
@@ -192,12 +199,27 @@ pipelines:
       <p class="small">A 64-bit hash per value, never the value, up to a limit you set: memory follows
       <code>max_distinct_values</code>, not the window.</p>
     </article>
+    <article class="check-card">
+      <h3><code>psi_drift</code></h3>
+      <p>How the values of a number spread across bins, next to a baseline saved from good data.</p>
+      <ol class="bins drifted" aria-label="Shares of 50 amounts per bin against the baseline: below 50, 20% against 30%; from 50, 34% against 40%; from 100, 26% against 20%; from 200, 14% against 8%; from 500, 6% against 2%">
+        <li><span class="bar" style="--expected: 60%; --actual: 40%"></span>&lt;50</li>
+        <li><span class="bar" style="--expected: 80%; --actual: 68%"></span>50+</li>
+        <li><span class="bar" style="--expected: 40%; --actual: 52%"></span>100+</li>
+        <li><span class="bar" style="--expected: 16%; --actual: 28%"></span>200+</li>
+        <li><span class="bar" style="--expected: 4%; --actual: 12%"></span>500+</li>
+      </ol>
+      <p class="meter"><span>observed <b>0.144</b></span><span>threshold <b>0.1</b></span><span class="bad">failed</span><span>severity <b>warning</b></span></p>
+      <p class="small">Every amount is valid; the shape moved. A count per bin, never the values:
+      memory follows the bins of the <a href="docs/drift.html">baseline file</a>, not the window.</p>
+    </article>
   </div>
 
   <ul class="facts">
-    <li><b>Text and numbers too.</b> <code>text_pattern</code> finds text that breaks a regular
-    expression or length bounds, and <code>numeric_statistics</code> sets limits on the minimum,
-    maximum, mean, sum and standard deviation of a window.</li>
+    <li><b>Text, numbers and their shape.</b> <code>text_pattern</code> finds text that breaks a
+    regular expression or length bounds, <code>numeric_statistics</code> sets limits on the minimum,
+    maximum, mean, sum and standard deviation of a window, and <code>psi_drift</code>
+    <a href="docs/drift.html">compares the distribution of a number with a baseline</a>.</li>
     <li><b>Records that break a rule.</b> Results count them, and list them by position when you set
     <code>violations.max_records</code>. Values are added only with <code>include_values</code>.</li>
     <li><b>Honest when it cannot decide.</b> A window that could not be judged is an <code>error</code>,
@@ -363,6 +385,7 @@ pipelines:
         <li>File source and output</li>
         <li><code>null_ratio</code>, <code>duplicate_ratio</code>, <code>text_pattern</code> and
         <code>numeric_statistics</code></li>
+        <li><code>psi_drift</code> against a baseline file</li>
         <li>Count, duration and idle windows per partition</li>
         <li>Records that break a rule, by position</li>
         <li><code>alert_after</code>, kept across restarts</li>
@@ -373,8 +396,8 @@ pipelines:
     <div>
       <h3>Not yet</h3>
       <ul>
-        <li>Checks for types, ranges, volume and distribution drift (PSI)</li>
-        <li>Baselines</li>
+        <li>Checks for types, ranges and volume, and drift of text categories</li>
+        <li>Making a baseline from past data</li>
         <li>Sending alerts to people, and metrics</li>
         <li>Kerberos and OAuth for Kafka</li>
       </ul>

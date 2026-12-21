@@ -40,8 +40,9 @@ const USAGE: &str = "usage: cargo xtask bench [-- <command>]
              measure the dqstream binary against the Kafka at KAFKA_BOOTSTRAP_SERVERS
              (default localhost:9092); names: core, all, smoke, reference, soak, catch-up,
              sustainable, windows, skew, fluctuating, overload, dense, scaling
-             --checks: null_ratio (default), all, or null_ratio plus one of duplicate_ratio,
-             text_pattern, numeric_statistics, on every field the check reads
+             --checks: null_ratio (default), all (the first three below), or null_ratio plus
+             one of duplicate_ratio, text_pattern, numeric_statistics, psi_drift, on every field
+             the check reads
              --max-rss-mib: fail a scenario in which dqstream reaches more than n MiB of resident
              memory in a run (core has no engine to measure)";
 

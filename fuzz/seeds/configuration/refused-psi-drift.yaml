@@ -1,0 +1,12 @@
+version: 1
+pipelines:
+  - name: drift
+    source: { kind: file, path: orders.ndjson }
+    sinks: [{ kind: file, path: results.ndjson }]
+    processing: { window_size: 1000 }
+    targets:
+      - field: amount
+        extract: { mode: json_root, rule: "$.amount" }
+        checks:
+          - kind: psi_drift
+            config: { baseline: missing-baseline.json, baseline_field: amount, max_psi: 0.1, critical_psi: 0.05 }

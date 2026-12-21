@@ -159,4 +159,28 @@ fn built_in_checks_have_no_allocation_per_record() {
             amount,
         ),
     );
+    let baseline = std::env::temp_dir().join(format!(
+        "dqstream-allocation-baseline-{}.json",
+        std::process::id()
+    ));
+    std::fs::write(
+        &baseline,
+        r#"{ "schema_version": 1, "kind": "dqstream.baseline", "fields": { "amount":
+            { "type": "numeric", "edges": [50, 100, 200, 400], "counts": [10, 10, 20, 40, 20] } } }"#,
+    )
+    .expect("the baseline is written");
+    check_does_not_allocate_per_record(
+        GLOBAL,
+        &Standard::new(
+            "psi_drift",
+            json!({
+                "baseline": baseline,
+                "baseline_field": "amount",
+                "max_psi": 0.1,
+                "min_samples": 30,
+            }),
+            amount,
+        ),
+    );
+    std::fs::remove_file(&baseline).expect("the baseline is removed");
 }

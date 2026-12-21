@@ -4,6 +4,7 @@
 //! The standard provider: the built-in checks, and a file source and output that need no
 //! external system.
 
+pub mod baseline;
 #[cfg(test)]
 mod conformance;
 mod duplicate_ratio;
@@ -11,20 +12,25 @@ mod file_output;
 mod file_source;
 mod null_ratio;
 mod numeric_statistics;
+mod psi_drift;
 #[cfg(test)]
 mod test_dir;
 mod text_pattern;
 
 use dqstream_sdk::{Error, Provider, Registry};
 
+use crate::baseline::Baselines;
 pub use duplicate_ratio::{DuplicateRatio, DuplicateRatioSettings};
 pub use file_output::{FileOutput, FileOutputConfig};
 pub use file_source::{FileSource, FileSourceConfig};
 pub use null_ratio::{NullRatio, NullRatioSettings};
 pub use numeric_statistics::{NumericStatistics, NumericStatisticsSettings};
+pub use psi_drift::{PsiDrift, PsiDriftSettings};
 pub use text_pattern::{TextPattern, TextPatternSettings};
 
 /// Offers the built-in checks and the `file` source and output.
+///
+/// Baseline files are read once per registry, so every lane of a `psi_drift` check shares one copy.
 #[derive(Debug, Clone, Copy)]
 pub struct StandardProvider;
 
@@ -51,6 +57,10 @@ impl Provider for StandardProvider {
         })?;
         registry.add_check("numeric_statistics", |settings| {
             Ok(Box::new(NumericStatistics::new(&settings.parse()?)?))
+        })?;
+        let baselines = Baselines::default();
+        registry.add_check("psi_drift", move |settings| {
+            Ok(Box::new(PsiDrift::new(&settings.parse()?, &baselines)?))
         })
     }
 }
