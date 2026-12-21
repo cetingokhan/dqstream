@@ -183,7 +183,7 @@ pipelines:
           - { kind: null_ratio, config: { max_null_ratio: 0.05 } }
     sinks:   # the key is `sinks`, and each entry is flat like a source
       - { kind: kafka, connection: main, topic: dq-results }                 # required by default
-      - { kind: s3, bucket: dq-archive, required: false }                    # a third-party provider
+      - { kind: s3, bucket: dq-archive, required: false, publish: failed }   # a third-party provider; only failures
     notifiers:
       - { kind: webhook, url: "${ALERT_URL}" }
 ```

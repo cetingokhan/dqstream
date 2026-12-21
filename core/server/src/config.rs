@@ -126,6 +126,10 @@ impl Publish {
     ///
     /// It looks at the status, not at `alert.firing`: a failed window that does not alert yet,
     /// because of `alert_after`, still counts as failed.
+    ///
+    /// # Arguments
+    ///
+    /// * `status` - the status of one result.
     #[must_use]
     pub const fn includes(self, status: Status) -> bool {
         match self {
