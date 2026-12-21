@@ -243,7 +243,7 @@ mod tests {
     use figment::Jail;
 
     use super::{load_config, parse_pipelines};
-    use crate::config::AppConfig;
+    use crate::config::{AppConfig, Publish};
 
     fn pipeline(name: &str, source_kind: &str, window_size: usize) -> String {
         format!(
@@ -323,6 +323,31 @@ mod tests {
         // `required` is read by the engine, not handed to the provider.
         assert!(!pipeline.sinks[1].settings.contains_key("required"));
         assert_eq!(pipeline.notifiers[0].kind, "hook");
+    }
+
+    #[test]
+    fn reads_a_sink_that_takes_only_failures() {
+        let entry = pipeline("a", "kafka", 1).replace(
+            "sinks: [{ kind: kafka, connection: \"c\", topic: \"r\" }]",
+            "sinks: [{ kind: kafka, connection: \"c\", topic: \"r\" }, \
+             { kind: file, path: p, required: false, publish: failed }, \
+             { kind: file, path: q, required: false, publish: problems }]",
+        );
+        let file = parse_pipelines(&format!("version: 1\npipelines:{entry}")).expect("valid");
+        let pipeline = &file.pipelines[0];
+        assert_eq!(pipeline.sinks[0].publish, Publish::All);
+        assert_eq!(pipeline.sinks[1].publish, Publish::Failed);
+        assert_eq!(pipeline.sinks[2].publish, Publish::Problems);
+        // `publish` is read by the engine, not handed to the provider.
+        assert!(!pipeline.sinks[1].settings.contains_key("publish"));
+    }
+
+    #[test]
+    fn rejects_an_unknown_publish_value() {
+        let entry = pipeline("a", "kafka", 1)
+            .replace("topic: \"r\" }]", "topic: \"r\", publish: sometimes }]");
+        let error = error_of(&[entry]);
+        assert!(error.contains("publish"), "{error}");
     }
 
     #[test]

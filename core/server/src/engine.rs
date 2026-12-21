@@ -18,9 +18,10 @@ use yaml_serde::Mapping;
 use crate::{
     bootstrap,
     cli::{self, Arguments, Command},
-    config::{AppConfig, ExtractMode, PipelineConfig, PipelinesFile},
+    config::{AppConfig, ExtractMode, PipelineConfig, PipelinesFile, Publish},
     connections,
     extras::{Extra, Receiver},
+    filter::Filtered,
     health::Health,
     pipeline::PipelineRunner,
     state::FileStateStore,
@@ -261,6 +262,11 @@ impl Engine {
                     self.registry.create_output(&sink.kind, own)
                 })
                 .map_err(|e| within(&place, e))?;
+            // What the sink is given; by default, everything.
+            let output: Box<dyn Output> = match sink.publish {
+                Publish::All => output,
+                publish => Box::new(Filtered::new(output, publish)),
+            };
             if sink.required {
                 outputs.push((place, output));
             } else {

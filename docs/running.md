@@ -156,6 +156,7 @@ waits and commits nothing, as when results cannot be published.
 sinks:
   - { kind: file, path: results.ndjson }
   - { kind: file, path: archive.ndjson, required: false }
+  - { kind: file, path: failures.ndjson, required: false, publish: failed }
 ```
 
 Notifiers are listed the same way, under `notifiers`; no provider offers one yet.
@@ -163,6 +164,14 @@ Notifiers are listed the same way, under `notifiers`; no provider offers one yet
 - A pipeline waits for its required sinks, and needs at least one. While one of them cannot store
   the results, nothing is read and nothing is committed; only the sinks that have not stored them
   yet are tried again, after a growing wait. Reading goes on when all have.
+- `publish` says which results a sink is given: `all`, the default, or `failed`, or `problems`,
+  which also takes the results of checks that could not decide (`status: error`). It works for
+  every kind of sink. When nothing is left, the sink is not called: a window with only passing
+  results is not written, and its position is committed as usual. The results keep their `id`.
+- A sink that takes only failures stays silent while everything passes; it does not say that all
+  is well. Watch the health endpoint or the monitoring page instead.
+- It looks at `status`, not at `alert.firing`: with `alert_after`, a failed window that does not
+  alert yet still reaches it. A notifier is still given only what fires.
 - An optional sink and a notifier are never waited for. Each has a queue of 8 batches of
   results, which hold violation records and their values if the file asks for them. One that
   cannot keep up loses what does not fit, and one that fails loses what it was given. The
@@ -211,10 +220,10 @@ place. In the example, `connection` is the Kafka setting for the brokers and `ma
 the connection.
 
 - `kind` stays with the source, sink or notifier, and a connection cannot refer to another:
-  DQStream refuses `kind` and `connection_ref` inside a connection. `required` stays with the
-  sink in the same way.
-- `connection_ref` and, in a sink, `required` are reserved setting names: they are read by the
-  engine, so no provider has a setting of that name.
+  DQStream refuses `kind` and `connection_ref` inside a connection. `required` and `publish` stay
+  with the sink in the same way.
+- `connection_ref` and, in a sink, `required` and `publish` are reserved setting names: they are
+  read by the engine, so no provider has a setting of that name.
 - A key is written in one place: DQStream refuses one that is both in the connection and next to
   `connection_ref`. Nothing is merged below that, so `security` is written whole in one of the two.
 - A connection holds only settings that everything referring to it accepts, so a `group_id` stays

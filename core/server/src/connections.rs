@@ -43,7 +43,7 @@ pub(crate) fn resolve(connections: &Mapping, written: &Mapping) -> Result<Mappin
         })?
         .as_mapping()
         .ok_or_else(|| Error::Config(format!("connection '{name}' has to be a map of settings")))?;
-    if let Some(key) = ["kind", "required", REFERENCE]
+    if let Some(key) = ["kind", "required", "publish", REFERENCE]
         .into_iter()
         .find(|key| shared.contains_key(key))
     {

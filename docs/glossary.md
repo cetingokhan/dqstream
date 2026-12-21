@@ -60,5 +60,5 @@ Positions of different lanes cannot be compared with each other.
 | Engine | The part that runs pipelines. It knows the interfaces, not the providers |
 | Stand by | What a source does while results cannot be published: stay connected without handing out records |
 | Notifier | A way to send alerts to people: it is given the results of checks that alert, and is never waited for. Listed under `notifiers` in a pipeline |
-| Required sink | A sink the pipeline waits for. Listed under `sinks`; one that says `required: false` is optional and is fed from a queue, like a notifier |
+| Required sink | A sink the pipeline waits for. Listed under `sinks`; one that says `required: false` is optional and is fed from a queue, like a notifier. `publish: failed` or `publish: problems` gives it only the results that did not pass, see [running](running.md) |
 | Telemetry, engine event | Planned: a way to observe the engine with metrics. **Not in the SDK yet**; it arrives with a later issue |
