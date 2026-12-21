@@ -245,6 +245,32 @@ async fn accept(engine: &Engine, example: &str) -> Result<(), String> {
         {
             fs::write(path, "").map_err(|e| format!("{path}: {e}"))?;
         }
+        // A psi_drift check needs its baseline, with the field it names.
+        let checks = pipeline["targets"]
+            .as_sequence()
+            .into_iter()
+            .flatten()
+            .flat_map(|target| target["checks"].as_sequence().into_iter().flatten());
+        for check in checks {
+            let config = &check["config"];
+            if check["kind"].as_str() == Some("psi_drift")
+                && let (Some(path), Some(field)) = (
+                    config["baseline"].as_str(),
+                    config["baseline_field"].as_str(),
+                )
+                && Path::new(path).is_relative()
+            {
+                let baseline = serde_json::json!({
+                    "schema_version": 1,
+                    "kind": "dqstream.baseline",
+                    "fields": { field: { "type": "numeric", "edges": [0], "counts": [1, 1] } },
+                });
+                if let Some(folder) = Path::new(path).parent() {
+                    fs::create_dir_all(folder).map_err(|e| format!("{path}: {e}"))?;
+                }
+                fs::write(path, baseline.to_string()).map_err(|e| format!("{path}: {e}"))?;
+            }
+        }
     }
     let text = yaml_serde::to_string(&file).map_err(|e| e.to_string())?;
     fs::write("pipelines.yaml", text).map_err(|e| e.to_string())?;

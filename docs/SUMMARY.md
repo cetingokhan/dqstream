@@ -6,6 +6,7 @@
 
 - [Terms](glossary.md)
 - [Running DQStream](running.md)
+- [Detecting drift](drift.md)
 - [Result and configuration contracts](contracts.md)
 - [Benchmarks](benchmarks.md)
 

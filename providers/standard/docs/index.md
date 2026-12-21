@@ -250,6 +250,62 @@ fixed number of counters per window, whatever its size.
 | `failed` | `warning` | At least one configured statistic is outside its limits |
 | `error` | `critical` | The window has no numeric value or a statistic is not finite |
 
+## Check: `psi_drift`
+
+Compares the distribution of a numeric field in each window with a
+[baseline file](../../../docs/contracts.md#baseline-file), and fails when it has drifted further
+than allowed. The measure is the population stability index (PSI): for every bin of the baseline,
+the window's share `a` and the baseline's share `e` add `(a - e) × ln(a / e)`. It is 0 for the same
+shape, and grows as values move between bins. This judges the window as a whole; it does not
+report individual records as violations.
+
+```yaml
+checks:
+  - kind: psi_drift
+    config:
+      baseline: baselines/orders.json
+      baseline_field: amount
+      max_psi: 0.1
+      critical_psi: 0.25
+      min_samples: 500
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `baseline` | yes | The baseline file, relative to the working directory or absolute |
+| `baseline_field` | yes | Which distribution of the file to compare with: a key of its `fields` |
+| `max_psi` | yes | The largest index that passes, above 0; above it the window fails with `warning` |
+| `critical_psi` | no | Above this index a failed window is `critical`; at least `max_psi` |
+| `min_samples` | no | Fewest numeric values a window needs for a verdict, at least 1; 100 if not set |
+
+A common reading of the index is: below 0.1 no real change, 0.1 to 0.25 a moderate shift, above
+0.25 a large one. Choose `window_size` so that a window holds many more values than the baseline
+has bins: on a small window the index is high by chance alone. [Detecting
+drift](../../../docs/drift.md) walks through an example, from making the baseline to reading the
+results.
+
+- Numbers are counted, NaN included in neither; missing, null, text, boolean and composite values
+  are counted as `ignored`. A window with fewer numbers than `min_samples` has status `error`
+  with severity `info`, which neither ends nor lengthens a row of
+  [failing windows](../../../docs/running.md#alerts-after-several-failing-windows).
+- A bin that holds nothing, in the window or in the baseline, counts as a share of 0.0001, so
+  that the index stays finite.
+- The baseline is read and checked once, when the pipeline starts, and a file that cannot be used
+  stops it from starting. Every lane, and every check that names the same file, shares that one
+  copy; a file changed while DQStream runs is read only after a restart.
+
+| Status | Severity | When |
+|---|---|---|
+| `passed` | `info` | The index is at most `max_psi` |
+| `failed` | `warning` | The index is above `max_psi`, and not above `critical_psi` |
+| `failed` | `critical` | The index is above `critical_psi` |
+| `error` | `info` | The window has fewer numeric values than `min_samples` |
+
+`observed` is the index and `threshold` is `max_psi`. `details` has `samples`, the numbers
+counted, `ignored`, and `top_bins`: up to three bins that add the most, each with its `bin`
+number, its `lower` and `upper` edge (null where the bin is open) and the `psi` it adds. Field
+values are never in a result.
+
 ## Guarantees and limits
 
 - The file source and output pass the SDK's [conformance
@@ -269,8 +325,8 @@ fixed number of counters per window, whatever its size.
   start, since it is not the file that was read before. This is checked only when the pipeline
   starts: an input that is cut short while it runs is not noticed.
 - A check keeps no records. `null_ratio` and `text_pattern` keep two counters per window,
-  `duplicate_ratio` a [bounded](#memory-limit) set of hashes, and `numeric_statistics` a fixed
-  set of running statistics.
+  `duplicate_ratio` a [bounded](#memory-limit) set of hashes, `numeric_statistics` a fixed
+  set of running statistics, and `psi_drift` one counter per bin of its baseline, at most 1,000.
 - No check allocates for each record: windows of 1,000 and of 4,000 records of a healthy stream
   make as many allocations, which the [allocation test](../../../docs/writing-a-check.md#the-allocation-test)
   of each check shows. A window costs a few, for its message and details.

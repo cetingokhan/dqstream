@@ -2,8 +2,9 @@
 
 A memory-efficient **data quality and drift monitor for data streams**, written in Rust.
 
-> **Status: early development.** Four checks work, `null_ratio`, `duplicate_ratio`,
-> `text_pattern` and `numeric_statistics` on JSON fields, per lane window. Records are read from
+> **Status: early development.** Five checks work on JSON fields, per lane window:
+> `null_ratio`, `duplicate_ratio`, `text_pattern`, `numeric_statistics`, and `psi_drift`, which
+> compares a numeric field with a baseline. Records are read from
 > Kafka or from files, and results are written to Kafka or to files. The
 > [plan](docs/projectplan.en.md) ([Türkçe](docs/projectplan.tr.md)) describes where it is going.
 
@@ -47,6 +48,7 @@ and the [conformance tests](sdk/src/conformance.rs) every source and output must
 | [`duplicate_ratio` check](providers/standard/docs/index.md#check-duplicate_ratio): repeated values within one window, in bounded memory | Works |
 | [`text_pattern` check](providers/standard/docs/index.md#check-text_pattern): text that breaks a regular expression or length bounds | Works |
 | [`numeric_statistics` check](providers/standard/docs/index.md#check-numeric_statistics): limits on the minimum, maximum, mean, sum and standard deviation of a window | Works |
+| [`psi_drift` check](providers/standard/docs/index.md#check-psi_drift): drift of a numeric distribution from a [baseline file](docs/contracts.md#baseline-file), as PSI | Works |
 | Offsets committed only after results are published (at-least-once), tested by killing the process | Works |
 | [Rebalances](providers/kafka/docs/index.md#when-partitions-move): partitions that are taken away are dropped, and their next reader starts from the committed offset | Works, with the `range` and `roundrobin` assignments |
 | [TLS and SASL](providers/kafka/docs/index.md#tls-and-sasl) (PLAIN, SCRAM) for Kafka | Works; no Kerberos or OAuth |
@@ -55,7 +57,7 @@ and the [conformance tests](sdk/src/conformance.rs) every source and output must
 | [Alerts only after N failing windows in a row](docs/running.md#alerts-after-several-failing-windows), counted across restarts | Works |
 | Your own sources, checks and outputs, compiled in | Works, interfaces may change |
 | YAML configuration, refused with a message when it cannot work | Works |
-| Other checks, baselines, sending alerts to people, metrics | Not implemented |
+| Other checks, categorical baselines, the `profile` command, sending alerts to people, metrics | Not implemented |
 
 ## Getting started
 

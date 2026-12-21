@@ -186,6 +186,23 @@ How and when to add an entry is in the [project standards](standards.md#comparis
   message instead of the whole batch, and the receipts arrive sooner too, probably because the
   first messages are on their way while the later ones are written.
 
+### Bin of a `psi_drift` value: binary search vs linear scan vs counting vs arithmetic
+
+- **Date and version:** 2026-12-21, `0.1.0` at commit `6d0c3dc` (#35, #37)
+- **Goal:** choose how `psi_drift` finds the bin of each numeric value, its only cost per record.
+- **Options:** (a) `partition_point` on the edges; (b) a linear scan that stops at the first edge
+  above the value; (c) counting the edges at or below the value without a branch; (d) arithmetic
+  for edges of equal width, corrected at the edges.
+- **Metrics:** ns per value at 10, 20, 100 and 1,000 bins; whether it works for any baseline.
+- **Benchmark:** a throwaway microbenchmark of 20 million uniform random values (the worst case for
+  branch prediction), best of five, release build with `lto`; then `dqstream_bench core` with
+  `psi_drift` on three numeric fields of ten bins. Apple M2 Pro, macOS, host, one thread.
+- **Result:** (a) 2.4, 3.2, 4.8 and 7.6 ns; (b) 9.8, 12.0, 27.1 and 175 ns; (c) 1.9, 2.9, 8.8 and
+  83 ns; (d) 4.5, 3.4, 2.3 and 2.1 ns, but only for equal widths, which a baseline made from
+  quantiles does not have. With (a), `psi_drift` adds 18 ns per record to `null_ratio` alone
+  (344 to 361 ns), against 10 ns for `numeric_statistics`.
+- **Chosen:** (a): within half a nanosecond of the best at the usual 10 to 20 bins, never far
+  behind at any size, and correct for any edges without a second path to test.
 
 ### Decisions of the performance review of 2026-12-20: what is done, tried first, or left out
 

@@ -3,12 +3,26 @@
 
 //! The checks a benchmark puts on each field: `null_ratio` always, and others on top of it.
 
+use std::{path::PathBuf, sync::OnceLock};
+
 use serde_json::{Value, json};
 
-use crate::records::holds_text;
+use crate::records::{field_name, holds_text};
 
 /// Checks that can be added to `null_ratio`, by the kind they have in the pipeline file.
-pub(crate) const EXTRA: [&str; 3] = ["duplicate_ratio", "text_pattern", "numeric_statistics"];
+pub(crate) const EXTRA: [&str; 4] = [
+    "duplicate_ratio",
+    "text_pattern",
+    "numeric_statistics",
+    "psi_drift",
+];
+
+/// The checks of the set called `all`: those the published figures were measured with, so that
+/// later runs stay comparable with them.
+const ALL_KINDS: [&str; 3] = ["duplicate_ratio", "text_pattern", "numeric_statistics"];
+
+/// Numeric fields that the baseline of `psi_drift` describes, counted from the first field.
+const BASELINE_FIELDS: usize = 64;
 
 /// The checks of every field: `null_ratio`, and the given kinds where they apply to the field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,8 +39,8 @@ impl Checks {
     /// `null_ratio` alone.
     pub(crate) const NULL_RATIO: Self = Self(&[]);
 
-    /// `null_ratio` and every check of [`EXTRA`].
-    pub(crate) const ALL: Self = Self(&EXTRA);
+    /// `null_ratio` and every check of [`ALL_KINDS`].
+    pub(crate) const ALL: Self = Self(&ALL_KINDS);
 
     /// `null_ratio` and one more check.
     ///
@@ -55,7 +69,7 @@ impl Checks {
     pub(crate) fn name(self) -> String {
         match self.0 {
             [] => "null_ratio".to_string(),
-            extra if extra == EXTRA => "all".to_string(),
+            extra if extra == ALL_KINDS => "all".to_string(),
             [kind] => format!("null_ratio + {kind}"),
             kinds => format!("null_ratio + {}", kinds.join(" + ")),
         }
@@ -83,6 +97,9 @@ impl Checks {
                 "numeric_statistics" if !holds_text(field) => {
                     json!({ "minimum_lower": 0, "maximum_upper": 1000 })
                 }
+                "psi_drift" if !holds_text(field) => json!({
+                    "baseline": baseline(), "baseline_field": field_name(field), "max_psi": 1.0,
+                }),
                 _ => continue,
             };
             checks.push((kind, config));
@@ -106,9 +123,31 @@ impl Checks {
     }
 }
 
+/// A baseline in which every numeric field is spread evenly from 0 to 500 in ten bins, as the
+/// generated records are; written to the temporary folder the first time it is asked for.
+fn baseline() -> &'static PathBuf {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let path = std::env::temp_dir().join("dqstream-bench-baseline.json");
+        let distribution = json!({
+            "type": "numeric",
+            "edges": [50, 100, 150, 200, 250, 300, 350, 400, 450],
+            "counts": [100, 100, 100, 100, 100, 100, 100, 100, 100, 100],
+        });
+        let fields: serde_json::Map<String, Value> = (0..BASELINE_FIELDS)
+            .filter(|field| !holds_text(*field))
+            .map(|field| (field_name(field), distribution.clone()))
+            .collect();
+        let file = json!({ "schema_version": 1, "kind": "dqstream.baseline", "fields": fields });
+        // A failure shows when the check is built, which names the file.
+        let _ = std::fs::write(&path, file.to_string());
+        path
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Checks, EXTRA};
+    use super::{ALL_KINDS, Checks, EXTRA};
 
     fn kinds(checks: Checks, field: usize) -> Vec<&'static str> {
         checks.of(field).into_iter().map(|(kind, _)| kind).collect()
@@ -144,6 +183,16 @@ mod tests {
             );
         }
         assert_eq!(Checks::parse("magic"), None);
+    }
+
+    #[test]
+    fn keeps_the_set_of_the_published_figures_as_all() {
+        assert_eq!(Checks::ALL.name(), "all");
+        assert!(!ALL_KINDS.contains(&"psi_drift"));
+        assert_eq!(
+            kinds(Checks::with("psi_drift").expect("a check"), 2),
+            ["null_ratio"]
+        );
     }
 
     #[test]

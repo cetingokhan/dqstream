@@ -231,7 +231,12 @@ mod tests {
     #[test]
     fn contract_examples_survive_a_round_trip() {
         let contract = include_str!("../../docs/contracts.md");
-        let examples: Vec<&str> = contract
+        // The examples after it are of the baseline file, which the standard provider tests.
+        let results = contract
+            .split("\n## Baseline file")
+            .next()
+            .unwrap_or(contract);
+        let examples: Vec<&str> = results
             .split("```json\n")
             .skip(1)
             .filter_map(|block| block.split("```").next())

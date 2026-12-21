@@ -9,11 +9,14 @@
 //! something. Sources and sinks open nothing: a fuzzer must not make DQStream open or create the
 //! files and connections it names. The settings of the built-in checks and of the `file` source
 //! and sink are read as usual; those of `kafka` are not, so that `librdkafka` is not needed.
+//! `psi_drift` has its settings checked but does not read its baseline, and stands in as a
+//! `null_ratio`.
 
 use std::{fs, process, thread};
 
 use dqstream_provider_standard::{
-    DuplicateRatio, FileOutputConfig, FileSourceConfig, NullRatio, NumericStatistics, TextPattern,
+    DuplicateRatio, FileOutputConfig, FileSourceConfig, NullRatio, NullRatioSettings,
+    NumericStatistics, PsiDriftSettings, TextPattern,
 };
 use dqstream_sdk::{
     BoxFuture, CheckResult, Error, Notifier, Output, Provider, RecordHandler, Registry, Source,
@@ -84,6 +87,13 @@ impl Provider for Offline {
         })?;
         registry.add_check("numeric_statistics", |settings| {
             Ok(Box::new(NumericStatistics::new(&settings.parse()?)?))
+        })?;
+        registry.add_check("psi_drift", |settings| {
+            settings.parse::<PsiDriftSettings>()?.validate()?;
+            let stand_in = NullRatioSettings {
+                max_null_ratio: 1.0,
+            };
+            Ok(Box::new(NullRatio::new(&stand_in)?))
         })
     }
 }

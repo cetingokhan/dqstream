@@ -35,6 +35,9 @@ Positions of different lanes cannot be compared with each other.
 | Kind | The name a provider registers a component under, such as `kafka` or `null_ratio` |
 | Check name | What tells the checks of one field apart. It is the kind unless the configuration says otherwise |
 | Violation | A record that breaks the rule of a check that judges single records. A window can pass and still have violations |
+| Baseline | A file with the distribution a field is expected to have: counts in fixed bins. A check compares every window with it ([contract](contracts.md#baseline-file)) |
+| Bin | A range of values between two cut points (`edges`) of a baseline; the first and the last are open |
+| PSI | Population stability index: how far the shares of the bins in a window are from those of the baseline. 0 for the same shape |
 | Window | The records of one lane that are judged together. Every lane has its own, so `window_size` is a number of records per lane |
 | Close reason | Why a window ended: `count`, `duration` (by record time) or `idle` (nothing arrived, by the clock) |
 

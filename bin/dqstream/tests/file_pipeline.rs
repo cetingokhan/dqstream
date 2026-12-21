@@ -182,3 +182,101 @@ pipelines:
     assert_eq!(read("required.ndjson"), read("optional.ndjson"));
     fs::remove_dir_all(&directory).expect("cleanup");
 }
+
+#[tokio::test]
+async fn psi_drift_reports_a_shifted_window_the_same_way_on_every_reading() {
+    let directory = std::env::temp_dir().join(format!("dqstream-psi-{}", std::process::id()));
+    fs::create_dir_all(&directory).expect("a temporary directory");
+    let path = |name: &str| directory.join(name).display().to_string();
+    let baseline = serde_json::json!({
+        "schema_version": 1,
+        "kind": "dqstream.baseline",
+        "fields": { "amount": { "type": "numeric", "edges": [50], "counts": [500, 500] } },
+    });
+    fs::write(directory.join("baseline.json"), baseline.to_string()).expect("written");
+    // A window as the baseline has it, then one whose values all moved above 50.
+    let mut lines = String::new();
+    for number in 0..200 {
+        let amount = if number < 100 {
+            number
+        } else {
+            60 + number % 40
+        };
+        writeln!(lines, "{{\"amount\":{amount}}}").expect("a line");
+    }
+    fs::write(directory.join("in.ndjson"), lines).expect("written");
+    let file: PipelinesFile = yaml_serde::from_str(&format!(
+        r"
+version: 1
+pipelines:
+  - name: drift
+    source: {{ kind: file, path: '{input}' }}
+    sinks: [{{ kind: file, path: '{output}' }}]
+    processing: {{ window_size: 100 }}
+    targets:
+      - field: amount
+        extract: {{ mode: json_root, rule: $.amount }}
+        checks:
+          - kind: psi_drift
+            config: {{ baseline: '{baseline}', baseline_field: amount, max_psi: 0.1,
+                       critical_psi: 0.25 }}
+",
+        input = path("in.ndjson"),
+        output = path("out.ndjson"),
+        baseline = path("baseline.json"),
+    ))
+    .expect("a pipeline file");
+
+    let mut readings = Vec::new();
+    for _ in 0..2 {
+        let _ = fs::remove_file(directory.join("out.ndjson"));
+        let engine = Engine::builder()
+            .provider(&StandardProvider)
+            .build()
+            .expect("an engine");
+        let cancel = CancellationToken::new();
+        let running = engine.start(&file, &cancel).expect("the pipeline starts");
+        let text = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                let text = fs::read_to_string(directory.join("out.ndjson")).unwrap_or_default();
+                if text.ends_with('\n') && text.lines().count() >= 2 {
+                    return text;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the results are written");
+        cancel.cancel();
+        for (name, handle) in running {
+            assert!(handle.await.expect("no panic").is_ok(), "{name}");
+        }
+        let results: Vec<(String, String, Option<f64>)> = text
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("JSON"))
+            .map(|result| {
+                (
+                    result["status"].as_str().expect("a status").to_string(),
+                    result["severity"].as_str().expect("a severity").to_string(),
+                    result["observed"].as_f64(),
+                )
+            })
+            .collect();
+        readings.push(results);
+    }
+
+    let first = &readings[0];
+    assert_eq!(
+        (first[0].0.as_str(), first[0].1.as_str()),
+        ("passed", "info")
+    );
+    assert_eq!(first[0].2, Some(0.0));
+    assert_eq!(
+        (first[1].0.as_str(), first[1].1.as_str()),
+        ("failed", "critical")
+    );
+    // Reading the same records again gives the same index, to the last digit.
+    assert_eq!(readings[0], readings[1]);
+
+    fs::remove_dir_all(&directory).expect("cleanup");
+}
