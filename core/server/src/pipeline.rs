@@ -495,7 +495,9 @@ mod tests {
 
     use super::PipelineRunner;
     use crate::{
+        config::Publish,
         extras::{Extra, Receiver},
+        filter::Filtered,
         state::{Snapshot, StateStore},
     };
 
@@ -728,6 +730,34 @@ mod tests {
 
         assert!(outcome.is_ok(), "{outcome:?}");
         assert_eq!(calls, ["a stored", "b failed", "b stored", "commit 3 9"]);
+    }
+
+    #[tokio::test]
+    async fn commits_when_a_sink_takes_nothing_of_a_passing_window() {
+        let taken = Calls::default();
+        let output: (String, Box<dyn Output>) = (
+            "sinks[0]".into(),
+            Box::new(Filtered::new(
+                Box::new(Named {
+                    name: "filtered",
+                    errors: Vec::new(),
+                    calls: Arc::clone(&taken),
+                }),
+                Publish::Failed,
+            )),
+        );
+        let commits = Calls::default();
+
+        let (outcome, calls) = run_into(vec![output], Vec::new(), commits).await;
+
+        // The only results passed, so the sink was not called; the position was committed as
+        // usual, since there was nothing it had to store.
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert_eq!(
+            taken.lock().expect("no poisoned lock").clone(),
+            Vec::<String>::new()
+        );
+        assert_eq!(calls, ["commit 3 9"]);
     }
 
     #[tokio::test]

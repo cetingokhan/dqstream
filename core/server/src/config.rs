@@ -4,6 +4,7 @@
 use std::{net::SocketAddr, num::NonZeroU32, path::PathBuf};
 
 use dqstream_processor::ViolationSettings;
+use dqstream_sdk::Status;
 use serde::{Deserialize, Serialize};
 
 // ---------------------------------------------------------------------------
@@ -94,6 +95,9 @@ pub struct SinkConfig {
     /// dropped and logged.
     #[serde(default = "required_by_default")]
     pub required: bool,
+    /// Which results it is given. Like `required`, it is read by the engine, not by the provider.
+    #[serde(default)]
+    pub publish: Publish,
     /// The other keys of the sink.
     #[serde(flatten)]
     pub settings: yaml_serde::Mapping,
@@ -102,6 +106,34 @@ pub struct SinkConfig {
 /// A sink is required unless the file says otherwise.
 const fn required_by_default() -> bool {
     true
+}
+
+/// Which results a sink is given.
+#[derive(Debug, Default, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Publish {
+    /// Every result.
+    #[default]
+    All,
+    /// Only the results of checks that failed.
+    Failed,
+    /// The results of checks that failed or could not decide.
+    Problems,
+}
+
+impl Publish {
+    /// Whether a result with `status` is one of those it asked for.
+    ///
+    /// It looks at the status, not at `alert.firing`: a failed window that does not alert yet,
+    /// because of `alert_after`, still counts as failed.
+    #[must_use]
+    pub const fn includes(self, status: Status) -> bool {
+        match self {
+            Self::All => true,
+            Self::Failed => matches!(status, Status::Failed),
+            Self::Problems => matches!(status, Status::Failed | Status::Error),
+        }
+    }
 }
 
 /// Who is told about alerts: the results of checks that fire, and nothing else.

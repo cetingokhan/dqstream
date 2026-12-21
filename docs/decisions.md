@@ -24,6 +24,35 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Sink `publish`: `failed` only vs a second `problems` value
+
+- **Date and version:** 2026-12-21, `0.1.0-rc.1` at commit `b042eab` (issue [#165](https://github.com/cetingokhan/dqstream/issues/165))
+- **Goal:** decide what a sink that asked for failures gets when a check could not decide
+  (`status: error`).
+- **Options:** (a) `failed` only, errors excluded; (b) `failed`, plus `problems`, which also takes
+  errors.
+- **Metrics:** how surprising each is for an operator, and whether a sink can silently drop a
+  result that is not a pass.
+- **Benchmark:** none; judged on behavior.
+- **Result:** an error is not a pass, and with (a) a failures-only sink drops it without a trace.
+  With both values, `failed` keeps its literal meaning and an operator who wants errors too writes
+  `problems`, one word more.
+- **Chosen:** (b): `failed` stays literal, `problems` covers failed and error.
+
+### Sink `publish`: filter in the pipeline vs wrap the sink in the engine
+
+- **Date and version:** 2026-12-21, `0.1.0-rc.1` at commit `b042eab` (issue [#165](https://github.com/cetingokhan/dqstream/issues/165))
+- **Goal:** where to drop the results a sink did not ask for.
+- **Options:** (a) in `pipeline.rs`, where results are stored and handed to sinks; (b) an `Output`
+  wrapper built in `engine.rs` beside the sink.
+- **Metrics:** how many places know about the setting, whether retries and commits change, and how
+  providers stay unaware.
+- **Benchmark:** none; judged on behavior and on the existing tests.
+- **Result:** both keep providers unaware and commit the same position. (b) keeps `pipeline.rs` free
+  of the setting: the wrapper hands the sink only what it asked for, and an empty batch is the
+  sink's `Ok(())`, so storing and committing are exactly as before.
+- **Chosen:** (b): one place changes and the pipeline stays as it is.
+
 ### Kafka fetch size: `fetch.max.bytes` left to the client (16 MiB) vs 8 MiB vs 4 MiB
 
 - **Date and version:** 2026-12-20, `0.1.0` at commit `c81b214`
