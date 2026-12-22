@@ -105,7 +105,9 @@ there is nothing to gain yet. This is a judgment, not a measurement.
 
 ## Interfaces (sketch)
 
-The sketch compiles on its own; names and details will change in the design issue.
+The sketch from the design phase, kept to explain the choices. The interfaces as they are now are in
+[`sdk/src`](../../sdk/src): among others, `Record` also has headers and an optional payload,
+`RecordHandler::record` says whether the record was taken, and `Value` has exact whole numbers.
 
 ```rust
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;

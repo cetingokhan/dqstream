@@ -126,6 +126,11 @@ async fn the_kafka_source_continues_after_a_commit() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_kafka_source_keeps_a_record_that_is_not_taken() {
+    conformance::source_keeps_a_record_that_is_not_taken(&Topic::new()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_kafka_source_reports_errors_by_class() {
     conformance::source_reports_errors_by_class(&Topic::new()).await;
 }

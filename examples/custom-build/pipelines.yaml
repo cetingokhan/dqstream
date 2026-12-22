@@ -1,0 +1,15 @@
+# Checks that the amounts in orders.ndjson are multiples of 5. From this folder:
+#   DQSTREAM_PIPELINES_PATH=pipelines.yaml cargo run
+version: 1
+pipelines:
+  - name: prices
+    source: { kind: file, path: orders.ndjson }
+    sinks: [{ kind: file, path: results.ndjson }]
+    processing: { window_size: 4 }
+    targets:
+      - field: amount
+        extract: { mode: json_root, rule: $.amount }
+        checks:
+          - kind: multiple_of
+            config: { step: 5 }
+            violations: { max_records: 10 }

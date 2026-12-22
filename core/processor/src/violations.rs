@@ -126,6 +126,7 @@ fn violation(observation: Observation<'_>, include_value: bool) -> Violation {
         _ if !include_value => None,
         Value::Null => Some(serde_json::Value::Null),
         Value::Bool(value) => Some(value.into()),
+        Value::Integer(value) => whole(value),
         Value::Number(value) => number(value),
         Value::Text(text) => {
             // The last place at or before the limit that does not split a character.
@@ -144,6 +145,17 @@ fn violation(observation: Observation<'_>, include_value: bool) -> Violation {
         value,
         truncated,
     }
+}
+
+/// A whole number as JSON: exact if it fits 64 bits, signed or not, else the nearest double.
+///
+/// # Arguments
+///
+/// * `value` - the number as the record has it.
+fn whole(value: i128) -> Option<serde_json::Value> {
+    serde_json::Number::from_i128(value)
+        .map(Into::into)
+        .or_else(|| number(Value::Integer(value).as_f64()?))
 }
 
 /// A number as JSON, without a fraction if it is a whole one that a double holds exactly.
@@ -198,6 +210,13 @@ mod tests {
             (Value::Null, Some(json!(null))),
             (Value::Bool(true), Some(json!(true))),
             (Value::Number(-3.0), Some(json!(-3))),
+            (Value::Integer(-3), Some(json!(-3))),
+            (
+                Value::Integer(9_007_199_254_740_993),
+                Some(json!(9_007_199_254_740_993_i64)),
+            ),
+            (Value::Integer(u64::MAX.into()), Some(json!(u64::MAX))),
+            (Value::Integer(1 << 80), Some(json!(2.0_f64.powi(80)))),
             (Value::Number(2.5), Some(json!(2.5))),
             (Value::Number(1e300), Some(json!(1e300))),
             (Value::Text("a"), Some(json!("a"))),

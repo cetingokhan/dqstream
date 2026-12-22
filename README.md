@@ -163,7 +163,7 @@ set, and the other keys close a window earlier.
 | Results cannot be published | Nothing more is read or committed until they are; a Kafka consumer stays in its group |
 | An error that trying again cannot fix, such as a refused login | That pipeline stops; the others go on |
 | No pipeline is left | The process exits with a non-zero code |
-| A record that is not valid JSON | Counted in `records.malformed`, never fatal |
+| A record that is not valid JSON, or has no payload | Counted in `records.malformed`, never fatal |
 
 A failed check never stops anything. After a crash or restart, records are read again from the
 last published window, so a result can be written twice, with the same `id`.

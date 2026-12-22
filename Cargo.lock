@@ -185,6 +185,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "dqstream_example_custom_build"
+version = "0.1.0-rc.1"
+dependencies = [
+ "dqstream_provider_standard",
+ "dqstream_sdk",
+ "dqstream_server",
+ "serde",
+ "serde_json",
+ "stats_alloc",
+]
+
+[[package]]
 name = "dqstream_kafka_publisher"
 version = "0.1.0-rc.1"
 dependencies = [

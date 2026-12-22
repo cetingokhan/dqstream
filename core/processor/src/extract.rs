@@ -18,7 +18,9 @@ enum Slot {
     Null,
     /// A boolean.
     Bool(bool),
-    /// A number.
+    /// A whole number that JSON wrote as one and that fits 64 bits, signed or not.
+    Integer(i128),
+    /// Any other number.
     Number(f64),
     /// Range of the payload.
     Text(Range<usize>),
@@ -141,13 +143,22 @@ impl Extractor {
 
     /// Reads one record. Returns `false` if it is not valid JSON.
     ///
+    /// The 5 bytes that serializers with a schema registry write in front of the JSON, a zero
+    /// and the id of the schema, are skipped. JSON never starts with a zero byte, so nothing
+    /// else is taken for them.
+    ///
     /// # Arguments
     ///
     /// * `payload` - the bytes of one record, expected to be a JSON value.
     pub fn extract(&mut self, payload: &[u8]) -> bool {
         self.slots.fill(Slot::Missing);
         self.unescaped.clear();
-        let mut json = serde_json::Deserializer::from_slice(payload);
+        let text = if let [0, _, _, _, _, text @ ..] = payload {
+            text
+        } else {
+            payload
+        };
+        let mut json = serde_json::Deserializer::from_slice(text);
         let capture = Capture {
             node: &self.root,
             payload,
@@ -169,6 +180,7 @@ impl Extractor {
             None | Some(Slot::Missing) => Value::Missing,
             Some(Slot::Null) => Value::Null,
             Some(Slot::Bool(b)) => Value::Bool(*b),
+            Some(Slot::Integer(n)) => Value::Integer(*n),
             Some(Slot::Number(n)) => Value::Number(*n),
             Some(Slot::Text(range)) => payload
                 .get(range.clone())
@@ -233,15 +245,13 @@ impl<'de> Visitor<'de> for Capture<'_, '_> {
         Ok(())
     }
 
-    #[expect(clippy::cast_precision_loss, reason = "checks compare numbers as f64")]
     fn visit_i64<E>(mut self, value: i64) -> Result<(), E> {
-        self.set(&Slot::Number(value as f64));
+        self.set(&Slot::Integer(value.into()));
         Ok(())
     }
 
-    #[expect(clippy::cast_precision_loss, reason = "checks compare numbers as f64")]
     fn visit_u64<E>(mut self, value: u64) -> Result<(), E> {
-        self.set(&Slot::Number(value as f64));
+        self.set(&Slot::Integer(value.into()));
         Ok(())
     }
 
@@ -346,7 +356,7 @@ mod tests {
             values(&mut extractor, payload, 6),
             [
                 Value::Null,
-                Value::Number(-2.0),
+                Value::Integer(-2),
                 Value::Text("x"),
                 Value::Composite,
                 Value::Missing,
@@ -378,7 +388,7 @@ mod tests {
         let mut extractor = Extractor::new(["$.a"]).expect("valid rules");
         assert_eq!(
             values(&mut extractor, br#"{"a":1}"#, 1),
-            [Value::Number(1.0)]
+            [Value::Integer(1)]
         );
         assert_eq!(values(&mut extractor, b"{}", 1), [Value::Missing]);
     }
@@ -394,7 +404,7 @@ mod tests {
             (br#"{"p":{"a":1},"p":5}"#, [Value::Missing, Value::Missing]),
             (
                 br#"{"p":{"a":1,"b":{"c":2}},"p":{"a":3}}"#,
-                [Value::Number(3.0), Value::Missing],
+                [Value::Integer(3), Value::Missing],
             ),
             (
                 br#"{"p":{"b":{"c":2},"b":null}}"#,
@@ -425,10 +435,50 @@ mod tests {
         for (i, key) in keys.iter().enumerate() {
             let expected = match key.as_str() {
                 "k3" => Value::Null,
-                "k5" => Value::Number(1.0),
+                "k5" => Value::Integer(1),
                 _ => Value::Text(key),
             };
             assert_eq!(found[i], expected, "{key}");
+        }
+    }
+
+    #[test]
+    fn whole_numbers_are_exact_and_others_are_doubles() {
+        let mut extractor = Extractor::new(["$.a"]).expect("valid rules");
+        for (number, expected) in [
+            ("9007199254740993", Value::Integer(9_007_199_254_740_993)),
+            ("-9223372036854775808", Value::Integer(i128::from(i64::MIN))),
+            ("18446744073709551615", Value::Integer(i128::from(u64::MAX))),
+            // One more than 64 bits hold.
+            (
+                "18446744073709551616",
+                Value::Number(18_446_744_073_709_551_616.0),
+            ),
+            ("5.0", Value::Number(5.0)),
+            ("5e0", Value::Number(5.0)),
+        ] {
+            let payload = format!(r#"{{"a":{number}}}"#);
+            let found = values(&mut extractor, payload.as_bytes(), 1);
+            assert_eq!(found, [expected], "{number}");
+        }
+    }
+
+    #[test]
+    fn skips_the_schema_id_in_front_of_json() {
+        let mut extractor = Extractor::new(["$.a", "$.b"]).expect("valid rules");
+        // The id is `{"a"`, to show that it is not read as JSON.
+        let payload = b"\0{\"a\"{\"a\":\"text\",\"b\":7}";
+        assert_eq!(
+            values(&mut extractor, payload, 2),
+            [Value::Text("text"), Value::Integer(7)]
+        );
+        for payload in [
+            &b"\0"[..],
+            b"\0\0\0\0",
+            b"\0\0\0\0\x01",
+            b"\x01\0\0\0\x01{}",
+        ] {
+            assert!(!extractor.extract(payload), "{payload:?}");
         }
     }
 

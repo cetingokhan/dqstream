@@ -15,12 +15,37 @@ pub enum Value<'a> {
     Null,
     /// A boolean.
     Bool(bool),
-    /// A number.
+    /// A whole number, exactly as the record has it. Which numbers arrive like this depends on
+    /// the record: `5` does and `5.0` does not, though they are equal. A check that only needs
+    /// the amount takes both with [`Value::as_f64`].
+    Integer(i128),
+    /// Any other number: one with a fraction or an exponent, or too large to be read exactly.
     Number(f64),
     /// A string, borrowed from the record.
     Text(&'a str),
     /// An object or a list.
     Composite,
+}
+
+impl Value<'_> {
+    /// The value as a double, if it is a number of either kind. A whole number beyond 2^53 is
+    /// rounded, so compare [`Value::Integer`] itself where that matters, as for ids.
+    #[must_use]
+    #[inline]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "the documented rounding of large whole numbers"
+    )]
+    pub fn as_f64(self) -> Option<f64> {
+        match self {
+            // Nearly every whole number fits 64 bits, which the processor converts by itself.
+            Self::Integer(value) => {
+                Some(i64::try_from(value).map_or_else(|_| value as f64, |value| value as f64))
+            }
+            Self::Number(value) => Some(value),
+            _ => None,
+        }
+    }
 }
 
 /// What a check is given of one record.
@@ -90,4 +115,31 @@ pub trait Check: Send {
 
     /// Returns the verdict for the window and starts the next one.
     fn finish(&mut self) -> Outcome;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Value;
+
+    #[test]
+    fn both_kinds_of_number_are_a_double_and_nothing_else_is() {
+        for (value, expected) in [
+            (Value::Integer(-3), Some(-3.0)),
+            (Value::Number(2.5), Some(2.5)),
+            // Rounded to the nearest double, whether or not it fits 64 bits.
+            (
+                Value::Integer(9_007_199_254_740_993),
+                Some(9_007_199_254_740_992.0),
+            ),
+            (
+                Value::Integer(i128::from(u64::MAX)),
+                Some(18_446_744_073_709_551_616.0),
+            ),
+            (Value::Text("3"), None),
+            (Value::Bool(true), None),
+            (Value::Null, None),
+        ] {
+            assert_eq!(value.as_f64(), expected, "{value:?}");
+        }
+    }
 }

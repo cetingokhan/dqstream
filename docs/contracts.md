@@ -60,8 +60,9 @@ not judge single records. Records counted in `records.malformed` are not judged.
 
 `value` is a JSON string, number, boolean or `null`. It is absent, also when values are asked for,
 if the record had no such field or held an object or an array. A string is cut to at most 128
-bytes of UTF-8. A number is the double precision value the check saw, so a whole number beyond
-2^53 is rounded.
+bytes of UTF-8. A whole number that fits 64 bits is exact, so read it with a parser that keeps
+such numbers: many turn those beyond 2^53 into a double, which rounds them. Any other number is
+the double precision value the check saw.
 
 ### Alerts
 

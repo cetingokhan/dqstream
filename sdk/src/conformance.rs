@@ -18,6 +18,8 @@
 //!   ([`source_replays_what_is_not_committed`]);
 //! * continue after the committed position, losing nothing and repeating nothing older, and take
 //!   an empty commit or the same positions twice ([`source_continues_after_a_commit`]);
+//! * keep a record that the handler does not take, end the poll, and hand it over first in the
+//!   next one ([`source_keeps_a_record_that_is_not_taken`]);
 //! * report a failure as the kind of [`Error`] its documentation promises
 //!   ([`source_reports_errors_by_class`]).
 //!
@@ -87,7 +89,7 @@ use std::{
 use stats_alloc::{Region, StatsAlloc};
 
 use crate::{
-    BoxFuture, Check, CheckId, CheckResult, CloseReason, Error, Observation, Output,
+    BoxFuture, Check, CheckId, CheckResult, CloseReason, Error, Flow, Observation, Output,
     RESULT_SCHEMA_VERSION, Record, RecordHandler, Records, Severity, Source, Status, Value, Window,
 };
 
@@ -220,8 +222,60 @@ struct Seen {
 }
 
 impl RecordHandler for Seen {
-    fn record(&mut self, record: Record<'_>) {
+    fn record(&mut self, record: Record<'_>) -> Flow {
         self.records.push((record.lane, record.position));
+        Flow::Continue
+    }
+}
+
+/// What a record holds, copied to compare it with the same record handed over again.
+#[derive(PartialEq)]
+struct Copied {
+    /// Its lane and position.
+    place: (u32, u128),
+    /// Its time.
+    timestamp_ms: Option<i64>,
+    /// Its bytes.
+    payload: Option<Vec<u8>>,
+}
+
+/// Takes a record only when it is handed over for the second time.
+#[derive(Default)]
+struct Reluctant {
+    /// The record that was refused last and has not come again.
+    refused: Option<Copied>,
+    /// A record was refused in this poll, so no other may follow.
+    stopped: bool,
+    /// The records that were taken.
+    taken: Seen,
+}
+
+impl RecordHandler for Reluctant {
+    fn record(&mut self, record: Record<'_>) -> Flow {
+        let place = (record.lane, record.position);
+        assert!(
+            !self.stopped,
+            "record {place:?} was handed over after one that was not taken, in the same poll"
+        );
+        let copied = Copied {
+            place,
+            timestamp_ms: record.timestamp_ms,
+            payload: record.payload.map(<[u8]>::to_vec),
+        };
+        if let Some(refused) = self.refused.take() {
+            assert_eq!(
+                place, refused.place,
+                "a record that was not taken has to come first in the next poll"
+            );
+            assert!(
+                copied == refused,
+                "record {place:?} has another time or payload the second time"
+            );
+            return self.taken.record(record);
+        }
+        self.refused = Some(copied);
+        self.stopped = true;
+        Flow::Stop
     }
 }
 
@@ -440,6 +494,50 @@ pub async fn source_continues_after_a_commit(fixture: &impl SourceFixture) {
     read_to_the_end(&mut *second, &after_commit(&lanes), "after a commit").await;
 }
 
+/// A source keeps a record that the handler does not take: it ends the poll without counting it,
+/// and hands it over first, unchanged, in the next poll. Every record is refused once here, and
+/// in the end each was taken exactly once.
+///
+/// # Arguments
+///
+/// * `fixture` - the stream, which nothing was committed to.
+///
+/// # Panics
+///
+/// Panics if the source fails, hands over another record after or instead of the refused one,
+/// counts it, or loses or repeats a record.
+pub async fn source_keeps_a_record_that_is_not_taken(fixture: &impl SourceFixture) {
+    let step = "refusing each record once";
+    let lanes = expected(fixture);
+    let total: usize = lanes.iter().map(|(_, positions)| positions.len()).sum();
+    let mut source = open(fixture, step);
+    let mut handler = Reluctant::default();
+    let deadline = Instant::now() + WAIT;
+    while handler.taken.records.len() < total {
+        assert!(
+            Instant::now() < deadline,
+            "{step}: {} of {total} records were taken within {WAIT:?}",
+            handler.taken.records.len()
+        );
+        let before = handler.taken.records.len();
+        handler.stopped = false;
+        let count = source
+            .poll(BATCH, &mut handler)
+            .await
+            .unwrap_or_else(|error| panic!("{step}: poll failed: {error}"));
+        assert_eq!(
+            count,
+            handler.taken.records.len() - before,
+            "{step}: poll has to return how many records were taken"
+        );
+    }
+    assert_eq!(
+        by_lane(&handler.taken.records),
+        lanes,
+        "{step}: not the records of the stream, as (lane, positions)"
+    );
+}
+
 /// A source that cannot work reports the kind of error the fixture says it must, when it is
 /// opened or at its first poll. Does nothing if the fixture offers none.
 ///
@@ -491,6 +589,7 @@ pub async fn check_source<F: SourceFixture>(new_fixture: impl Fn() -> F) {
     source_hands_over_each_record_once(&new_fixture()).await;
     source_replays_what_is_not_committed(&new_fixture()).await;
     source_continues_after_a_commit(&new_fixture()).await;
+    source_keeps_a_record_that_is_not_taken(&new_fixture()).await;
     source_reports_errors_by_class(&new_fixture()).await;
 }
 
@@ -879,7 +978,7 @@ mod tests {
     };
 
     use super::{ErrorClass, OutputFixture, SourceFixture, Unusable, check_output, check_source};
-    use crate::{BoxFuture, CheckResult, Error, Output, Record, RecordHandler, Source};
+    use crate::{BoxFuture, CheckResult, Error, Flow, Output, Record, RecordHandler, Source};
 
     /// Drives a future that never has to wait.
     fn block_on<T>(future: impl Future<Output = T>) -> T {
@@ -899,6 +998,12 @@ mod tests {
         ForgetsCommits,
         /// The first record is handed over once more at the end.
         Repeats,
+        /// A record that is not taken is skipped.
+        Drops,
+        /// The poll goes on after a record that is not taken.
+        GoesOn,
+        /// A record that is not taken is counted.
+        Counts,
     }
 
     /// One lane of five records, and what was committed to it.
@@ -931,12 +1036,17 @@ mod tests {
                         5 if self.memory.fault == Fault::Repeats => 0,
                         _ => break,
                     };
-                    handler.record(Record {
-                        lane: 0,
-                        position,
-                        timestamp_ms: None,
-                        payload: b"{}",
-                    });
+                    let flow = handler.record(Record::new(0, position, Some(b"{}")));
+                    match (flow, self.memory.fault) {
+                        (Flow::Continue, _) => {}
+                        (Flow::Stop, Fault::GoesOn) => continue,
+                        (Flow::Stop, Fault::Drops) => {
+                            self.next += 1;
+                            break;
+                        }
+                        (Flow::Stop, Fault::Counts) => return Ok(count + 1),
+                        (Flow::Stop, _) => break,
+                    }
                     self.next += 1;
                     count += 1;
                 }
@@ -1006,6 +1116,24 @@ mod tests {
     #[should_panic(expected = "not the records of the stream")]
     fn a_source_that_repeats_a_record_fails() {
         block_on(check_source(|| memory(Fault::Repeats)));
+    }
+
+    #[test]
+    #[should_panic(expected = "has to come first in the next poll")]
+    fn a_source_that_drops_a_refused_record_fails() {
+        block_on(check_source(|| memory(Fault::Drops)));
+    }
+
+    #[test]
+    #[should_panic(expected = "in the same poll")]
+    fn a_source_that_goes_on_after_a_refused_record_fails() {
+        block_on(check_source(|| memory(Fault::GoesOn)));
+    }
+
+    #[test]
+    #[should_panic(expected = "how many records were taken")]
+    fn a_source_that_counts_a_refused_record_fails() {
+        block_on(check_source(|| memory(Fault::Counts)));
     }
 
     #[test]

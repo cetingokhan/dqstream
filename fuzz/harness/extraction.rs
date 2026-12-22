@@ -56,7 +56,10 @@ fn expected(held: Option<&Json>) -> Value<'_> {
         None => Value::Missing,
         Some(Json::Null) => Value::Null,
         Some(Json::Bool(b)) => Value::Bool(*b),
-        Some(Json::Number(n)) => Value::Number(n.as_f64().expect("a finite number")),
+        Some(Json::Number(n)) => n.as_i128().map_or_else(
+            || Value::Number(n.as_f64().expect("a finite number")),
+            Value::Integer,
+        ),
         Some(Json::String(text)) => Value::Text(text),
         Some(Json::Array(_) | Json::Object(_)) => Value::Composite,
     }

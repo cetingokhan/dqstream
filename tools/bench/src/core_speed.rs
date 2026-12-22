@@ -103,12 +103,10 @@ fn measure<'a>(checks: Checks, source: impl Fn(u32) -> (u32, &'a [u8])) -> Resul
         let start = Instant::now();
         for number in 0..RECORDS {
             let (lane, payload) = source(number);
-            processor.record(Record {
-                lane,
-                position: u128::from(number),
-                timestamp_ms: Some(i64::from(number)),
-                payload: black_box(payload),
-            });
+            let record = Record::new(lane, u128::from(number), Some(black_box(payload)))
+                .with_timestamp_ms(Some(i64::from(number)));
+            // A failure is looked for after the run.
+            let _ = processor.record(record);
             if number % 1000 == 999 {
                 windows += black_box(processor.take_closed()).len();
             }

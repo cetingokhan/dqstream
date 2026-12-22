@@ -12,7 +12,7 @@ use std::{
 };
 
 use dqstream_sdk::{
-    BoxFuture, Check, CheckResult, Error, Observation, Outcome, Output, Provider, Record,
+    BoxFuture, Check, CheckResult, Error, Flow, Observation, Outcome, Output, Provider, Record,
     RecordHandler, RecordVerdict, Registry, Severity, Source, Status, Value,
 };
 use dqstream_server::{Engine, config::PipelinesFile};
@@ -83,15 +83,14 @@ impl Source for MemorySource {
             if self.left == 0 {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
-            let count = self.left.min(max);
-            for _ in 0..count {
-                handler.record(Record {
-                    lane: 0,
-                    position: self.next,
-                    timestamp_ms: None,
-                    payload: b"{}",
-                });
+            let mut count = 0;
+            while count < self.left.min(max) {
+                if handler.record(Record::new(0, self.next, Some(b"{}"))) == Flow::Stop {
+                    // `next` still names the record, so the next poll starts with it.
+                    break;
+                }
                 self.next += 1;
+                count += 1;
             }
             self.left -= count;
             self.read.read.fetch_add(count, Ordering::SeqCst);

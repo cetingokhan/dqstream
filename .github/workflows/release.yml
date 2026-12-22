@@ -27,6 +27,8 @@ env:
   VERSION: ${{ inputs.version }}
   DRY_RUN: ${{ inputs.dry_run }}
   IMAGE: ghcr.io/${{ github.repository }}
+  # Off until the crate exists on crates.io and trusts this workflow: see docs/releasing.md.
+  PUBLISH_SDK: ${{ vars.PUBLISH_SDK == 'true' }}
 
 jobs:
   ready:
@@ -100,6 +102,9 @@ jobs:
         run: |
           (cd dist && sha256sum dqstream-*.tar.gz >SHA256SUMS)
           cargo xtask release notes "$VERSION" >dist/notes.md
+      # Builds the SDK from its package alone, as whoever depends on it does. Uploads nothing.
+      - name: The SDK can be published
+        run: cargo publish --dry-run --locked --package dqstream_sdk
       - name: Show what is published
         run: |
           # What the real run takes from the job ready: wrong plumbing shows up in a dry run too.
@@ -121,6 +126,11 @@ jobs:
             done
             echo "- the images of the two architectures stay visible as \`$IMAGE:$VERSION-amd64\` and \`-arm64\`"
             echo "- attestations of the image and of the archives"
+            if [ "$PUBLISH_SDK" = true ]; then
+              echo "- crate \`dqstream_sdk $VERSION\` on crates.io"
+            else
+              echo "- not the crate \`dqstream_sdk\`: the variable PUBLISH_SDK is not true"
+            fi
             echo
             echo "Files and checksums:"
             echo
@@ -159,7 +169,7 @@ jobs:
     permissions:
       contents: write # the tag and the GitHub release
       packages: write # the image
-      id-token: write # signing the provenance
+      id-token: write # signing the provenance, and the login to crates.io
       attestations: write
     env:
       GH_TOKEN: ${{ github.token }}
@@ -178,6 +188,12 @@ jobs:
           pattern: package-*
           path: dist
           merge-multiple: true
+      # Before anything is written, so that a missing permission stops the release here. The token
+      # is short-lived and this repository keeps none.
+      - name: Log in to crates.io
+        if: ${{ env.PUBLISH_SDK == 'true' }}
+        id: crates
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
       - name: Push the image
         id: image
         run: |
@@ -212,6 +228,11 @@ jobs:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.image.outputs.digest }}
           push-to-registry: true
+      - name: Publish the SDK
+        if: ${{ env.PUBLISH_SDK == 'true' }}
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates.outputs.token }}
+        run: cargo publish --locked --package dqstream_sdk
       - name: Tag and publish the release
         run: |
           cargo xtask release notes "$VERSION" >notes.md

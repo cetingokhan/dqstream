@@ -18,7 +18,7 @@ use syn::{
 };
 
 /// The folders of the repository that hold crates.
-const CRATES: [&str; 5] = ["sdk", "core", "providers", "bin", "tools"];
+const CRATES: [&str; 6] = ["sdk", "core", "providers", "bin", "examples", "tools"];
 
 /// Checks the sources of every crate and returns every problem at once.
 ///

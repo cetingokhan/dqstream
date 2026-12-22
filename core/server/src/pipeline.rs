@@ -490,7 +490,9 @@ mod tests {
     };
 
     use dqstream_processor::{Processor, TargetSpec, WindowLimits};
-    use dqstream_sdk::{BoxFuture, CheckResult, Error, Output, Record, RecordHandler, Source};
+    use dqstream_sdk::{
+        BoxFuture, CheckResult, Error, Flow, Output, Record, RecordHandler, Source,
+    };
     use tokio_util::sync::CancellationToken;
 
     use super::PipelineRunner;
@@ -535,12 +537,10 @@ mod tests {
                     return Ok(0);
                 }
                 self.left -= 1;
-                handler.record(Record {
-                    lane: 3,
-                    position: 9 - self.left,
-                    timestamp_ms: None,
-                    payload: b"{}",
-                });
+                assert_eq!(
+                    handler.record(Record::new(3, 9 - self.left, Some(b"{}"))),
+                    Flow::Continue
+                );
                 Ok(1)
             })
         }
@@ -844,12 +844,12 @@ mod tests {
                     return Ok(0);
                 }
                 match self.script.remove(0) {
-                    Some(position) => handler.record(Record {
-                        lane: 3,
-                        position,
-                        timestamp_ms: None,
-                        payload: b"{}",
-                    }),
+                    Some(position) => {
+                        assert_eq!(
+                            handler.record(Record::new(3, position, Some(b"{}"))),
+                            Flow::Continue
+                        );
+                    }
                     None => handler.revoked(&[3]),
                 }
                 Ok(1)
@@ -959,12 +959,10 @@ mod tests {
                     self.stop.cancel();
                 }
                 for lane in self.lanes.drain(..) {
-                    handler.record(Record {
-                        lane,
-                        position: 0,
-                        timestamp_ms: None,
-                        payload: b"{}",
-                    });
+                    assert_eq!(
+                        handler.record(Record::new(lane, 0, Some(b"{}"))),
+                        Flow::Continue
+                    );
                 }
                 Ok(count)
             })
@@ -1133,12 +1131,10 @@ mod tests {
                 match self.steps.pop_front() {
                     Some(Step::Read(positions)) => {
                         for position in positions.clone() {
-                            handler.record(Record {
-                                lane: 0,
-                                position,
-                                timestamp_ms: None,
-                                payload: b"{}",
-                            });
+                            assert_eq!(
+                                handler.record(Record::new(0, position, Some(b"{}"))),
+                                Flow::Continue
+                            );
                         }
                         Ok(positions.count())
                     }

@@ -26,7 +26,7 @@ pub use result::{
     AlertState, CheckId, CheckResult, CloseReason, RESULT_SCHEMA_VERSION, Records, Severity,
     Status, Violation, Violations, Window,
 };
-pub use source::{Record, RecordHandler, Source};
+pub use source::{Flow, Headers, Record, RecordHandler, Source};
 
 use std::{future::Future, pin::Pin};
 

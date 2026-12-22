@@ -3,10 +3,25 @@
 
 //! Reading records from a stream.
 
+use std::fmt;
+
 use crate::{BoxFuture, Error};
 
+/// The headers of one record, read only when somebody asks, so that they cost nothing otherwise.
+pub trait Headers {
+    /// The value of the last header called `name`; `None` if there is none, or it has no value.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the name, compared byte by byte.
+    fn last(&self, name: &str) -> Option<&[u8]>;
+}
+
 /// One record, lent by a source for the duration of a call. Nothing is copied.
-#[derive(Debug, Clone, Copy)]
+///
+/// A source builds it with [`Record::new`], so that it can gain fields without breaking a source.
+#[derive(Clone, Copy)]
+#[non_exhaustive]
 pub struct Record<'a> {
     /// Ordered part of the stream, for example a Kafka partition.
     pub lane: u32,
@@ -14,18 +29,87 @@ pub struct Record<'a> {
     pub position: u128,
     /// Time the broker or producer gave the record, in milliseconds since the Unix epoch.
     pub timestamp_ms: Option<i64>,
-    /// The record's bytes, still in the buffer of the source.
-    pub payload: &'a [u8],
+    /// The record's bytes, still in the buffer of the source. `None` if the record has no
+    /// payload at all, as a deletion in a compacted Kafka topic, which is not an empty one.
+    pub payload: Option<&'a [u8]>,
+    /// The record's headers; `None` if the stream has no such thing.
+    pub headers: Option<&'a dyn Headers>,
+}
+
+impl<'a> Record<'a> {
+    /// A record without a time and without headers.
+    ///
+    /// # Arguments
+    ///
+    /// * `lane` - ordered part of the stream.
+    /// * `position` - position within the lane.
+    /// * `payload` - the record's bytes; `None` if it has no payload at all.
+    #[must_use]
+    pub fn new(lane: u32, position: u128, payload: Option<&'a [u8]>) -> Self {
+        Self {
+            lane,
+            position,
+            timestamp_ms: None,
+            payload,
+            headers: None,
+        }
+    }
+
+    /// The record with the time the broker or producer gave it.
+    ///
+    /// # Arguments
+    ///
+    /// * `timestamp_ms` - milliseconds since the Unix epoch; `None` if it has no time.
+    #[must_use]
+    pub fn with_timestamp_ms(mut self, timestamp_ms: Option<i64>) -> Self {
+        self.timestamp_ms = timestamp_ms;
+        self
+    }
+
+    /// The record with its headers.
+    ///
+    /// # Arguments
+    ///
+    /// * `headers` - looked into only if somebody asks for one.
+    #[must_use]
+    pub fn with_headers(mut self, headers: &'a dyn Headers) -> Self {
+        self.headers = Some(headers);
+        self
+    }
+}
+
+/// The payload may be confidential, so only its length is printed.
+impl fmt::Debug for Record<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Record")
+            .field("lane", &self.lane)
+            .field("position", &self.position)
+            .field("timestamp_ms", &self.timestamp_ms)
+            .field("payload_bytes", &self.payload.map(<[u8]>::len))
+            .finish_non_exhaustive()
+    }
+}
+
+/// Whether a source goes on after a record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use = "a source has to keep a record that was not taken"]
+pub enum Flow {
+    /// The record was taken. The next one may follow.
+    Continue,
+    /// The record was **not** taken, and the handler can take no other now. The source keeps
+    /// it, ends the poll without counting it, and hands it over first in the next poll.
+    Stop,
 }
 
 /// Receives the records of a [`Source::poll`] call, one at a time.
 pub trait RecordHandler: Send {
-    /// Looks at one record. The record cannot be kept after the call.
+    /// Looks at one record and says whether it was taken. The record cannot be kept after the
+    /// call.
     ///
     /// # Arguments
     ///
     /// * `record` - borrowed from the source; copy what has to be kept.
-    fn record(&mut self, record: Record<'_>);
+    fn record(&mut self, record: Record<'_>) -> Flow;
 
     /// Says that lanes were taken away from the source, for example Kafka partitions that moved
     /// to another consumer of the group.
@@ -52,6 +136,10 @@ pub trait Source: Send {
     ///
     /// Waits a bounded time for the first record and returns `Ok(0)` if none arrives.
     /// Records already given to the handler stay handled if the future is dropped.
+    ///
+    /// If the handler answers [`Flow::Stop`], the call ends at once, with the number of records
+    /// that were taken before, which may be 0. The record that was not taken is handed over
+    /// first by the next call, the same as before, unless its lane is taken away until then.
     ///
     /// A source whose lanes can be taken away reports them with [`RecordHandler::revoked`],
     /// after the records it handed over before and before any it reads again. It reports each
@@ -107,5 +195,18 @@ pub trait Source: Send {
     ) -> BoxFuture<'a, Error> {
         let _ = revoked;
         Box::pin(std::future::pending())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Record;
+
+    #[test]
+    fn does_not_print_the_payload() {
+        let record = Record::new(1, 2, Some(b"hunter2"));
+        let printed = format!("{record:?}");
+        assert!(printed.contains("payload_bytes: Some(7)"), "{printed}");
+        assert!(!printed.contains("104"), "{printed}");
     }
 }

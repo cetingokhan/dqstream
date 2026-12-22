@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use dqstream_sdk::{BoxFuture, Error, Record, RecordHandler, Source};
+use dqstream_sdk::{BoxFuture, Error, Flow, Record, RecordHandler, Source};
 use serde::Deserialize;
 use tokio::{
     fs,
@@ -156,11 +156,23 @@ impl FileSource {
                 )));
             }
             if newline.is_some() && self.line.is_empty() {
-                count += hand_over(handler, &mut self.next, self.resume_at, &available[..take]);
+                let line = &available[..take];
+                match hand_over(handler, &mut self.next, self.resume_at, line) {
+                    Some(handed) => count += handed,
+                    // Not consumed, so the next poll finds the line where it is.
+                    None => break,
+                }
             } else {
+                let before = self.line.len();
                 self.line.extend_from_slice(&available[..take]);
                 if newline.is_some() {
-                    count += hand_over(handler, &mut self.next, self.resume_at, &self.line);
+                    let handed = hand_over(handler, &mut self.next, self.resume_at, &self.line);
+                    let Some(handed) = handed else {
+                        // As before this block, which is not consumed.
+                        self.line.truncate(before);
+                        break;
+                    };
+                    count += handed;
                     self.line.clear();
                     // A line of megabytes does not keep its memory.
                     self.line.shrink_to(READ_BLOCK);
@@ -186,7 +198,8 @@ impl FileSource {
 }
 
 /// Hands over the line numbered `*next`, unless it is blank or was committed by an earlier run,
-/// and counts it. Returns how many records were handed over, 0 or 1.
+/// and counts it. Returns how many records were handed over, 0 or 1, or `None` if the handler
+/// did not take the record; then the line is not counted.
 ///
 /// # Arguments
 ///
@@ -199,18 +212,13 @@ fn hand_over(
     next: &mut u128,
     resume_at: u128,
     line: &[u8],
-) -> usize {
+) -> Option<usize> {
     let handed = *next >= resume_at && !line.trim_ascii().is_empty();
-    if handed {
-        handler.record(Record {
-            lane: 0,
-            position: *next,
-            timestamp_ms: None,
-            payload: line,
-        });
+    if handed && handler.record(Record::new(0, *next, Some(line))) == Flow::Stop {
+        return None;
     }
     *next += 1;
-    usize::from(handed)
+    Some(usize::from(handed))
 }
 
 /// The temporary file that a new position is written to before it replaces the old one.
@@ -334,7 +342,7 @@ impl Source for FileSource {
 mod tests {
     use std::io::Write as _;
 
-    use dqstream_sdk::{Error, Record, RecordHandler, Source};
+    use dqstream_sdk::{Error, Flow, Record, RecordHandler, Source};
 
     use super::{FileSource, FileSourceConfig};
     use crate::test_dir::TestDir;
@@ -343,9 +351,10 @@ mod tests {
     struct Seen(Vec<(u128, String)>);
 
     impl RecordHandler for Seen {
-        fn record(&mut self, record: Record<'_>) {
-            let text = String::from_utf8_lossy(record.payload).into_owned();
+        fn record(&mut self, record: Record<'_>) -> Flow {
+            let text = String::from_utf8_lossy(record.payload.expect("a line")).into_owned();
             self.0.push((record.position, text));
+            Flow::Continue
         }
     }
 
@@ -498,6 +507,49 @@ mod tests {
         assert_eq!(seen, records(&[(0, "a"), (1, &long), (2, "b"), (3, &long)]));
     }
 
+    /// Takes every record only when it is offered for the second time.
+    #[derive(Default)]
+    struct Reluctant {
+        refused: Option<u128>,
+        seen: Seen,
+    }
+
+    impl RecordHandler for Reluctant {
+        fn record(&mut self, record: Record<'_>) -> Flow {
+            if self.refused.replace(record.position) == Some(record.position) {
+                return self.seen.record(record);
+            }
+            Flow::Stop
+        }
+    }
+
+    #[tokio::test]
+    async fn a_line_that_is_not_taken_comes_again_wherever_it_lies() {
+        let directory = TestDir::new("refused");
+        // The second line goes beyond the first block, and the third beyond two more.
+        let lines = [
+            "a".to_string(),
+            "b".repeat(super::READ_BLOCK),
+            "c".repeat(2 * super::READ_BLOCK + 7),
+            "d".to_string(),
+        ];
+        let text = format!("{}\n", lines.join("\n"));
+        std::fs::write(directory.path("in.ndjson"), text).expect("written");
+        let mut source = open(&directory, false);
+        let mut handler = Reluctant::default();
+        let mut taken = Vec::new();
+        for _ in 0..=lines.len() {
+            taken.push(source.poll(10, &mut handler).await.expect("a poll"));
+        }
+        // Each poll takes the line refused before, and is refused the next one.
+        assert_eq!(taken, [0, 1, 1, 1, 1]);
+        let expected: Vec<_> = (0..).zip(lines).collect();
+        assert!(
+            handler.seen.0 == expected,
+            "other lines, or in another order"
+        );
+    }
+
     /// Time per line of a file of 200,000 lines of 1 KiB in the page cache. Run it with
     /// `cargo test --release -p dqstream_provider_standard -- --ignored file_read_speed --nocapture`.
     #[tokio::test]
@@ -505,8 +557,9 @@ mod tests {
     async fn file_read_speed() {
         struct Count(usize);
         impl RecordHandler for Count {
-            fn record(&mut self, record: Record<'_>) {
-                self.0 += std::hint::black_box(record.payload).len();
+            fn record(&mut self, record: Record<'_>) -> Flow {
+                self.0 += std::hint::black_box(record.payload).map_or(0, <[u8]>::len);
+                Flow::Continue
             }
         }
 
