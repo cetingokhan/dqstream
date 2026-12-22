@@ -284,7 +284,7 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 - **Chosen:** 40 MiB: three times the normal peak, above the 35.7 MiB of a stop of 9 s, and it
   still fails a leak of more than about 50 bytes per record (28 MiB over the 600,000 records of a
   run). It is the limit of "about 40 MiB" in the
-  [decisions of the performance review](#decisions-of-the-performance-review-of-2026-12-20-what-is-done-tried-first-or-left-out).
+  [entry on speed work](#malformed-records-and-speed-work-that-was-tried-first-or-left-out).
 
 
 ### Result messages of the Kafka sink: a key and a body of their own per result vs buffers reused
@@ -333,41 +333,31 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 - **Chosen:** (a): within half a nanosecond of the best at the usual 10 to 20 bins, never far
   behind at any size, and correct for any edges without a second path to test.
 
-### Decisions of the performance review of 2026-12-20: what is done, tried first, or left out
-
-These were judged in discussion with the maintainer, without a benchmark of their own; the
-measured comparisons of the same review have their own entries. The review is the working file
-`docs/performance-review.md`, which is not committed.
+### Malformed records, and speed work that was tried first or left out
 
 - **Date and version:** 2026-12-20, `0.1.0` at commit `37cd478`
-- **Goal:** settle the items of the review that need a decision before anyone writes code.
+- **Goal:** settle what needs a decision before code is written, after a review of performance. The
+  measured comparisons of that review have entries of their own.
 - **Options and chosen:**
-  - **What a malformed record is (C3, #84):** (a) one whose configured fields cannot be read, or
-    (b) one that is not valid JSON and UTF-8 as a whole. Chosen (a): a record cut short or invalid as
-    JSON counts as malformed whatever is configured, as today, but text in fields nobody reads is not
-    checked for UTF-8, which keeps the fast path. To be written down in the contracts and in #84.
-  - **A SIMD JSON parser behind `Extractor` (C1):** (a) refuse, (b) measure a prototype first,
-    (c) adopt. Chosen (b): `sonic-rs` and `simd-json` use `unsafe` inside and change what is
-    read, so the benefit is measured first, with a conformance corpus, and nothing is merged;
-    the decision is taken again with the numbers.
-  - **Release profile (F):** `panic = "abort"`, `lto = "thin"`, profile guided optimization and
-    `target-cpu` are all measured, each with its own entry, and then compared with what DataFusion
-    recommends (`target-cpu=native`, `lto = true` with `codegen-units = 1`, PGO, optionally
-    `snmalloc`; no `panic = "abort"`). We ship one generic binary, so `native` does not apply.
-  - **Gates in CI (A4, A5):** the smoke run with a limit on peak memory (about 40 MiB, with
-    speed and latency not gated) is added. The gate on instruction counts is left out for now
-    (a new tool, Linux only, 3 to 5 more minutes); its analysis is in #153.
-  - **Changes of the SDK interface (D3, C5, D4, D7, B8):** none for now. Each changes what a
-    provider author sees and needs an issue first.
-  - **Allocation test (A2, A3):** `stats_alloc` behind the `conformance` feature of the SDK
-    (MIT, no dependencies, about 280 lines), on condition that `cargo deny` passes and the
-    release dependency tree does not change; the choice has its own entry in the change that adds it.
-  - **Hash of `duplicate_ratio` (D1):** SipHash stays, see the entry on its hash.
+  - **What a malformed record is ([#84](https://github.com/cetingokhan/dqstream/issues/84)):** (a) one
+    whose configured fields cannot be read, or (b) one that is not valid JSON and UTF-8 as a whole.
+    Chosen (a): a record cut short or invalid as JSON counts as malformed whatever is configured, but
+    text in fields nobody reads is not checked for UTF-8, which keeps the fast path.
+  - **A SIMD JSON parser behind `Extractor`:** (a) refuse, (b) measure a prototype first, (c) adopt.
+    Chosen (b): `sonic-rs` and `simd-json` use `unsafe` inside and change what is read, so the
+    benefit is measured first, with a conformance corpus, and decided again with the numbers.
+  - **Release profile:** `panic = "abort"`, `lto = "thin"`, profile guided optimization and
+    `target-cpu` are measured before any is used, each with its own entry. We ship one generic
+    binary, so `target-cpu=native`, which DataFusion recommends, does not apply.
+  - **Gates in CI:** the smoke run gets a limit on peak memory, about 40 MiB; speed and latency are
+    not gated. A gate on instruction counts is left out for now: a new tool, Linux only, 3 to 5 more
+    minutes ([#153](https://github.com/cetingokhan/dqstream/issues/153)).
+  - **Changes of the SDK interface for speed:** none for now. Each changes what a provider author
+    sees and needs an issue first.
 - **Metrics:** none measured here; risk to correctness, `unsafe` and dependencies, size of the
   change against the gain.
 - **Benchmark:** none.
-- **Result:** the items above are decided or have a next step; the rest of the review is not
-  affected.
+- **Result:** each item above is decided or has a next step.
 - **Chosen:** as listed, because the project prefers few dependencies and no `unsafe`, and keeps
   speed work that has a measured gain.
 
