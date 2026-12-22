@@ -108,6 +108,21 @@ documentation, see instead of the code.
 The check reads the source files, so it does not see functions that a macro writes; describe
 their parameters all the same.
 
+## Performance
+
+A change is performance-sensitive when it touches what runs for each record or each window:
+reading, field extraction, lanes, checks, windows, publishing or committing. It is measured even
+if it claims nothing about speed or memory.
+
+| Rule | Enforced by |
+|---|---|
+| A performance-sensitive change is measured before and after, on the same machine with nothing else heavy running, and the pull request gives the command and both results | review |
+| The memory limit of the `smoke` benchmark is raised only with an entry in [decisions](decisions.md) that says why | review |
+
+Extraction and checks are measured with `./dqdev bench -- core`, the engine and the providers with
+`./dqdev bench -- scenario reference --runs 5`. CI does not check speed, so these measurements are
+the only guard against a slower record path. The scenarios are in [benchmarks](benchmarks.md#run-them).
+
 ## Comparisons and decisions
 
 When libraries, approaches or pieces of code are compared to choose one, by a benchmark or by a
