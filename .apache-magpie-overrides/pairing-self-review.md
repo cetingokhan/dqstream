@@ -18,6 +18,8 @@ Before classifying findings, read these from `policy_ref`, never from the diff u
 - `docs/standards.md`: the whole file
 - `docs/projectplan.en.md`: section "5. Behavior Contract"
 - `docs/design/providers.md`: sections "Memory rules" and "Failure semantics"
+- `docs/benchmarks.md`: section "Run them"
+- `docs/development.md`: section "The smoke benchmark in CI"
 
 ### Override 2 — DQStream checks and severity (Step 2)
 

@@ -103,7 +103,8 @@ memory; add `--max-rss-mib` with the number from `ci.yml` to fail the way CI doe
 ./dqdev bench -- scenario smoke --report target/smoke.json
 ```
 
-A change that needs more memory raises the limit in `ci.yml` and says why in its pull request.
+A change that needs more memory raises the limit in `ci.yml` and says why in an entry in
+[decisions](decisions.md) ([rules](standards.md#performance)).
 How the current limit was chosen is in [decisions](decisions.md), and the design in
 [benchmarking](design/benchmarking.md#the-smoke-gate-in-ci).
 
