@@ -89,10 +89,7 @@ fn usable(path: &Path) -> std::io::Result<()> {
     {
         Ok(mut file) => complete_length(&mut file).map(|_| ()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let folder = path
-                .parent()
-                .filter(|folder| !folder.as_os_str().is_empty());
-            std::fs::metadata(folder.unwrap_or(Path::new("."))).map(|_| ())
+            std::fs::metadata(folder(path)).map(|_| ())
         }
         Err(e) => Err(e),
     }
@@ -112,7 +109,22 @@ fn open(path: &Path) -> std::io::Result<std::fs::File> {
         .open(path)?;
     let complete = complete_length(&mut file)?;
     file.set_len(complete)?;
+    // A new file is found after a crash only once its folder is on disk. Done at every opening,
+    // for a file that was created and not synced before.
+    #[cfg(unix)]
+    std::fs::File::open(folder(path))?.sync_all()?;
     Ok(file)
+}
+
+/// The folder a file is in.
+///
+/// # Arguments
+///
+/// * `path` - the file; a bare name is in the working directory.
+fn folder(path: &Path) -> &Path {
+    path.parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
 }
 
 /// Where the last complete line ends, which is the whole file unless a crash interrupted a

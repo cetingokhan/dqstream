@@ -302,6 +302,9 @@ impl PipelineRunner {
             if !results.is_empty() && !self.publish(results, &mut positions).await? {
                 return Ok(());
             }
+            // Before the new positions come in: a lane that was taken away and given back would
+            // lose them along with those of before.
+            self.drop_taken_away();
             self.pending.extend(positions);
         }
         self.commit(false).await
@@ -315,13 +318,7 @@ impl PipelineRunner {
     ///
     /// * `now` - commit even if the last commit was not long ago, as at the end.
     async fn commit(&mut self, now: bool) -> Result<(), Error> {
-        for lane in self.processor.take_revoked() {
-            // Nothing is left to commit, so nothing is failing.
-            if self.pending.remove(&lane).is_some() && self.pending.is_empty() {
-                self.failed_commits = 0;
-                self.reporter.committing(false);
-            }
-        }
+        self.drop_taken_away();
         let due = now
             || self
                 .committed_at
@@ -329,23 +326,67 @@ impl PipelineRunner {
         if self.pending.is_empty() || !due {
             return Ok(());
         }
-        if let Some(state) = &mut self.state {
-            let snapshot = Snapshot::new(
-                self.name.clone(),
-                self.source.stream(),
-                self.processor.alert_counters(),
-            );
-            let saved = save(
-                &self.name,
-                state.as_mut(),
-                &self.cancel_token,
-                &mut self.reporter,
-                &snapshot,
-            )
-            .await?;
-            if !saved {
-                return Ok(());
+        let started = Instant::now();
+        let committed = self.save_and_commit().await;
+        // Records were not asked for meanwhile, so no lane was seen to be quiet.
+        if started.elapsed() >= STAND_BY_AFTER {
+            self.processor.restart_idle_clocks();
+        }
+        committed
+    }
+
+    /// Forgets the positions of lanes that were taken away.
+    fn drop_taken_away(&mut self) {
+        for lane in self.processor.take_revoked() {
+            // Nothing is left to commit, so nothing is failing.
+            if self.pending.remove(&lane).is_some() && self.pending.is_empty() {
+                self.failed_commits = 0;
+                self.reporter.committing(false);
             }
+        }
+    }
+
+    /// Saves the state, if any is kept. A save can be tried for a long time, so the source is
+    /// told to stand by meanwhile, as while publishing. Returns `false` if cancelled first.
+    async fn save_state(&mut self) -> Result<bool, Error> {
+        let Self {
+            name,
+            source,
+            processor,
+            cancel_token,
+            reporter,
+            state,
+            ..
+        } = self;
+        let Some(state) = state else {
+            return Ok(true);
+        };
+        let snapshot = Snapshot::new(name.clone(), source.stream(), processor.alert_counters());
+        let mut revoked = Vec::new();
+        let mut note = |lanes: &[u32]| revoked.extend_from_slice(lanes);
+        let stand_by = async {
+            tokio::time::sleep(STAND_BY_AFTER).await;
+            source.stand_by(&mut note).await
+        };
+        let saving = save(name, state.as_mut(), cancel_token, reporter, &snapshot);
+        let saved = tokio::select! {
+            biased;
+            saved = saving => saved,
+            error = stand_by => Err(error),
+        };
+        processor.revoked(&revoked);
+        saved
+    }
+
+    /// The rest of [`PipelineRunner::commit`], once there is something to commit and it is due.
+    async fn save_and_commit(&mut self) -> Result<(), Error> {
+        if !self.save_state().await? {
+            return Ok(());
+        }
+        // A lane may have been taken away while the state was saved.
+        self.drop_taken_away();
+        if self.pending.is_empty() {
+            return Ok(());
         }
         let positions: Vec<(u32, u128)> = self.pending.iter().map(|(l, p)| (*l, *p)).collect();
         match self.source.commit(&positions).await {
@@ -544,7 +585,7 @@ mod tests {
     };
     use tokio_util::sync::CancellationToken;
 
-    use super::PipelineRunner;
+    use super::{PipelineRunner, STAND_BY_AFTER};
     use crate::{
         config::Publish,
         extras::{Extra, Receiver},
@@ -1057,6 +1098,172 @@ mod tests {
         runner.processor.revoked(&[3]);
         runner.commit(true).await.expect("nothing left to commit");
         assert_eq!(health.state("p"), Some(State::Running));
+    }
+
+    #[tokio::test]
+    async fn commits_a_lane_that_was_taken_away_and_given_back_before_the_next_commit() {
+        let calls = Calls::default();
+        let stop = CancellationToken::new();
+        let targets = vec![TargetSpec {
+            field: "a".into(),
+            path: "$.a".into(),
+            checks: vec![counting::spec()],
+        }];
+        let limits = WindowLimits {
+            records: Some(1),
+            ..WindowLimits::default()
+        };
+        let mut runner = PipelineRunner::new(
+            "p".into(),
+            Box::new(Stepped {
+                script: Vec::new(),
+                calls: Arc::clone(&calls),
+                stop: stop.clone(),
+            }),
+            only(Flaky {
+                errors: Vec::new(),
+                calls: Arc::clone(&calls),
+            }),
+            Processor::new("p", "s", limits, targets).expect("a valid configuration"),
+            stop,
+        );
+        runner.pending.insert(3, 9);
+        runner.processor.revoked(&[3]);
+        let _ = runner.processor.record(Record::new(3, 20, Some(b"{}")));
+
+        runner.deliver().await.expect("delivered");
+
+        let calls = calls.lock().expect("no poisoned lock").clone();
+        assert_eq!(calls, ["published", "commit 3 20"]);
+    }
+
+    /// Takes this long to save.
+    struct Slow(Duration);
+
+    impl StateStore for Slow {
+        fn location(&self) -> String {
+            "slow".into()
+        }
+
+        fn load(&mut self) -> BoxFuture<'_, Result<Option<Snapshot>, Error>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn save<'a>(&'a mut self, _: &'a Snapshot) -> BoxFuture<'a, Result<(), Error>> {
+            Box::pin(async {
+                tokio::time::sleep(self.0).await;
+                Ok(())
+            })
+        }
+    }
+
+    /// Notes that it was told to stand by, and takes `lost` away then.
+    struct Standing {
+        lost: Vec<u32>,
+        calls: Calls,
+    }
+
+    impl Source for Standing {
+        fn stream(&self) -> &'static str {
+            "s"
+        }
+
+        fn poll<'a>(
+            &'a mut self,
+            _: usize,
+            _: &'a mut dyn RecordHandler,
+        ) -> BoxFuture<'a, Result<usize, Error>> {
+            Box::pin(async { Ok(0) })
+        }
+
+        fn commit<'a>(
+            &'a mut self,
+            positions: &'a [(u32, u128)],
+        ) -> BoxFuture<'a, Result<(), Error>> {
+            for (lane, position) in positions {
+                note(&self.calls, format!("commit {lane} {position}"));
+            }
+            Box::pin(async { Ok(()) })
+        }
+
+        fn stand_by<'a>(
+            &'a mut self,
+            revoked: &'a mut (dyn FnMut(&[u32]) + Send),
+        ) -> BoxFuture<'a, Error> {
+            note(&self.calls, "stand by");
+            revoked(&self.lost);
+            Box::pin(std::future::pending())
+        }
+    }
+
+    /// A runner whose state takes `slow` to save, with a window of lane 1 that is not complete
+    /// and whose records have stopped, as of `quiet`, and results of lanes 3 and 4 to commit.
+    fn waiting_to_save(
+        slow: Duration,
+        lost: Vec<u32>,
+        calls: &Calls,
+        quiet: Instant,
+    ) -> PipelineRunner {
+        let targets = vec![TargetSpec {
+            field: "a".into(),
+            path: "$.a".into(),
+            checks: vec![counting::spec()],
+        }];
+        let limits = WindowLimits {
+            records: Some(10),
+            idle: Some(Duration::from_secs(100)),
+            ..WindowLimits::default()
+        };
+        let mut runner = PipelineRunner::new(
+            "p".into(),
+            Box::new(Standing {
+                lost,
+                calls: Arc::clone(calls),
+            }),
+            only(Flaky {
+                errors: Vec::new(),
+                calls: Calls::default(),
+            }),
+            Processor::new("p", "s", limits, targets).expect("a valid configuration"),
+            CancellationToken::new(),
+        )
+        .keeping(Box::new(Slow(slow)));
+        let _ = runner.processor.record(Record::new(1, 0, Some(b"{}")));
+        // The first look finds a new record, the second one starts the clock.
+        runner.processor.close_idle(quiet);
+        runner.processor.close_idle(quiet);
+        runner.pending.extend([(3, 9), (4, 9)]);
+        runner
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stands_by_while_the_state_is_saved_and_drops_what_is_taken_away() {
+        let calls = Calls::default();
+        let mut runner = waiting_to_save(Duration::from_secs(600), vec![3], &calls, Instant::now());
+
+        runner.commit(true).await.expect("committed");
+
+        let calls = calls.lock().expect("no poisoned lock").clone();
+        assert_eq!(calls, ["stand by", "commit 4 9"]);
+    }
+
+    #[tokio::test]
+    async fn does_not_count_the_time_of_a_save_as_quiet() {
+        let quiet = Instant::now();
+        // Real time: the idle clocks do not follow the paused one.
+        let mut runner = waiting_to_save(
+            STAND_BY_AFTER + Duration::from_millis(100),
+            Vec::new(),
+            &Calls::default(),
+            quiet,
+        );
+
+        runner.commit(true).await.expect("committed");
+        runner
+            .processor
+            .close_idle(quiet + Duration::from_secs(101));
+
+        assert_eq!(runner.processor.take_closed().len(), 0);
     }
 
     #[tokio::test]

@@ -246,7 +246,8 @@ acts on [`alert.firing`](contracts.md#alerts).
 It is a small JSON file, written after results are published and before positions are committed,
 so every batch of completed windows costs a write to disk. It is replaced in one step, through
 `<state_file>.tmp`, so a crash leaves the previous one. While it cannot be written, the pipeline
-waits and commits nothing, as when results cannot be published.
+waits and commits nothing, as when results cannot be published: the source stands by, and
+stays in its consumer group.
 
 - A count belongs to the field and the name of its check. Renaming either starts it again.
 - A pipeline that cannot write the file stops when it starts, before it reads anything.

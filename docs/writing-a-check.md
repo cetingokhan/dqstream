@@ -266,7 +266,7 @@ The smallest examples are the file [source](../providers/standard/src/file_sourc
   it, end the poll without counting it, and hand it over first in the next poll, unless its lane
   is taken away until then. The engine will use this while it fetches a schema it does not know.
 - A source that has to stay in touch with its server implements `stand_by`, which runs while
-  results cannot be published.
+  results cannot be published or the state cannot be saved.
 - A source whose lanes can be taken away reports them with `RecordHandler::revoked`, or with the
   callback of `stand_by`, and its `commit` leaves out a lane that is lost and not reported
   yet.
