@@ -23,3 +23,5 @@ pipelines:
               expect: >-
                 "EUR" != currency
               max_violation_ratio: 1
+      - record: readable
+        checks: [{ kind: unreadable_ratio, config: { max_unreadable_ratio: 0.02 } }]

@@ -579,6 +579,41 @@ An expression has at most 4,096 bytes and 64 levels of brackets, signs and compu
 loops, so the time for a record is bounded by its length and by the texts of the record that it
 compares or measures, and it allocates nothing.
 
+## Record check: `unreadable_ratio`
+
+The share of records in a window that could not be read, for example because a producer sends broken
+JSON. Every other check judges only the records that were read, so a window with a few of
+those left can pass all of them.
+
+```yaml
+targets:
+  - record: readable
+    checks:
+      - kind: unreadable_ratio
+        config:
+          max_unreadable_ratio: 0.01
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `max_unreadable_ratio` | yes | The largest share that still passes, from 0 to 1. `0` allows no unreadable record |
+
+It needs no `fields`; `record` is a name of your choice, which results report as `target`.
+
+A record is unreadable if it is not valid JSON, is cut short or has no payload. These are the
+records that `records.malformed` of every result counts. A Kafka topic with deletions (tombstones)
+has records without a payload, which count as well. The text of a field that no target reads is not
+checked for valid UTF-8. A field that is missing or of an unexpected type does not make a record
+unreadable.
+
+| Status | Severity | When |
+|---|---|---|
+| `passed` | `info` | The share is at most `max_unreadable_ratio` |
+| `failed` | `warning` | The share is above it, also when no record could be read |
+
+An unreadable record breaks the rule of this check, so the result counts those records and names
+them if [`violations.max_records`](../../../docs/running.md#records-that-break-a-rule) is set.
+
 ## Guarantees and limits
 
 - The file source and output pass the SDK's [conformance
@@ -608,7 +643,7 @@ compares or measures, and it allocates nothing.
   starts: an input that is cut short while it runs is not noticed.
 - A check keeps no records. `null_ratio` and `text_pattern` keep two counters per window,
   `duplicate_ratio` a [bounded](#memory-limit) set of hashes, `numeric_statistics` a fixed
-  set of running statistics, `rule` five counters, and `psi_drift` one counter per bin of its baseline, at most 1,000.
+  set of running statistics, `rule` five counters, `unreadable_ratio` two, and `psi_drift` one counter per bin of its baseline, at most 1,000.
 - No check allocates for each record: windows of 1,000 and of 4,000 records of a healthy stream
   make as many allocations, which the [allocation test](../../../docs/writing-a-check.md#the-allocation-test)
   of each check shows. A window costs a few, for its message and details.

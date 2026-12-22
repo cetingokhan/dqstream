@@ -147,9 +147,34 @@ fn a_rule_has_no_allocation_per_record() {
     });
 }
 
+/// Records that could be read and others that could not, a third of them.
+fn the_share_of_unreadable_records_has_no_allocation_per_record() {
+    let mut registry = Registry::default();
+    StandardProvider
+        .register(&mut registry)
+        .expect("free kinds");
+    let settings = Settings::new(json!({ "max_unreadable_ratio": 0.4 }));
+    windows_do_not_allocate_per_record(GLOBAL, "unreadable_ratio", 0, |records| {
+        let mut check = registry
+            .create_record_check("unreadable_ratio", &settings, &[])
+            .expect("the check");
+        move || {
+            for position in 0..records as u128 {
+                if position % 3 == 0 {
+                    check.unreadable(position);
+                } else {
+                    check.observe(RecordObservation::new(position, &[]));
+                }
+            }
+            assert_eq!(check.finish().status, Status::Passed);
+        }
+    });
+}
+
 #[test]
 fn built_in_checks_have_no_allocation_per_record() {
     a_rule_has_no_allocation_per_record();
+    the_share_of_unreadable_records_has_no_allocation_per_record();
     // One call for each check, so that a failure names the line of the check that allocates.
     check_does_not_allocate_per_record(
         GLOBAL,

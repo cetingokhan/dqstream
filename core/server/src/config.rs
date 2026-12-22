@@ -197,8 +197,8 @@ pub struct ExtractConfig {
     pub rule: String,
 }
 
-/// What a list of checks looks at: one field, with `field` and `extract`, or several fields of a
-/// record together, with `record` and `fields`.
+/// What a list of checks looks at: one field, with `field` and `extract`, or a record as a
+/// whole, with `record` and, for the checks that need them, `fields`.
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct TargetConfig {
@@ -211,7 +211,8 @@ pub struct TargetConfig {
     /// A name of the user's choice for the fields that are looked at together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub record: Option<String>,
-    /// Those fields, by the name the checks know them by.
+    /// Those fields, by the name the checks know them by. Not needed by a check that only asks
+    /// whether a record can be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fields: Option<BTreeMap<String, ExtractConfig>>,
     /// Ordered list of checks to run on this field or record.
@@ -223,8 +224,8 @@ pub struct TargetConfig {
 pub enum Reads<'a> {
     /// One field: its name and where it is.
     Field(&'a str, &'a ExtractConfig),
-    /// Several fields of a record: the name of the record and its fields.
-    Record(&'a str, &'a BTreeMap<String, ExtractConfig>),
+    /// A record as a whole: its name, and those of its fields that are looked at, if any.
+    Record(&'a str, Option<&'a BTreeMap<String, ExtractConfig>>),
 }
 
 impl TargetConfig {
@@ -240,17 +241,17 @@ impl TargetConfig {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Config`] unless it has either `field` and `extract`, or `record` and
-    /// `fields`.
+    /// Returns [`Error::Config`] unless it has either `field` and `extract`, or `record`, with
+    /// or without `fields`.
     pub fn reads(&self) -> Result<Reads<'_>, Error> {
         match (&self.field, &self.extract, &self.record, &self.fields) {
             (Some(field), Some(extract), None, None) => Ok(Reads::Field(field, extract)),
-            (None, None, Some(record), Some(fields)) => Ok(Reads::Record(record, fields)),
+            (None, None, Some(record), fields) => Ok(Reads::Record(record, fields.as_ref())),
             (Some(name), ..) | (None, _, Some(name), _) => Err(Error::Config(format!(
-                "target '{name}' needs either field and extract, or record and fields"
+                "target '{name}' needs either field and extract, or record, with or without fields"
             ))),
             _ => Err(Error::Config(
-                "a target needs either field and extract, or record and fields".into(),
+                "a target needs either field and extract, or record, with or without fields".into(),
             )),
         }
     }

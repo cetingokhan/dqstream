@@ -162,7 +162,7 @@ Measured on 2026-12-19, see [benchmarks](benchmarks.md).
 - [x] Groundwork for rules: records that break a rule are reported
 - [ ] Type/schema, range, set, volume and freshness checks ([#30](https://github.com/cetingokhan/dqstream/issues/30), [#31](https://github.com/cetingokhan/dqstream/issues/31), [#32](https://github.com/cetingokhan/dqstream/issues/32), [#33](https://github.com/cetingokhan/dqstream/issues/33), [#34](https://github.com/cetingokhan/dqstream/issues/34))
 - [x] Rules across the fields of a record, with a built-in check for conditions and comparisons ([#81](https://github.com/cetingokhan/dqstream/issues/81), [#82](https://github.com/cetingokhan/dqstream/issues/82))
-- [ ] Unreadable record check ([#84](https://github.com/cetingokhan/dqstream/issues/84))
+- [x] Unreadable record check ([#84](https://github.com/cetingokhan/dqstream/issues/84))
 - [x] Text pattern and length check ([#85](https://github.com/cetingokhan/dqstream/issues/85))
 - [x] Numeric statistics of a window ([#86](https://github.com/cetingokhan/dqstream/issues/86))
 - [ ] Groundwork for rules: the engine keeps aggregates over a reference window ([#93](https://github.com/cetingokhan/dqstream/issues/93))

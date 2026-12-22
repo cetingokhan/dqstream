@@ -82,8 +82,8 @@ pub struct TargetSpec {
 pub struct RecordSpec {
     /// Its name, as results report it; no field has the same one.
     pub name: String,
-    /// The name of each field, for the checks, and the `json_root` rule that finds it. At least
-    /// one and at most [`MAX_RECORD_FIELDS`].
+    /// The name of each field, for the checks, and the `json_root` rule that finds it. At
+    /// most [`MAX_RECORD_FIELDS`], and none for checks that only ask whether a record can be read.
     pub fields: Vec<(String, String)>,
     /// The checks that look at these fields.
     pub checks: Vec<RecordCheckSpec>,
@@ -201,6 +201,30 @@ pub(crate) struct Lane {
 }
 
 impl Lane {
+    /// A lane without a record, with fresh checks.
+    ///
+    /// # Arguments
+    ///
+    /// * `targets` - the fields.
+    /// * `records` - the records looked at as a whole.
+    fn new(targets: &[TargetSpec], records: &[RecordSpec]) -> Result<Self, Error> {
+        let record_fields = records.iter().map(|record| record.fields.len()).sum();
+        Ok(Self {
+            checks: build_checks(targets.iter().flat_map(|target| &target.checks))?,
+            fields: vec![FieldCounts::default(); targets.len()],
+            record_checks: build_checks(records.iter().flat_map(|record| &record.checks))?,
+            record_fields: vec![FieldCounts::default(); record_fields],
+            count: 0,
+            malformed: 0,
+            first_position: 0,
+            last_position: 0,
+            times_ms: None,
+            opened_ms: None,
+            touched: false,
+            quiet_since: None,
+        })
+    }
+
     /// Starts the next window; its checks were asked for their verdicts already.
     fn empty(&mut self) {
         self.fields.fill(FieldCounts::default());
@@ -285,8 +309,7 @@ impl Processor {
     ///
     /// # Errors
     ///
-    /// As [`Processor::new`], and also for a record without fields or with more than
-    /// [`MAX_RECORD_FIELDS`], a name of a field that is not letters, digits and underscores, and
+    /// As [`Processor::new`], and also for a record with more than [`MAX_RECORD_FIELDS`] fields, a name of a field that is not letters, digits and underscores, and
     /// a check of a record that is asked for the values of the records that break its rule.
     pub fn with_records(
         pipeline: impl Into<String>,
@@ -498,23 +521,9 @@ impl Processor {
     fn add(&mut self, record: &Record<'_>) -> Result<(), Error> {
         let lane = match self.lanes.entry(record.lane) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(Lane {
-                checks: build_checks(self.targets.iter().flat_map(|target| &target.checks))?,
-                fields: vec![FieldCounts::default(); self.targets.len()],
-                record_checks: build_checks(self.records.iter().flat_map(|r| &r.checks))?,
-                record_fields: vec![
-                    FieldCounts::default();
-                    self.records.iter().map(|record| record.fields.len()).sum()
-                ],
-                count: 0,
-                malformed: 0,
-                first_position: 0,
-                last_position: 0,
-                times_ms: None,
-                opened_ms: None,
-                touched: false,
-                quiet_since: None,
-            }),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(Lane::new(&self.targets, &self.records)?)
+            }
         };
 
         // The lane was rewound, for example after a rebalance: start the window again.
@@ -585,6 +594,9 @@ impl Processor {
             }
         } else {
             lane.malformed += 1;
+            for check in &mut lane.record_checks {
+                check.unreadable(record.position);
+            }
         }
 
         lane.count += 1;
@@ -678,9 +690,9 @@ fn usable_record(record: &RecordSpec) -> Result<(), Error> {
     if record.checks.is_empty() {
         return refuse("has no checks".into());
     }
-    if record.fields.is_empty() || record.fields.len() > MAX_RECORD_FIELDS {
+    if record.fields.len() > MAX_RECORD_FIELDS {
         return refuse(format!(
-            "must have 1 to {MAX_RECORD_FIELDS} fields, not {}",
+            "must have at most {MAX_RECORD_FIELDS} fields, not {}",
             record.fields.len()
         ));
     }
@@ -827,7 +839,11 @@ fn close(
     for record in records {
         let names = record.fields.iter().map(|(name, _)| name.clone());
         let extraction = names.zip(counts.by_ref().map(|counts| counts.json()));
-        let extraction = serde_json::Value::Object(extraction.collect());
+        let extraction = if record.fields.is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::Value::Object(extraction.collect())
+        };
         for (spec, check) in record.checks.iter().zip(checks.by_ref()) {
             results.add(&record.name, spec, &extraction, check.finish());
         }
@@ -866,7 +882,7 @@ impl Results<'_> {
     ///
     /// * `target` - name of the field or record.
     /// * `spec` - the check as configured.
-    /// * `extraction` - what could not be read as a plain value.
+    /// * `extraction` - what could not be read as a plain value; null if no field was asked for.
     /// * `verdict` - what the check decided, and the records that broke its rule.
     fn add<C: ?Sized>(
         &mut self,
@@ -876,9 +892,11 @@ impl Results<'_> {
         verdict: (Outcome, Option<Violations>),
     ) {
         let (mut outcome, violations) = verdict;
-        outcome
-            .details
-            .insert("extraction".into(), extraction.clone());
+        if !extraction.is_null() {
+            outcome
+                .details
+                .insert("extraction".into(), extraction.clone());
+        }
         // One result per check, so their number is the index of this one.
         let alert = spec.alert_after.map(|after| {
             let consecutive_failures = self.alerts.count(
@@ -1978,8 +1996,7 @@ mod tests {
         values.checks[0].violations.include_values = true;
         for (record, expected) in [
             (same("pair", &PAIR, &[]), "record 'pair' has no checks"),
-            (same("pair", &[], &["one"]), "1 to 16 fields, not 0"),
-            (same("pair", &many, &["one"]), "1 to 16 fields, not 17"),
+            (same("pair", &many, &["one"]), "at most 16 fields, not 17"),
             (same("a", &PAIR, &["one"]), "'a' is listed twice"),
             (same("", &PAIR, &["one"]), "record name"),
             (same("pair", &PAIR, &["one", "one"]), "two checks named"),
@@ -2021,5 +2038,54 @@ mod tests {
         let mut processor = with_record(vec![], vec![record]).expect("valid");
         let record = Record::new(0, 0, Some(br#"{"a":"x\u0027","b":"y"}"#));
         assert_eq!(processor.record(record), Flow::Continue);
+    }
+
+    /// Counts the records it is told about; those that could not be read break its rule.
+    #[derive(Default)]
+    struct Readable(u32);
+
+    impl RecordCheck for Readable {
+        fn observe(&mut self, observation: RecordObservation<'_>) -> RecordVerdict {
+            assert_eq!(observation.values, []);
+            self.0 += 1;
+            RecordVerdict::Pass
+        }
+
+        fn unreadable(&mut self, _position: u128) -> RecordVerdict {
+            self.0 += 100;
+            RecordVerdict::Violation
+        }
+
+        fn finish(&mut self) -> Outcome {
+            Same(std::mem::take(&mut self.0)).finish()
+        }
+    }
+
+    #[test]
+    fn tells_a_check_without_fields_which_records_cannot_be_read() {
+        let mut spec = same("stream", &[], &["readable"]);
+        spec.checks[0].build = Box::new(|| Ok(Box::new(Readable::default())));
+        let mut processor =
+            with_record(vec![], vec![spec, same("pair", &PAIR, &["one"])]).expect("valid");
+        for (position, payload) in [(4, Some("{}")), (5, Some("{")), (6, None)] {
+            let record = Record::new(0, position, payload.map(str::as_bytes));
+            assert_eq!(processor.record(record), Flow::Continue);
+        }
+        let closed = processor.take_closed();
+        let [readable, pair] = closed[0].results.as_slice() else {
+            panic!("two results");
+        };
+        assert_eq!(readable.observed, Some(201.0));
+        assert_eq!(
+            (readable.records.evaluated, readable.records.malformed),
+            (1, 2)
+        );
+        let violations = readable.violations.as_ref().expect("violations");
+        assert_eq!(violations.count, 2);
+        let positions: Vec<_> = violations.records.iter().map(|r| r.position).collect();
+        assert_eq!(positions, [5, 6]);
+        assert!(!readable.details.contains_key("extraction"));
+        // A check that does not say otherwise does not count such records.
+        assert_eq!(pair.violations.as_ref().map(|v| v.count), Some(1));
     }
 }

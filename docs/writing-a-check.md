@@ -41,7 +41,7 @@ A check that only needs the amount asks for `value.as_f64()`, which takes both k
 rounds whole ones beyond 2^53. **Do not match on `Number` alone**: `5` is an `Integer`, and your
 check would ignore it. One that tells values apart, such as ids, compares `Integer` itself.
 
-Records that are not valid JSON never reach a check; the engine counts them.
+Records that are not valid JSON never reach such a check; the engine counts them.
 
 ### Records that break the rule
 
@@ -77,8 +77,9 @@ registry.add_record_check("ordered", |settings, fields| {
 Look the names up once, when the check is built, and refuse a setting that names a field which is
 not there. The built-in example is [`rule.rs`](../providers/standard/src/rule.rs), whose
 conditions are written in the pipeline file; look there first whether it already does what you
-need. A record has at most `MAX_RECORD_FIELDS` fields, 16. The engine counts and lists violations as
-for other checks, without values. The [allocation test](#the-allocation-test) of such a check
+need. A record has at most `MAX_RECORD_FIELDS` fields, 16. Records that could not be read
+are given to `unreadable`, which ignores them unless you implement it. The engine counts and lists
+violations as for other checks, without values. The [allocation test](#the-allocation-test) of such a check
 uses `windows_do_not_allocate_per_record`.
 
 ## A check, step by step

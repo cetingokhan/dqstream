@@ -24,7 +24,7 @@ One JSON object per check, per target, per window, described by
 | `status` | `passed`, `failed`, or `error` when the check could not decide |
 | `severity` | `info`, `warning` or `critical` |
 | `observed`, `threshold` | The measured value and the limit, when the check has them |
-| `records.evaluated`, `malformed` | Records the check looked at, and records that could not be read |
+| `records.evaluated`, `malformed` | Records the check looked at, and records that could not be read: without a payload, cut short, not valid JSON, or with text in a field that some target reads that is not valid UTF-8. Such text in other fields is not looked at |
 | `violations` | Optional: the [records that broke the rule](#violations) of the check |
 | `alert` | Optional: where a check stands that [alerts after several failing windows](#alerts) |
 | `message` | One sentence for people; do not parse it |
@@ -57,7 +57,9 @@ of the window, and name them if the pipeline file
 | `violations.records[].truncated` | `true` when `value` is the beginning of a longer string; absent otherwise |
 
 `violations` is absent when the check reported no record: none broke its rule, or the check does
-not judge single records. Records counted in `records.malformed` are not judged.
+not judge single records. Records counted in `records.malformed` are not judged,
+except by [`unreadable_ratio`](../providers/standard/docs/index.md#record-check-unreadable_ratio),
+whose rule they break.
 
 `value` is a JSON string, number, boolean or `null`. It is absent, also when values are asked for,
 if the record had no such field or held an object or an array. A string is cut to at most 128

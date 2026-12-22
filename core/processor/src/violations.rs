@@ -158,9 +158,29 @@ impl Judge<dyn RecordCheck> {
     /// * `observation` - the position of the record and its fields.
     pub(crate) fn observe(&mut self, observation: RecordObservation<'_>) {
         if self.check.observe(observation) == RecordVerdict::Violation {
-            // No single value broke the rule, so none is kept.
-            self.note(Observation::new(observation.position, Value::Missing));
+            self.note_record(observation.position);
         }
+    }
+
+    /// Tells the check about a record that could not be read, and notes it if that breaks the
+    /// rule.
+    ///
+    /// # Arguments
+    ///
+    /// * `position` - the position of the record.
+    pub(crate) fn unreadable(&mut self, position: u128) {
+        if self.check.unreadable(position) == RecordVerdict::Violation {
+            self.note_record(position);
+        }
+    }
+
+    /// Notes a record that broke the rule, without a value: no single one did.
+    ///
+    /// # Arguments
+    ///
+    /// * `position` - the position of the record.
+    fn note_record(&mut self, position: u128) {
+        self.note(Observation::new(position, Value::Missing));
     }
 }
 

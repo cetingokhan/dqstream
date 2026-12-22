@@ -123,6 +123,21 @@ fn rules_hold_no_more_than_they_say(registry: &Registry) {
     }
 }
 
+/// The check of unreadable records, which keeps nothing but two numbers.
+fn the_share_of_unreadable_records_takes_no_more_than_it_says(registry: &Registry) {
+    let settings = Settings::new(json!({ "max_unreadable_ratio": 0.5 }));
+    let region = Region::new(GLOBAL);
+    let mut check = registry
+        .create_record_check("unreadable_ratio", &settings, &[])
+        .expect("the check");
+    for position in 0..1000 {
+        check.unreadable(position);
+    }
+    let held = held(&region);
+    let bound = check.memory_bound(1000).expect("a bound");
+    assert!(held > 0 && held <= bound, "it holds {held} of {bound}");
+}
+
 /// Rules over as many fields as a record can have, whose results say something about each.
 fn records_stay_within_the_estimate(registry: &'static Registry) {
     let fields: Vec<_> = (0..MAX_RECORD_FIELDS)
@@ -385,6 +400,7 @@ fn memory_held_stays_within_what_the_budget_counts() {
     open_windows_and_results_stay_within_the_estimate(registry);
     small_windows_stay_within_the_estimate(registry);
     rules_hold_no_more_than_they_say(registry);
+    the_share_of_unreadable_records_takes_no_more_than_it_says(registry);
     records_stay_within_the_estimate(registry);
     large_results_stay_within_the_estimate(registry, &baseline);
     alert_counters_stay_within_the_estimate(registry);

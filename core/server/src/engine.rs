@@ -4,7 +4,7 @@
 //! Assembles the providers, starts the pipelines and runs until told to stop.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     num::NonZeroU64,
     path::{Path, PathBuf},
     process::ExitCode,
@@ -472,8 +472,12 @@ impl Engine {
                 }
                 Reads::Record(record, fields) => {
                     let whose = format!("record '{record}'");
-                    let names: Vec<String> = fields.keys().cloned().collect();
-                    let fields = fields.iter().map(|(name, extract)| {
+                    let names: Vec<String> = fields
+                        .into_iter()
+                        .flat_map(BTreeMap::keys)
+                        .cloned()
+                        .collect();
+                    let fields = fields.into_iter().flatten().map(|(name, extract)| {
                         let path = json_root(&format!("{whose}, field '{name}'"), extract)?;
                         Ok((name.clone(), path))
                     });
