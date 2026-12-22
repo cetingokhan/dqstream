@@ -1,0 +1,18 @@
+version: 1
+pipelines:
+  - name: rules
+    source: { kind: file, path: orders.ndjson }
+    sinks: [{ kind: file, path: results.ndjson }]
+    processing: { window_size: 100 }
+    targets:
+      - record: order
+        fields:
+          amount: { mode: json_root, rule: $.payload.amount }
+          currency: { mode: json_root, rule: $.payload.currency }
+        checks:
+          - kind: rule
+            name: positive
+            config:
+              when: has(currency) && !(currency in ["USD", 'TRY'])
+              expect: abs(amount - 1.5e2) * 2 / 3 <= 100 || size(currency) == 3
+              max_violation_ratio: 0.01

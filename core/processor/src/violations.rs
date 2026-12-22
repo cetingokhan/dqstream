@@ -7,7 +7,8 @@
 //! A record that passes costs nothing here: nothing is allocated until a check reports one.
 
 use dqstream_sdk::{
-    Check, Error, Observation, Outcome, RecordVerdict, Value, Violation, Violations,
+    Check, Error, Observation, Outcome, RecordCheck, RecordObservation, RecordVerdict, Value,
+    Violation, Violations,
 };
 use serde::{Deserialize, Serialize};
 
@@ -50,10 +51,43 @@ impl ViolationSettings {
     }
 }
 
+/// What a [`Judge`] needs of a check of either kind.
+pub(crate) trait Judged {
+    /// As [`Check::finish`].
+    fn verdict(&mut self) -> Outcome;
+
+    /// As [`Check::memory_bound`].
+    ///
+    /// # Arguments
+    ///
+    /// * `records` - most records of a window.
+    fn holds(&self, records: u64) -> Option<usize>;
+}
+
+impl Judged for dyn Check {
+    fn verdict(&mut self) -> Outcome {
+        self.finish()
+    }
+
+    fn holds(&self, records: u64) -> Option<usize> {
+        self.memory_bound(records)
+    }
+}
+
+impl Judged for dyn RecordCheck {
+    fn verdict(&mut self) -> Outcome {
+        self.finish()
+    }
+
+    fn holds(&self, records: u64) -> Option<usize> {
+        self.memory_bound(records)
+    }
+}
+
 /// One check of an open window, with the records that broke its rule so far.
-pub(crate) struct Judge {
+pub(crate) struct Judge<C: ?Sized = dyn Check> {
     /// The check of the provider.
-    check: Box<dyn Check>,
+    check: Box<C>,
     /// How much of those records is kept.
     settings: ViolationSettings,
     /// Records that broke the rule.
@@ -62,39 +96,19 @@ pub(crate) struct Judge {
     listed: Vec<Violation>,
 }
 
-impl Judge {
+impl<C: Judged + ?Sized> Judge<C> {
     /// Starts with no record.
     ///
     /// # Arguments
     ///
     /// * `check` - a fresh instance.
     /// * `settings` - how much is kept of the records that break its rule.
-    pub(crate) fn new(check: Box<dyn Check>, settings: ViolationSettings) -> Self {
+    pub(crate) fn new(check: Box<C>, settings: ViolationSettings) -> Self {
         Self {
             check,
             settings,
             count: 0,
             listed: Vec::new(),
-        }
-    }
-
-    /// What the check says it holds, see [`Check::memory_bound`].
-    ///
-    /// # Arguments
-    ///
-    /// * `records` - most records of a window.
-    pub(crate) fn memory_bound(&self, records: u64) -> Option<usize> {
-        self.check.memory_bound(records)
-    }
-
-    /// Hands one record to the check and notes it if it breaks the rule.
-    ///
-    /// # Arguments
-    ///
-    /// * `observation` - the position of the record and its field.
-    pub(crate) fn observe(&mut self, observation: Observation<'_>) {
-        if self.check.observe(observation) == RecordVerdict::Violation {
-            self.note(observation);
         }
     }
 
@@ -119,7 +133,34 @@ impl Judge {
         let count = std::mem::take(&mut self.count);
         let records = std::mem::take(&mut self.listed);
         let violations = (count > 0).then_some(Violations { count, records });
-        (self.check.finish(), violations)
+        (self.check.verdict(), violations)
+    }
+}
+
+impl Judge<dyn Check> {
+    /// Hands one record to the check and notes it if it breaks the rule.
+    ///
+    /// # Arguments
+    ///
+    /// * `observation` - the position of the record and its field.
+    pub(crate) fn observe(&mut self, observation: Observation<'_>) {
+        if self.check.observe(observation) == RecordVerdict::Violation {
+            self.note(observation);
+        }
+    }
+}
+
+impl Judge<dyn RecordCheck> {
+    /// Hands one record to the check and notes it if it breaks the rule.
+    ///
+    /// # Arguments
+    ///
+    /// * `observation` - the position of the record and its fields.
+    pub(crate) fn observe(&mut self, observation: RecordObservation<'_>) {
+        if self.check.observe(observation) == RecordVerdict::Violation {
+            // No single value broke the rule, so none is kept.
+            self.note(Observation::new(observation.position, Value::Missing));
+        }
     }
 }
 

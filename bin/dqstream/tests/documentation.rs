@@ -143,6 +143,7 @@ fn accepted_keys(registry: &Registry, what: &str, kind: &str) -> Result<Vec<Stri
     let refusal = match what {
         "source" => registry.create_source(kind, &settings).err(),
         "check" => registry.create_check(kind, &settings).err(),
+        "record check" => registry.create_record_check(kind, &settings, &[]).err(),
         "output" => registry.create_output(kind, &settings).err(),
         "notifier" => registry.create_notifier(kind, &settings).err(),
         other => {

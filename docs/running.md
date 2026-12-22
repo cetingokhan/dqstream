@@ -161,6 +161,33 @@ everything:
 - A provider's source, check or sink that does not say what it holds. DQStream names each in a
   warning.
 
+## Checks of several fields
+
+A target is either one field, with `field` and `extract`, or several fields of each record that are
+looked at together, with `record` and `fields`:
+
+```yaml
+targets:
+  - record: order
+    fields:
+      amount: { mode: json_root, rule: $.payload.amount }
+      limit: { mode: json_root, rule: $.payload.limit }
+    checks:
+      - kind: rule
+        config:
+          expect: amount <= limit
+          max_violation_ratio: 0
+```
+
+| Key | Meaning |
+|---|---|
+| `record` | A name of your choice, which results report as `target`. No field or other record of the pipeline has the same one |
+| `fields` | 1 to 16 fields, each with the name that the checks know it by and the rule that finds it. A name has letters, digits and underscores, and does not start with a digit |
+| `checks` | As for a field, but of the kinds that look at several fields. Of the built-in ones that is [`rule`](../providers/standard/docs/index.md#record-check-rule) |
+
+`name`, `violations.max_records` and `alert_after` work as they do for a field. A field can be in
+several targets; each record is still read once.
+
 ## Records that break a rule
 
 Some checks judge single records: for [`null_ratio`](../providers/standard/docs/index.md#check-null_ratio),

@@ -48,6 +48,7 @@ and the [conformance tests](sdk/src/conformance.rs) every source and output must
 | Kafka source and result topic | Works |
 | File source and output (newline delimited JSON), without any external system | Works |
 | [Results](providers/standard/docs/index.md#output-http) and [alerts](providers/standard/docs/index.md#notifier-http) over HTTP, to a program of your own | Works |
+| [`rule` check](providers/standard/docs/index.md#record-check-rule): conditions over several fields of a record, written as expressions | Works |
 | `json_root` field extraction, without building a document tree | Works |
 | `null_ratio` check over count, time and idle windows per partition | Works |
 | [`duplicate_ratio` check](providers/standard/docs/index.md#check-duplicate_ratio): repeated values within one window, in bounded memory | Works |

@@ -11,8 +11,10 @@ use std::alloc::System;
 
 use dqstream_provider_standard::StandardProvider;
 use dqstream_sdk::{
-    Check, Error, Provider, Registry, Settings, Value,
-    conformance::{CheckFixture, check_does_not_allocate_per_record},
+    Check, Error, Provider, RecordObservation, Registry, Settings, Status, Value,
+    conformance::{
+        CheckFixture, check_does_not_allocate_per_record, windows_do_not_allocate_per_record,
+    },
 };
 use serde_json::json;
 use stats_alloc::{INSTRUMENTED_SYSTEM, StatsAlloc};
@@ -117,8 +119,37 @@ fn order_code(n: u32) -> Field {
     }
 }
 
+/// A rule that uses every part of the language, on an amount and an order code.
+fn a_rule_has_no_allocation_per_record() {
+    let mut registry = Registry::default();
+    StandardProvider
+        .register(&mut registry)
+        .expect("free kinds");
+    let settings = Settings::new(json!({
+        "when": "has(amount) && code != 'QB-000017'",
+        "expect": "abs(amount - 250) * 2 / 2 <= 251 && (size(code) == 9 || code in ['ab-12', 'x'])",
+        "max_violation_ratio": 0.1,
+    }));
+    windows_do_not_allocate_per_record(GLOBAL, "rule", 0, |records| {
+        let mut check = registry
+            .create_record_check("rule", &settings, &["amount", "code"])
+            .expect("a rule");
+        let fields: Vec<_> = (0..u32::try_from(records).expect("small"))
+            .map(|n| (amount(n), order_code(n)))
+            .collect();
+        move || {
+            for (position, (amount, code)) in (0..).zip(&fields) {
+                let values = [amount.lend(), code.lend()];
+                check.observe(RecordObservation::new(position, &values));
+            }
+            assert_eq!(check.finish().status, Status::Passed);
+        }
+    });
+}
+
 #[test]
 fn built_in_checks_have_no_allocation_per_record() {
+    a_rule_has_no_allocation_per_record();
     // One call for each check, so that a failure names the line of the check that allocates.
     check_does_not_allocate_per_record(
         GLOBAL,

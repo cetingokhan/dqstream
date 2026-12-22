@@ -24,6 +24,39 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Rules over several fields: CEL vs a small language of our own vs comparisons as YAML keys
+
+- **Date and version:** 2026-12-23, `0.1.0-rc.1` at commit `2677766` (issues [#81](https://github.com/cetingokhan/dqstream/issues/81), [#82](https://github.com/cetingokhan/dqstream/issues/82) and [#94](https://github.com/cetingokhan/dqstream/issues/94))
+- **Goal:** how a user writes a condition over several fields of a record in the pipeline file.
+- **Options:** (a) the Common Expression Language through the `cel` crate 0.16.1; (b) expressions in
+  a small language of our own, with the syntax of CEL where both have the same thing; (c) no
+  expressions, but keys such as `left`, `operator` and `right`, with expressions later.
+- **Metrics:** cost and allocations per record, size of the binary, numbers in JSON, and how many
+  ways to write a rule there will be.
+- **Benchmark:** a throwaway program, release build on an Apple M2 Pro, best of 5 runs of 2,000,000
+  records, with a prototype of (b): `currency == "EUR" && amount > 0`, and a margin around an average.
+- **Result:** The condition took 289 ns and 9 allocations with (a), and 17 ns and none with (b); the
+  margin 507 ns and 15 against 24 ns and none. (a) made the program 4.9 MB instead of 0.4 MB. It
+  refuses to subtract a whole number from one with a fraction, while a JSON producer writes `5`
+  and `5.0` for the same field. (c) costs as little as (b), but would leave two ways to write
+  the same rule once expressions come.
+- **Chosen:** (b), in the standard provider since it adds no dependency: (a) breaks the rule that a
+  record allocates nothing, and (c) would be replaced.
+
+### Checks of several fields: a trait of their own vs more fields in `Check`
+
+- **Date and version:** 2026-12-23, `0.1.0-rc.1` at commit `2677766` (issue [#81](https://github.com/cetingokhan/dqstream/issues/81))
+- **Goal:** how a check gets several fields of a record.
+- **Options:** (a) a trait `RecordCheck`, registered with the names of the fields; (b) `Check` gets a
+  list of values, with one entry for the checks of a single field.
+- **Metrics:** effect on existing checks and on the path every record takes, and what an author sees.
+- **Benchmark:** none.
+- **Result:** With (b) every check of a single field would have to take its value out of a list and
+  say what it does with more than one, and its registration would get names it has no use for.
+  With (a) the code that checks single fields stays as it is, at the price of a second trait with
+  the same three methods.
+- **Chosen:** (a): what most checks are written against stays the simpler of the two.
+
 ### Memory budget: an estimate checked at start vs a warning only vs a limit enforced while running
 
 - **Date and version:** 2026-12-22, `0.1.0-rc.1` at commit `9022556` (issue [#41](https://github.com/cetingokhan/dqstream/issues/41))

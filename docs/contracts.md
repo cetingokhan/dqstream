@@ -5,7 +5,7 @@ version 1. **Until v0.1.0 is released they may still change.**
 
 ## Result message
 
-One JSON object per check, per field, per window, described by
+One JSON object per check, per target, per window, described by
 [check-result-v1.schema.json](schemas/check-result-v1.schema.json).
 
 | Field | Meaning |
@@ -19,8 +19,8 @@ One JSON object per check, per field, per window, described by
 | `window.record_count` | Records in the window |
 | `window.start_time`, `end_time` | Record timestamps in UTC (RFC 3339), or null if the source has none |
 | `window.close_reason` | `count`, `duration` or `idle` |
-| `target` | The configured field |
-| `check.name`, `check.kind` | The check; `name` is unique per field and defaults to `kind` |
+| `target` | The configured field, or the name of the [record](running.md#checks-of-several-fields) for a check of several fields |
+| `check.name`, `check.kind` | The check; `name` is unique per target and defaults to `kind` |
 | `status` | `passed`, `failed`, or `error` when the check could not decide |
 | `severity` | `info`, `warning` or `critical` |
 | `observed`, `threshold` | The measured value and the limit, when the check has them |
@@ -31,7 +31,8 @@ One JSON object per check, per field, per window, described by
 | `details` | Extra information of the check; its content is not part of the contract |
 
 For each field, the engine puts `details.extraction` on its results: how many records of the
-window lacked the field (`missing`), held `null`, or held an object or array (`composite`).
+window lacked the field (`missing`), held `null`, or held an object or array (`composite`). For a
+check of several fields it has one such object for each of them, by name.
 
 Positions are strings because some brokers use numbers that JSON cannot hold exactly.
 The Kafka output uses `pipeline/lane` as the message key, so the results of a partition stay in order.
@@ -42,8 +43,8 @@ A result never contains record payloads, and contains field values only if the p
 
 Some checks judge single records as well as the window: for `null_ratio`, a record whose field is
 missing or `null` breaks the rule, for `duplicate_ratio` one whose value repeats an earlier
-one of its window, and for `text_pattern` a text value that breaks the pattern or the length
-bounds. Their results say how many records did, whatever the `status`
+one of its window, for `text_pattern` a text value that breaks the pattern or the length
+bounds, and for `rule` a record that does not meet the condition. Their results say how many records did, whatever the `status`
 of the window, and name them if the pipeline file
 [sets a limit](running.md#records-that-break-a-rule).
 
@@ -52,7 +53,7 @@ of the window, and name them if the pipeline file
 | `violations.count` | How many records of the window broke the rule, at least 1 |
 | `violations.records` | The first of them in reading order, up to the configured limit; empty unless a limit is set |
 | `violations.records[].position` | Position of the record, in the lane of the window |
-| `violations.records[].value` | Only if values are asked for: what the field held |
+| `violations.records[].value` | Only if values are asked for, which only a check of a single field can be: what the field held |
 | `violations.records[].truncated` | `true` when `value` is the beginning of a longer string; absent otherwise |
 
 `violations` is absent when the check reported no record: none broke its rule, or the check does

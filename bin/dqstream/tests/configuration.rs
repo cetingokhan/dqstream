@@ -114,3 +114,60 @@ fn refuses_a_pipeline_without_targets() {
     let message = start(&format!("{without}    targets: []\n"));
     assert!(message.contains("Pipeline 'orders': targets"), "{message}");
 }
+
+#[test]
+fn says_what_is_wrong_with_a_record() {
+    let field = "      - field: amount
+        extract: { mode: json_root, rule: $.amount }
+        checks: [{ kind: null_ratio, config: { max_null_ratio: 0.1 } }]
+";
+    let record = |fields: &str, checks: &str| {
+        let extract = "{ mode: json_root, rule: $.amount }";
+        let fields = fields.replace('@', extract);
+        format!("      - record: order\n{fields}        checks: [{checks}]\n")
+    };
+    let rule = "{ kind: rule, config: { expect: amount > 0, max_violation_ratio: 0 } }";
+    let one = "        fields: { amount: @ }\n";
+    for (target, expected) in [
+        (record("", rule), "target 'order' needs either"),
+        (
+            record("        extract: @\n", rule),
+            "target 'order' needs either",
+        ),
+        (
+            record("        field: amount\n        extract: @\n", rule),
+            "target 'amount' needs either",
+        ),
+        (record("        fields: {}\n", rule), "1 to 16 fields"),
+        (
+            record(
+                "        fields: { amount: { mode: regex, rule: x } }\n",
+                rule,
+            ),
+            "record 'order', field 'amount': only the json_root",
+        ),
+        (
+            record("        fields: { total: @ }\n", rule),
+            "record 'order', check 'rule': expect: 'amount > 0', character 1: 'amount' is not",
+        ),
+        (
+            record(one, "{ kind: null_ratio, config: { max_null_ratio: 0 } }"),
+            "unsupported record check kind 'null_ratio'",
+        ),
+        (
+            record(
+                one,
+                &rule.replace("kind: rule,", "kind: rule, alert_after: 2,"),
+            ),
+            "record 'order', check 'rule': alert_after needs",
+        ),
+    ] {
+        let message = refusal(field, &target);
+        assert!(message.contains(expected), "{message}");
+    }
+    let message = refusal("kind: null_ratio", "kind: rule");
+    assert!(
+        message.contains("unsupported check kind 'rule'"),
+        "{message}"
+    );
+}

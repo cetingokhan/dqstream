@@ -14,21 +14,30 @@ use std::{
 };
 
 use dqstream_sdk::{
-    AlertState, Check, CheckId, CheckResult, CloseReason, Error, Flow, Observation,
-    RESULT_SCHEMA_VERSION, Record, RecordHandler, Records, Value, Window,
+    AlertState, Check, CheckId, CheckResult, CloseReason, Error, Flow, MAX_RECORD_FIELDS,
+    Observation, Outcome, RESULT_SCHEMA_VERSION, Record, RecordCheck, RecordHandler,
+    RecordObservation, Records, Value, Violations, Window,
 };
 use sha2::{Digest, Sha256};
 
 use crate::{
-    AlertCounter, Extractor, Footprint, ViolationSettings, alerts::Alerts, violations::Judge,
+    AlertCounter, Extractor, Footprint, ViolationSettings,
+    alerts::Alerts,
+    violations::{Judge, Judged},
 };
 
 /// Makes a fresh instance of a check; each lane needs its own.
-pub type CheckBuilder = Box<dyn Fn() -> Result<Box<dyn Check>, Error> + Send>;
+pub type CheckBuilder<C = dyn Check> = Box<dyn Fn() -> Result<Box<C>, Error> + Send>;
 
 /// One configured check of a field.
-pub struct CheckSpec {
-    /// Unique per field.
+pub type CheckSpec = Configured<dyn Check>;
+
+/// One configured check of several fields of a record.
+pub type RecordCheckSpec = Configured<dyn RecordCheck>;
+
+/// One configured check, see [`CheckSpec`] and [`RecordCheckSpec`].
+pub struct Configured<C: ?Sized> {
+    /// Unique per field or record.
     pub name: String,
     /// Kind of the check, as registered by its provider.
     pub kind: String,
@@ -38,12 +47,19 @@ pub struct CheckSpec {
     /// alerts; `None` counts nothing and says nothing about alerts.
     pub alert_after: Option<NonZeroU32>,
     /// Makes an instance of the check.
-    pub build: CheckBuilder,
+    pub build: CheckBuilder<C>,
 }
 
-impl fmt::Debug for CheckSpec {
+impl<C: ?Sized> Configured<C> {
+    /// Its name, and whether its failing windows are counted.
+    pub(crate) fn id(&self) -> (&str, bool) {
+        (&self.name, self.alert_after.is_some())
+    }
+}
+
+impl<C: ?Sized> fmt::Debug for Configured<C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CheckSpec")
+        f.debug_struct("Configured")
             .field("name", &self.name)
             .field("kind", &self.kind)
             .finish_non_exhaustive()
@@ -59,6 +75,18 @@ pub struct TargetSpec {
     pub path: String,
     /// The checks that look at this field.
     pub checks: Vec<CheckSpec>,
+}
+
+/// Several fields of a record that are looked at together, and the checks that do.
+#[derive(Debug)]
+pub struct RecordSpec {
+    /// Its name, as results report it; no field has the same one.
+    pub name: String,
+    /// The name of each field, for the checks, and the `json_root` rule that finds it. At least
+    /// one and at most [`MAX_RECORD_FIELDS`].
+    pub fields: Vec<(String, String)>,
+    /// The checks that look at these fields.
+    pub checks: Vec<RecordCheckSpec>,
 }
 
 /// When a window closes. `records` must be set; the others close a window earlier.
@@ -133,6 +161,15 @@ impl FieldCounts {
             _ => {}
         }
     }
+
+    /// What `details.extraction` of a result says about the field.
+    fn json(self) -> serde_json::Value {
+        serde_json::json!({
+            "missing": self.missing,
+            "null": self.null,
+            "composite": self.composite,
+        })
+    }
 }
 
 /// The open window of one lane.
@@ -141,6 +178,10 @@ pub(crate) struct Lane {
     checks: Vec<Judge>,
     /// One for each field.
     fields: Vec<FieldCounts>,
+    /// The checks of all records, in configuration order.
+    record_checks: Vec<Judge<dyn RecordCheck>>,
+    /// One for each field of each record.
+    record_fields: Vec<FieldCounts>,
     /// Records so far, the malformed ones included.
     count: u64,
     /// Records that could not be read.
@@ -159,6 +200,16 @@ pub(crate) struct Lane {
     quiet_since: Option<Instant>,
 }
 
+impl Lane {
+    /// Starts the next window; its checks were asked for their verdicts already.
+    fn empty(&mut self) {
+        self.fields.fill(FieldCounts::default());
+        self.record_fields.fill(FieldCounts::default());
+        self.count = 0;
+        self.malformed = 0;
+    }
+}
+
 /// Turns the records of one pipeline into check results.
 pub struct Processor {
     /// Name of the pipeline, as results report it.
@@ -169,7 +220,9 @@ pub struct Processor {
     limits: WindowLimits,
     /// The fields and their checks, in configuration order.
     targets: Vec<TargetSpec>,
-    /// Reads those fields from a record.
+    /// The records looked at as a whole and their checks, in configuration order.
+    records: Vec<RecordSpec>,
+    /// Reads the fields of `targets`, and after them those of `records`, from a record.
     extractor: Extractor,
     /// The open window of each lane seen so far.
     lanes: BTreeMap<u32, Lane>,
@@ -189,6 +242,7 @@ impl fmt::Debug for Processor {
             .field("pipeline", &self.pipeline)
             .field("limits", &self.limits)
             .field("targets", &self.targets)
+            .field("records", &self.records)
             .finish_non_exhaustive()
     }
 }
@@ -215,6 +269,32 @@ impl Processor {
         limits: WindowLimits,
         targets: Vec<TargetSpec>,
     ) -> Result<Self, Error> {
+        Self::with_records(pipeline, stream, limits, targets, Vec::new())
+    }
+
+    /// Like [`Processor::new`], with checks that look at several fields of a record. The results
+    /// of a window have those of the fields first.
+    ///
+    /// # Arguments
+    ///
+    /// * `pipeline` - name of the pipeline.
+    /// * `stream` - name of the topic or file being read.
+    /// * `limits` - when a window closes.
+    /// * `targets` - the fields to check; may be empty if there are records.
+    /// * `records` - the records to check as a whole.
+    ///
+    /// # Errors
+    ///
+    /// As [`Processor::new`], and also for a record without fields or with more than
+    /// [`MAX_RECORD_FIELDS`], a name of a field that is not letters, digits and underscores, and
+    /// a check of a record that is asked for the values of the records that break its rule.
+    pub fn with_records(
+        pipeline: impl Into<String>,
+        stream: impl Into<String>,
+        limits: WindowLimits,
+        targets: Vec<TargetSpec>,
+        records: Vec<RecordSpec>,
+    ) -> Result<Self, Error> {
         let (pipeline, stream) = (pipeline.into(), stream.into());
         if limits.records == Some(0) {
             return Err(Error::Config("window_size must be greater than 0".into()));
@@ -229,7 +309,7 @@ impl Processor {
             }));
         }
         usable_name("pipeline", &pipeline)?;
-        if targets.is_empty() {
+        if targets.is_empty() && records.is_empty() {
             return Err(Error::Config("targets must list at least one field".into()));
         }
         for (i, target) in targets.iter().enumerate() {
@@ -248,30 +328,35 @@ impl Processor {
                     target.field
                 )));
             }
-            for (j, check) in target.checks.iter().enumerate() {
-                usable_name("check", &check.name)?;
-                check.violations.validate().map_err(|e| {
-                    Error::Config(format!(
-                        "field '{}', check '{}': {e}",
-                        target.field, check.name
-                    ))
-                })?;
-                if target.checks[..j].iter().any(|c| c.name == check.name) {
-                    return Err(Error::Config(format!(
-                        "field '{}' has two checks named '{}'; give one a different name",
-                        target.field, check.name
-                    )));
-                }
+            usable_checks(&format!("field '{}'", target.field), &target.checks)?;
+        }
+        for (i, record) in records.iter().enumerate() {
+            usable_record(record)?;
+            if targets.iter().any(|t| t.field == record.name)
+                || records[..i].iter().any(|r| r.name == record.name)
+            {
+                return Err(Error::Config(format!(
+                    "'{}' is listed twice under targets",
+                    record.name
+                )));
             }
         }
-        let extractor = Extractor::new(targets.iter().map(|t| t.path.as_str()))?;
-        build_checks(&targets)?;
+        let extractor = Extractor::new(
+            targets.iter().map(|t| t.path.as_str()).chain(
+                records
+                    .iter()
+                    .flat_map(|record| record.fields.iter().map(|(_, path)| path.as_str())),
+            ),
+        )?;
+        build_checks(targets.iter().flat_map(|target| &target.checks))?;
+        build_checks(records.iter().flat_map(|record| &record.checks))?;
 
         Ok(Self {
             pipeline,
             stream,
             limits,
             targets,
+            records,
             extractor,
             lanes: BTreeMap::new(),
             alerts: Alerts::default(),
@@ -298,8 +383,16 @@ impl Processor {
     /// Returns [`Error::Config`] if a check cannot be built.
     pub fn footprint(&self, batch: u64) -> Result<Footprint, Error> {
         let records = self.limits.records.unwrap_or(1).max(1);
-        let checks = build_checks(&self.targets)?;
-        Ok(Footprint::new(&self.targets, &checks, records, batch))
+        let mut footprint = Footprint::new(records, batch);
+        footprint.add(
+            self.targets.iter().flat_map(|target| &target.checks),
+            self.targets.len(),
+            0,
+        )?;
+        for record in &self.records {
+            footprint.add_record(record)?;
+        }
+        Ok(footprint)
     }
 
     /// The windows completed since the last call.
@@ -328,7 +421,7 @@ impl Processor {
     /// across restarts.
     #[must_use]
     pub fn alert_counters(&self) -> Vec<AlertCounter> {
-        self.alerts.save(&self.targets)
+        self.alerts.save(&self.targets, &self.records)
     }
 
     /// Continues counting from what [`Processor::alert_counters`] returned earlier. Call it
@@ -338,7 +431,7 @@ impl Processor {
     ///
     /// * `saved` - counters of checks that are not configured to count are dropped.
     pub fn restore_alert_counters(&mut self, saved: Vec<AlertCounter>) {
-        self.alerts.restore(&self.targets, saved);
+        self.alerts.restore(&self.targets, &self.records, saved);
     }
 
     /// An error that happened while a record was handled.
@@ -373,7 +466,7 @@ impl Processor {
                 let closed = close(
                     &self.pipeline,
                     &self.stream,
-                    &self.targets,
+                    (&self.targets, &self.records),
                     number,
                     lane,
                     CloseReason::Idle,
@@ -406,8 +499,13 @@ impl Processor {
         let lane = match self.lanes.entry(record.lane) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::btree_map::Entry::Vacant(entry) => entry.insert(Lane {
-                checks: build_checks(&self.targets)?,
+                checks: build_checks(self.targets.iter().flat_map(|target| &target.checks))?,
                 fields: vec![FieldCounts::default(); self.targets.len()],
+                record_checks: build_checks(self.records.iter().flat_map(|r| &r.checks))?,
+                record_fields: vec![
+                    FieldCounts::default();
+                    self.records.iter().map(|record| record.fields.len()).sum()
+                ],
                 count: 0,
                 malformed: 0,
                 first_position: 0,
@@ -424,9 +522,10 @@ impl Processor {
             for check in &mut lane.checks {
                 let _discarded = check.finish();
             }
-            lane.fields.fill(FieldCounts::default());
-            lane.count = 0;
-            lane.malformed = 0;
+            for check in &mut lane.record_checks {
+                let _discarded = check.finish();
+            }
+            lane.empty();
         }
         // A record beyond the duration closes the window before it, and starts the next one.
         if lane.count > 0
@@ -437,7 +536,7 @@ impl Processor {
             let closed = close(
                 &self.pipeline,
                 &self.stream,
-                &self.targets,
+                (&self.targets, &self.records),
                 record.lane,
                 lane,
                 CloseReason::Duration,
@@ -474,6 +573,16 @@ impl Processor {
                     check.observe(observation);
                 }
             }
+            if !self.records.is_empty() {
+                observe_records(
+                    &self.records,
+                    &self.extractor,
+                    self.targets.len(),
+                    lane,
+                    record.position,
+                    payload,
+                );
+            }
         } else {
             lane.malformed += 1;
         }
@@ -483,7 +592,7 @@ impl Processor {
             let closed = close(
                 &self.pipeline,
                 &self.stream,
-                &self.targets,
+                (&self.targets, &self.records),
                 record.lane,
                 lane,
                 CloseReason::Count,
@@ -534,15 +643,118 @@ fn usable_name(what: &str, name: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// A fresh instance of every check, in the order of the fields.
+/// Refuses checks of one field or record that cannot be told apart or list too many records.
 ///
 /// # Arguments
 ///
-/// * `targets` - the fields whose checks are built.
-fn build_checks(targets: &[TargetSpec]) -> Result<Vec<Judge>, Error> {
-    targets
-        .iter()
-        .flat_map(|target| &target.checks)
+/// * `whose` - the field or record, for the message.
+/// * `checks` - its checks.
+fn usable_checks<C: ?Sized>(whose: &str, checks: &[Configured<C>]) -> Result<(), Error> {
+    for (i, check) in checks.iter().enumerate() {
+        usable_name("check", &check.name)?;
+        check
+            .violations
+            .validate()
+            .map_err(|e| Error::Config(format!("{whose}, check '{}': {e}", check.name)))?;
+        if checks[..i].iter().any(|c| c.name == check.name) {
+            return Err(Error::Config(format!(
+                "{whose} has two checks named '{}'; give one a different name",
+                check.name
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a record that cannot be checked as configured.
+///
+/// # Arguments
+///
+/// * `record` - its name, fields and checks.
+fn usable_record(record: &RecordSpec) -> Result<(), Error> {
+    let name = &record.name;
+    usable_name("record", name)?;
+    let refuse = |why: String| Err(Error::Config(format!("record '{name}' {why}")));
+    if record.checks.is_empty() {
+        return refuse("has no checks".into());
+    }
+    if record.fields.is_empty() || record.fields.len() > MAX_RECORD_FIELDS {
+        return refuse(format!(
+            "must have 1 to {MAX_RECORD_FIELDS} fields, not {}",
+            record.fields.len()
+        ));
+    }
+    for (i, (field, path)) in record.fields.iter().enumerate() {
+        // So that a rule can use the name as it is.
+        let plain = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        if !field.chars().all(plain) || !field.starts_with(|c: char| !c.is_ascii_digit()) {
+            return refuse(format!(
+                "has a field named {field:?}; use letters, digits and underscores, and no digit \
+                 at the start"
+            ));
+        }
+        if record.fields[..i].iter().any(|(other, _)| other == field) {
+            return refuse(format!("has two fields named '{field}'"));
+        }
+        Extractor::new([path.as_str()])
+            .map_err(|e| Error::Config(format!("record '{name}', field '{field}': {e}")))?;
+    }
+    if let Some(check) = record.checks.iter().find(|c| c.violations.include_values) {
+        return refuse(format!(
+            "has the check '{}' with violations.include_values, which is only for checks of a \
+             single field",
+            check.name
+        ));
+    }
+    usable_checks(&format!("record '{name}'"), &record.checks)
+}
+
+/// Hands one record to the checks that look at several of its fields.
+///
+/// # Arguments
+///
+/// * `records` - which fields each check is given.
+/// * `extractor` - has read the record.
+/// * `first` - index of the first field of `records` in the extractor.
+/// * `lane` - the open window.
+/// * `position` - position of the record.
+/// * `payload` - the bytes that were read.
+fn observe_records(
+    records: &[RecordSpec],
+    extractor: &Extractor,
+    first: usize,
+    lane: &mut Lane,
+    position: u128,
+    payload: &[u8],
+) {
+    let mut index = first;
+    let mut checks = lane.record_checks.iter_mut();
+    let mut counts = lane.record_fields.iter_mut();
+    for record in records {
+        // On the stack, so that a record allocates nothing.
+        let mut values = [Value::Missing; MAX_RECORD_FIELDS];
+        let values = &mut values[..record.fields.len()];
+        for (value, counts) in values.iter_mut().zip(counts.by_ref()) {
+            *value = extractor.value(index, payload);
+            counts.add(*value);
+            index += 1;
+        }
+        let observation = RecordObservation::new(position, values);
+        for check in checks.by_ref().take(record.checks.len()) {
+            check.observe(observation);
+        }
+    }
+}
+
+/// A fresh instance of every check, in the given order.
+///
+/// # Arguments
+///
+/// * `checks` - the checks to build.
+fn build_checks<'a, C: Judged + ?Sized + 'a>(
+    checks: impl Iterator<Item = &'a Configured<C>>,
+) -> Result<Vec<Judge<C>>, Error> {
+    checks
         .map(|check| Ok(Judge::new((check.build)()?, check.violations)))
         .collect()
 }
@@ -553,7 +765,7 @@ fn build_checks(targets: &[TargetSpec]) -> Result<Vec<Judge>, Error> {
 ///
 /// * `pipeline` - name of the pipeline.
 /// * `stream` - name of the stream.
-/// * `targets` - the fields, in the order the lane's checks were built in.
+/// * `specs` - the fields and the records, in the order the lane's checks were built in.
 /// * `lane_number` - which lane the window is of.
 /// * `lane` - the open window; it is empty afterwards.
 /// * `close_reason` - why it ends now.
@@ -561,12 +773,13 @@ fn build_checks(targets: &[TargetSpec]) -> Result<Vec<Judge>, Error> {
 fn close(
     pipeline: &str,
     stream: &str,
-    targets: &[TargetSpec],
+    specs: (&[TargetSpec], &[RecordSpec]),
     lane_number: u32,
     lane: &mut Lane,
     close_reason: CloseReason,
     alerts: &mut Alerts,
 ) -> ClosedWindow {
+    let (targets, records) = specs;
     let time = |ms: i64| {
         jiff::Timestamp::from_millisecond(ms)
             .ok()
@@ -582,61 +795,32 @@ fn close(
         end_time: lane.times_ms.and_then(|(_, last)| time(last)),
         close_reason,
     };
-    let records = Records {
-        evaluated: lane.count - lane.malformed,
-        malformed: lane.malformed,
+    let mut results = Results {
+        pipeline,
+        id_prefix: id_prefix(pipeline, &window),
+        window,
+        records: Records {
+            evaluated: lane.count - lane.malformed,
+            malformed: lane.malformed,
+        },
+        alerts,
+        list: Vec::with_capacity(lane.checks.len() + lane.record_checks.len()),
     };
-
-    let id_prefix = id_prefix(pipeline, &window);
-    let mut results = Vec::with_capacity(lane.checks.len());
     let mut checks = lane.checks.iter_mut();
     for (target, counts) in targets.iter().zip(&lane.fields) {
-        let extraction = serde_json::json!({
-            "missing": counts.missing,
-            "null": counts.null,
-            "composite": counts.composite,
-        });
+        let extraction = counts.json();
         for (spec, check) in target.checks.iter().zip(checks.by_ref()) {
-            let (mut outcome, violations) = check.finish();
-            outcome
-                .details
-                .insert("extraction".into(), extraction.clone());
-            // One result per check, so their number is the index of this one.
-            let alert = spec.alert_after.map(|after| {
-                let consecutive_failures = alerts.count(
-                    lane_number,
-                    results.len(),
-                    window.first_position,
-                    window.last_position,
-                    outcome.status,
-                );
-                AlertState {
-                    consecutive_failures,
-                    // Not looking at the status: a window the check could not decide leaves
-                    // the row as it is, and so whether it alerts.
-                    firing: consecutive_failures >= after.get(),
-                }
-            });
-            results.push(CheckResult {
-                schema_version: RESULT_SCHEMA_VERSION,
-                id: id_of(&id_prefix, &target.field, &spec.name),
-                pipeline: pipeline.to_string(),
-                window: window.clone(),
-                target: target.field.clone(),
-                check: CheckId {
-                    name: spec.name.clone(),
-                    kind: spec.kind.clone(),
-                },
-                status: outcome.status,
-                severity: outcome.severity,
-                observed: outcome.observed,
-                threshold: outcome.threshold,
-                records,
-                violations,
-                alert,
-                message: outcome.message,
-                details: outcome.details,
-            });
+            results.add(&target.field, spec, &extraction, check.finish());
+        }
+    }
+    let mut checks = lane.record_checks.iter_mut();
+    let mut counts = lane.record_fields.iter();
+    for record in records {
+        let names = record.fields.iter().map(|(name, _)| name.clone());
+        let extraction = names.zip(counts.by_ref().map(|counts| counts.json()));
+        let extraction = serde_json::Value::Object(extraction.collect());
+        for (spec, check) in record.checks.iter().zip(checks.by_ref()) {
+            results.add(&record.name, spec, &extraction, check.finish());
         }
     }
 
@@ -644,12 +828,85 @@ fn close(
         lane: lane_number,
         last_position: lane.last_position,
         record_count: lane.count,
-        results,
+        results: results.list,
     };
-    lane.fields.fill(FieldCounts::default());
-    lane.count = 0;
-    lane.malformed = 0;
+    lane.empty();
     closed
+}
+
+/// The results of a window that closes, and what they share.
+struct Results<'a> {
+    /// Name of the pipeline.
+    pipeline: &'a str,
+    /// What the ID of each result starts with.
+    id_prefix: Sha256,
+    /// The records covered.
+    window: Window,
+    /// How many of them could be read.
+    records: Records,
+    /// Counts the window for the checks that alert only after several failing ones.
+    alerts: &'a mut Alerts,
+    /// The results so far.
+    list: Vec<CheckResult>,
+}
+
+impl Results<'_> {
+    /// Adds the result of the next check, in the order in which `alerts` numbers them.
+    ///
+    /// # Arguments
+    ///
+    /// * `target` - name of the field or record.
+    /// * `spec` - the check as configured.
+    /// * `extraction` - what could not be read as a plain value.
+    /// * `verdict` - what the check decided, and the records that broke its rule.
+    fn add<C: ?Sized>(
+        &mut self,
+        target: &str,
+        spec: &Configured<C>,
+        extraction: &serde_json::Value,
+        verdict: (Outcome, Option<Violations>),
+    ) {
+        let (mut outcome, violations) = verdict;
+        outcome
+            .details
+            .insert("extraction".into(), extraction.clone());
+        // One result per check, so their number is the index of this one.
+        let alert = spec.alert_after.map(|after| {
+            let consecutive_failures = self.alerts.count(
+                self.window.lane,
+                self.list.len(),
+                self.window.first_position,
+                self.window.last_position,
+                outcome.status,
+            );
+            AlertState {
+                consecutive_failures,
+                // Not looking at the status: a window the check could not decide leaves
+                // the row as it is, and so whether it alerts.
+                firing: consecutive_failures >= after.get(),
+            }
+        });
+        self.list.push(CheckResult {
+            schema_version: RESULT_SCHEMA_VERSION,
+            id: id_of(&self.id_prefix, target, &spec.name),
+            pipeline: self.pipeline.to_string(),
+            window: self.window.clone(),
+            target: target.to_string(),
+            check: CheckId {
+                name: spec.name.clone(),
+                kind: spec.kind.clone(),
+            },
+            status: outcome.status,
+            severity: outcome.severity,
+            observed: outcome.observed,
+            threshold: outcome.threshold,
+            records: self.records,
+            violations,
+            alert,
+            message: outcome.message,
+            details: outcome.details,
+        });
+    }
 }
 
 /// The deterministic ID of a result, as defined in `docs/contracts.md`.
@@ -714,12 +971,14 @@ mod tests {
     };
 
     use dqstream_sdk::{
-        Check, CheckResult, CloseReason, Flow, Observation, Outcome, Record, RecordHandler,
-        RecordVerdict, Severity, Status, Violation, Violations,
+        Check, CheckResult, CloseReason, Flow, Observation, Outcome, Record, RecordCheck,
+        RecordHandler, RecordObservation, RecordVerdict, Severity, Status, Value, Violation,
+        Violations,
     };
 
     use super::{
-        CheckSpec, Processor, TargetSpec, ViolationSettings, WindowLimits, parse_duration,
+        CheckSpec, Processor, RecordCheckSpec, RecordSpec, TargetSpec, ViolationSettings,
+        WindowLimits, parse_duration,
     };
 
     fn counted(records: u64) -> WindowLimits {
@@ -1575,5 +1834,183 @@ mod tests {
         ] {
             assert!(Processor::new("p", "s", counted(1), targets).is_err());
         }
+    }
+
+    /// Counts the records whose two fields are the same number; others break its rule.
+    #[derive(Default)]
+    struct Same(u32);
+
+    impl RecordCheck for Same {
+        fn observe(&mut self, observation: RecordObservation<'_>) -> RecordVerdict {
+            let [left, right] = observation.values else {
+                panic!("two fields");
+            };
+            if left == right && left.as_f64().is_some() {
+                self.0 += 1;
+                RecordVerdict::Pass
+            } else {
+                RecordVerdict::Violation
+            }
+        }
+
+        fn finish(&mut self) -> Outcome {
+            Outcome {
+                status: Status::Failed,
+                severity: Severity::Info,
+                observed: Some(f64::from(std::mem::take(&mut self.0))),
+                threshold: None,
+                message: String::new(),
+                details: serde_json::Map::new(),
+            }
+        }
+    }
+
+    fn same(name: &str, fields: &[(&str, &str)], checks: &[&str]) -> RecordSpec {
+        RecordSpec {
+            name: name.into(),
+            fields: fields
+                .iter()
+                .map(|(name, path)| ((*name).into(), (*path).into()))
+                .collect(),
+            checks: checks
+                .iter()
+                .map(|name| RecordCheckSpec {
+                    name: (*name).into(),
+                    kind: "same".into(),
+                    violations: lists_records(),
+                    alert_after: NonZeroU32::new(2),
+                    build: Box::new(|| Ok(Box::new(Same::default()))),
+                })
+                .collect(),
+        }
+    }
+
+    const PAIR: [(&str, &str); 2] = [("left", "$.a"), ("right", "$.b")];
+
+    fn with_record(
+        targets: Vec<TargetSpec>,
+        records: Vec<RecordSpec>,
+    ) -> Result<Processor, String> {
+        Processor::with_records("p", "s", counted(3), targets, records).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn gives_several_fields_of_a_record_to_a_check() {
+        let mut processor = with_record(
+            vec![target("a", &["numbers"])],
+            vec![
+                same("pair", &PAIR, &["one", "two"]),
+                same("again", &[("x", "$.b"), ("y", "$.b")], &["one"]),
+            ],
+        )
+        .expect("a valid configuration");
+        for (window, firing) in [(0, false), (1, true)] {
+            for (offset, payload) in [r#"{"a":1,"b":1}"#, r#"{"a":1,"b":null}"#, "not JSON"]
+                .iter()
+                .enumerate()
+            {
+                let position = window * 3 + offset as u128;
+                let record = Record::new(0, position, Some(payload.as_bytes()));
+                assert_eq!(processor.record(record), Flow::Continue);
+            }
+            let closed = processor.take_closed();
+            let names: Vec<_> = closed[0]
+                .results
+                .iter()
+                .map(|r| (r.target.as_str(), r.check.name.as_str(), r.observed))
+                .collect();
+            // Those of the fields first; every window starts from nothing.
+            assert_eq!(
+                names,
+                [
+                    ("a", "numbers", Some(2.0)),
+                    ("pair", "one", Some(1.0)),
+                    ("pair", "two", Some(1.0)),
+                    ("again", "one", Some(1.0)),
+                ]
+            );
+            let pair = &closed[0].results[1];
+            assert_eq!((pair.records.evaluated, pair.records.malformed), (2, 1));
+            let violations = pair.violations.as_ref().expect("a violation");
+            assert_eq!(violations.count, 1);
+            assert_eq!(violations.records[0].position, window * 3 + 1);
+            assert_eq!(violations.records[0].value, None);
+            assert_eq!(pair.details["extraction"]["left"]["null"], 0);
+            assert_eq!(pair.details["extraction"]["right"]["null"], 1);
+            assert_eq!(pair.alert.expect("counted").firing, firing);
+        }
+        // The counters are saved by the names of the record and the check, and taken back.
+        let saved = processor.alert_counters();
+        assert_eq!(saved.len(), 3);
+        assert!(saved.iter().any(|c| c.target == "pair" && c.check == "two"));
+        let mut next = with_record(vec![], vec![same("pair", &PAIR, &["two"])]).expect("valid");
+        next.restore_alert_counters(saved);
+        assert_eq!(next.alert_counters().len(), 1);
+    }
+
+    #[test]
+    fn a_rewound_lane_starts_the_window_of_a_record_again() {
+        let mut processor =
+            with_record(vec![], vec![same("pair", &PAIR, &["one"])]).expect("valid");
+        for position in [0, 1, 0, 1, 2] {
+            let record = Record::new(0, position, Some(br#"{"a":1,"b":1}"#));
+            assert_eq!(processor.record(record), Flow::Continue);
+        }
+        let closed = processor.take_closed();
+        assert_eq!(closed.len(), 1);
+        assert_eq!(closed[0].results[0].observed, Some(3.0));
+    }
+
+    #[test]
+    fn refuses_a_record_that_cannot_be_checked() {
+        let many: Vec<_> = (0..17).map(|n| format!("f{n}")).collect();
+        let many: Vec<_> = many.iter().map(|name| (name.as_str(), "$.a")).collect();
+        let mut values = same("pair", &PAIR, &["one"]);
+        values.checks[0].violations.include_values = true;
+        for (record, expected) in [
+            (same("pair", &PAIR, &[]), "record 'pair' has no checks"),
+            (same("pair", &[], &["one"]), "1 to 16 fields, not 0"),
+            (same("pair", &many, &["one"]), "1 to 16 fields, not 17"),
+            (same("a", &PAIR, &["one"]), "'a' is listed twice"),
+            (same("", &PAIR, &["one"]), "record name"),
+            (same("pair", &PAIR, &["one", "one"]), "two checks named"),
+            (same("pair", &[("a.b", "$.a")], &["one"]), "a field named"),
+            (same("pair", &[("1a", "$.a")], &["one"]), "a field named"),
+            (same("pair", &[("", "$.a")], &["one"]), "a field named"),
+            (
+                same("pair", &[("a", "$.a"), ("a", "$.b")], &["one"]),
+                "two fields",
+            ),
+            (
+                same("pair", &[("a", "a")], &["one"]),
+                "record 'pair', field 'a'",
+            ),
+            (values, "include_values"),
+        ] {
+            let refused = with_record(vec![target("a", &["numbers"])], vec![record]);
+            let message = refused.map(|_| ()).expect_err(expected);
+            assert!(message.contains(expected), "{message}");
+        }
+        let twice = vec![same("pair", &PAIR, &["one"]), same("pair", &PAIR, &["one"])];
+        assert!(with_record(vec![], twice).is_err());
+    }
+
+    #[test]
+    fn the_values_of_a_record_are_text_as_well() {
+        struct Text;
+        impl RecordCheck for Text {
+            fn observe(&mut self, observation: RecordObservation<'_>) -> RecordVerdict {
+                assert_eq!(observation.values, [Value::Text("x'"), Value::Text("y")]);
+                RecordVerdict::Pass
+            }
+            fn finish(&mut self) -> Outcome {
+                Same::default().finish()
+            }
+        }
+        let mut record = same("pair", &PAIR, &["one"]);
+        record.checks[0].build = Box::new(|| Ok(Box::new(Text)));
+        let mut processor = with_record(vec![], vec![record]).expect("valid");
+        let record = Record::new(0, 0, Some(br#"{"a":"x\u0027","b":"y"}"#));
+        assert_eq!(processor.record(record), Flow::Continue);
     }
 }

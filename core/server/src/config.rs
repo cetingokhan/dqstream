@@ -2,13 +2,14 @@
 // See LICENSE file for details.
 
 use std::{
+    collections::BTreeMap,
     net::SocketAddr,
     num::{NonZeroU32, NonZeroU64},
     path::PathBuf,
 };
 
 use dqstream_processor::ViolationSettings;
-use dqstream_sdk::Status;
+use dqstream_sdk::{Error, Status};
 use serde::{Deserialize, Serialize};
 
 // ---------------------------------------------------------------------------
@@ -56,7 +57,7 @@ pub struct PipelinesFile {
     pub pipelines: Vec<PipelineConfig>,
 }
 
-/// A single pipeline: source → processing → targets (field + checks) → sinks and notifiers.
+/// A single pipeline: source → processing → targets (field or record + checks) → sinks and notifiers.
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct PipelineConfig {
@@ -196,16 +197,63 @@ pub struct ExtractConfig {
     pub rule: String,
 }
 
-/// A target field and its associated quality checks.
+/// What a list of checks looks at: one field, with `field` and `extract`, or several fields of a
+/// record together, with `record` and `fields`.
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct TargetConfig {
     /// The data field to analyse (e.g. "amount", "price").
-    pub field: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
     /// Extraction rule used to locate the field inside the raw message.
-    pub extract: ExtractConfig,
-    /// Ordered list of checks to run on this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extract: Option<ExtractConfig>,
+    /// A name of the user's choice for the fields that are looked at together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<String>,
+    /// Those fields, by the name the checks know them by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<BTreeMap<String, ExtractConfig>>,
+    /// Ordered list of checks to run on this field or record.
     pub checks: Vec<CheckEntry>,
+}
+
+/// What a target looks at, see [`TargetConfig::reads`].
+#[derive(Debug, Clone, Copy)]
+pub enum Reads<'a> {
+    /// One field: its name and where it is.
+    Field(&'a str, &'a ExtractConfig),
+    /// Several fields of a record: the name of the record and its fields.
+    Record(&'a str, &'a BTreeMap<String, ExtractConfig>),
+}
+
+impl TargetConfig {
+    /// The field or record as messages call it.
+    pub(crate) fn place(&self) -> String {
+        match (&self.field, &self.record) {
+            (None, Some(record)) => format!("record '{record}'"),
+            (field, _) => format!("field '{}'", field.as_deref().unwrap_or_default()),
+        }
+    }
+
+    /// What the target looks at.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Config`] unless it has either `field` and `extract`, or `record` and
+    /// `fields`.
+    pub fn reads(&self) -> Result<Reads<'_>, Error> {
+        match (&self.field, &self.extract, &self.record, &self.fields) {
+            (Some(field), Some(extract), None, None) => Ok(Reads::Field(field, extract)),
+            (None, None, Some(record), Some(fields)) => Ok(Reads::Record(record, fields)),
+            (Some(name), ..) | (None, _, Some(name), _) => Err(Error::Config(format!(
+                "target '{name}' needs either field and extract, or record and fields"
+            ))),
+            _ => Err(Error::Config(
+                "a target needs either field and extract, or record and fields".into(),
+            )),
+        }
+    }
 }
 
 /// An entry in a target's `checks` list.
@@ -217,7 +265,7 @@ pub struct TargetConfig {
 pub struct CheckEntry {
     /// The check, as registered by its provider.
     pub kind: String,
-    /// Unique per field; defaults to `kind`.
+    /// Unique per field or record; defaults to `kind`.
     #[serde(default)]
     pub name: Option<String>,
     /// The settings of the check.
