@@ -13,7 +13,7 @@ dqstream_provider_standard = { workspace = true }
 
 [dev-dependencies]
 dqstream_sdk = { workspace = true }
-yaml_serde = { workspace = true }
+oneyaml = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 serde_json = { workspace = true }

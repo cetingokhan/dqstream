@@ -136,7 +136,7 @@ fn file(source: &str) -> PipelinesFile {
     let yaml = format!(
         "version: 1\npipelines:\n  - name: p\n    source: {source}\n    sinks: [{{ kind: memory }}]\n    processing: {{ window_size: 10 }}\n    targets:\n      - {{ field: a, extract: {{ mode: json_root, rule: $.a }}, checks: [{{ kind: all_missing }}] }}\n"
     );
-    yaml_serde::from_str(&yaml).expect("a pipeline file")
+    oneyaml::from_str(&yaml).expect("a pipeline file")
 }
 
 #[tokio::test(flavor = "multi_thread")]

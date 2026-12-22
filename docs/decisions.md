@@ -24,6 +24,23 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Reading the pipeline file: `yaml_serde` vs `oneyaml` vs `serde-saphyr`
+
+- **Date and version:** 2026-12-22, `0.1.0-rc.1`, issue [#135](https://github.com/cetingokhan/dqstream/issues/135), which has the full comparison
+- **Goal:** replace `yaml_serde`, which depends on C transpiled to unsafe Rust, before the pipeline file format is relied on.
+- **Options:** `yaml_serde` 0.10, `oneyaml` 1.2.0 and `serde-saphyr`.
+- **Metrics:** change to the code, `unsafe` in the YAML path, what 26 cases read as, hostile input,
+  parse time and peak memory, build time and size, fuzzing, maintenance.
+- **Benchmark:** the three libraries from the same code base, on a file of 10,000 pipelines (1.8 MB);
+  300 s of the `configuration` fuzz target each. The issue records neither the commit nor the machine.
+- **Result:** `oneyaml` and `serde-saphyr` refused all hostile input early, while `yaml_serde`
+  accepted a 100 MiB scalar and a map of 1,000,000 keys (339 and 617 MB peak). `oneyaml` took 61 and
+  53 ms to parse (generic, typed) against 79 and 54 for `yaml_serde` and 125 and 100 for
+  `serde-saphyr`, and its own crates forbid `unsafe`. It changed 14 files (+139/-86) against +484/-121
+  and a value tree of our own for `serde-saphyr`, and read 26 cases as `yaml_serde` did except for
+  five rare differences. Its weak point is its age: 59 commits, 4 releases and one owner.
+- **Chosen:** `oneyaml`, pinned, for no `unsafe` in the YAML path, bounded memory and the small change.
+
 ### Lane lookup per record: `BTreeMap` entry vs last-lane cache over a sorted vector
 
 - **Date and version:** 2026-12-22, `0.1.0-rc.1` at commit `e94a951`

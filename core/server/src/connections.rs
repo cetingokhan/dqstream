@@ -7,7 +7,7 @@
 //! them to those of the source, sink or notifier that names it, and the provider validates the whole.
 
 use dqstream_sdk::Error;
-use yaml_serde::Mapping;
+use oneyaml::{Mapping, Value};
 
 use crate::config::{PipelineConfig, PipelinesFile};
 
@@ -28,24 +28,26 @@ const REFERENCE: &str = "connection_ref";
 /// names, never values.
 pub(crate) fn resolve(connections: &Mapping, written: &Mapping) -> Result<Mapping, Error> {
     let mut settings = written.clone();
-    let Some(reference) = settings.remove(REFERENCE) else {
+    let Some(reference) = settings.remove(&Value::from(REFERENCE)) else {
         return Ok(settings);
     };
     let name = reference.as_str().ok_or_else(|| {
         Error::Config(format!("`{REFERENCE}` has to be the name of a connection"))
     })?;
     let shared = connections
-        .get(name)
+        .get_str(name)
         .ok_or_else(|| {
             Error::Config(format!(
                 "there is no connection '{name}' under `connections`"
             ))
         })?
+        // A tag changes nothing about what the connection holds.
+        .untag_ref()
         .as_mapping()
         .ok_or_else(|| Error::Config(format!("connection '{name}' has to be a map of settings")))?;
     if let Some(key) = ["kind", "required", "publish", REFERENCE]
         .into_iter()
-        .find(|key| shared.contains_key(key))
+        .find(|key| shared.get_str(key).is_some())
     {
         return Err(Error::Config(format!(
             "connection '{name}' cannot hold `{key}`, which belongs to a source, sink or notifier"
@@ -112,7 +114,7 @@ pub(crate) fn check(file: &PipelinesFile) -> Result<(), Error> {
         .pipelines
         .iter()
         .flat_map(parts)
-        .filter_map(|(_, settings)| settings.get(REFERENCE)?.as_str())
+        .filter_map(|(_, settings)| settings.get_str(REFERENCE)?.as_str())
         .collect();
     let unused = file
         .connections
@@ -129,12 +131,12 @@ pub(crate) fn check(file: &PipelinesFile) -> Result<(), Error> {
 
 #[cfg(test)]
 mod tests {
-    use yaml_serde::Mapping;
+    use oneyaml::Mapping;
 
     use super::resolve;
 
     fn mapping(yaml: &str) -> Mapping {
-        yaml_serde::from_str(yaml).expect("a mapping")
+        oneyaml::from_str(yaml).expect("a mapping")
     }
 
     #[test]

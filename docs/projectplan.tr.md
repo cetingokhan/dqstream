@@ -155,7 +155,7 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 - [ ] HTTP çıkışı ve bildirimi: sonuçları ve alarmları ayrı bir container alabilsin ([#29](https://github.com/cetingokhan/dqstream/issues/29))
 - [x] Provider uyumluluk testleri ([#27](https://github.com/cetingokhan/dqstream/issues/27))
 - [x] Kullanımdan kaldırılmış `serde_yaml` yerine `yaml_serde` ([#25](https://github.com/cetingokhan/dqstream/issues/25))
-- [ ] Pipeline dosyasını `oneyaml` ile oku, YAML yolunda `unsafe` kod kalmasın ([#135](https://github.com/cetingokhan/dqstream/issues/135))
+- [x] Pipeline dosyasını `oneyaml` ile oku, YAML yolunda `unsafe` kod kalmasın ([#135](https://github.com/cetingokhan/dqstream/issues/135))
 - [ ] Ayarlanabilir bellek bütçesi ve CI'da bellek regresyon kontrolü ([#41](https://github.com/cetingokhan/dqstream/issues/41))
 
 ### M3 - Kontroller ve drift

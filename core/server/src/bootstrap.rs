@@ -13,6 +13,7 @@ use figment::{
     Figment,
     providers::{Env, Format, Serialized, Toml},
 };
+use oneyaml::{Compat, DuplicateKeys, Limits, Settings, Value, code};
 use tracing::info;
 use tracing_subscriber::{EnvFilter, fmt};
 
@@ -32,6 +33,12 @@ const ENV_NESTING_SEPARATOR: &str = "__";
 
 /// Keys that would ask for code to be loaded at run time.
 const PLUGIN_KEYS: [&str; 4] = ["plugin", "plugins", "library", "libraries"];
+
+/// How the pipeline file is read. Scalars are read as `serde_yaml` read them where the two agree,
+/// a key written twice is refused, and size, nesting and alias expansion are bounded.
+const YAML_SETTINGS: Settings = Compat::serde_yaml()
+    .duplicate_keys(DuplicateKeys::Error)
+    .limits(Limits::untrusted());
 
 /// Installs the global log subscriber. `RUST_LOG` overrides the `info` default.
 pub fn init_logging() {
@@ -108,8 +115,8 @@ pub fn load_pipelines(path: &str) -> Result<PipelinesFile, Error> {
 fn parse_pipelines(content: &str) -> Result<PipelinesFile, Error> {
     reject_runtime_plugins(content)?;
 
-    let file: PipelinesFile = yaml_serde::from_str(content)
-        .map_err(|e| Error::Config(format!("Failed to parse pipelines YAML: {e}")))?;
+    let file: PipelinesFile =
+        oneyaml::from_str_with(content, &YAML_SETTINGS).map_err(|e| parse_error(&e))?;
 
     if file.version != CONFIG_VERSION {
         return Err(Error::Config(format!(
@@ -154,6 +161,42 @@ fn parse_pipelines(content: &str) -> Result<PipelinesFile, Error> {
     Ok(file)
 }
 
+/// Says what is wrong and where, without repeating what the file holds there, which may be a
+/// secret. Names of keys and the types that were expected are repeated.
+///
+/// # Arguments
+///
+/// * `error` - why the file could not be read.
+fn parse_error(error: &oneyaml::Error) -> Error {
+    let code = error.code();
+    let message = &error.diagnostic().message;
+    let summary = code.info().map_or("invalid YAML", |info| info.summary);
+    let what = match code {
+        // These quote a key and nothing else.
+        code::UNKNOWN_FIELD | code::MISSING_FIELD | code::DUPLICATE_FIELD | code::DUPLICATE_KEY => {
+            message.clone()
+        }
+        // These quote the value first; what was expected, at the end, comes from the types.
+        code::TYPE_MISMATCH | code::INVALID_VALUE | code::UNKNOWN_VARIANT => {
+            message.rsplit_once(", expected ").map_or_else(
+                || summary.to_string(),
+                |(_, expected)| format!("{summary}, expected {expected}"),
+            )
+        }
+        // Anything else may quote any part of the file.
+        _ => summary.to_string(),
+    };
+    let path = error
+        .path()
+        .map_or_else(String::new, |path| format!(" at {path}"));
+    let location = error.location().map_or_else(String::new, |location| {
+        format!(" at line {} column {}", location.line(), location.column())
+    });
+    Error::Config(format!(
+        "Failed to parse pipelines YAML: {what}{path}{location}"
+    ))
+}
+
 /// The file a path names, however it is spelled, as far as the file system can tell. A file that
 /// does not exist yet is placed in its folder.
 ///
@@ -188,48 +231,55 @@ fn reject_runtime_plugins(content: &str) -> Result<(), Error> {
     /// # Arguments
     ///
     /// * `value` - the part of the file to search, with everything below it.
-    fn find(value: &yaml_serde::Value) -> Option<&str> {
-        match value {
-            yaml_serde::Value::Mapping(map) => {
-                map.iter().find_map(|(key, value)| match key.as_str() {
-                    Some(key) if PLUGIN_KEYS.contains(&key) => Some(key),
-                    _ => find(value),
-                })
+    fn find(value: &Value) -> Option<&str> {
+        // A tag, as in `!name {...}`, hides nothing, neither on a value nor on a key.
+        match value.untag_ref() {
+            Value::Mapping(map) => {
+                map.iter()
+                    .find_map(|(key, value)| match key.untag_ref().as_str() {
+                        Some(key) if PLUGIN_KEYS.contains(&key) => Some(key),
+                        _ => find(value),
+                    })
             }
-            yaml_serde::Value::Sequence(items) => items.iter().find_map(find),
-            // A tag, as in `!name {...}`, hides nothing: the typed parser reads what it holds.
-            yaml_serde::Value::Tagged(tagged) => find(&tagged.value),
+            Value::Sequence(items) => items.iter().find_map(find),
             _ => None,
         }
     }
 
     // Syntax errors are reported by the typed parser, which gives the position.
-    let Ok(mut document) = yaml_serde::from_str::<yaml_serde::Value>(content) else {
+    let Ok(mut document) = oneyaml::from_str_with::<Value>(content, &YAML_SETTINGS) else {
         return Ok(());
     };
+    let document = document.untag_mut();
     // The names of connections are the user's own, so only what they hold is looked at.
-    if let Some(named) = document
-        .get_mut("connections")
-        .and_then(yaml_serde::Value::as_mapping_mut)
+    if let Some(connections) = document.get_mut("connections").map(Value::untag_mut)
+        && let Some(named) = connections.as_mapping_mut()
     {
         let held = std::mem::take(named).into_iter().map(|(_, value)| value);
-        document["connections"] = yaml_serde::Value::Sequence(held.collect());
+        *connections = Value::Sequence(held.collect());
     }
     // Only what a check holds in its `config` is the check's own.
     let checks = document
         .get_mut("pipelines")
-        .and_then(yaml_serde::Value::as_sequence_mut)
+        .map(Value::untag_mut)
+        .and_then(Value::as_sequence_mut)
         .into_iter()
         .flatten()
-        .filter_map(|pipeline| pipeline.get_mut("targets")?.as_sequence_mut())
+        .filter_map(|pipeline| {
+            let targets = pipeline.untag_mut().get_mut("targets")?;
+            targets.untag_mut().as_sequence_mut()
+        })
         .flatten()
-        .filter_map(|target| target.get_mut("checks")?.as_sequence_mut())
+        .filter_map(|target| {
+            let checks = target.untag_mut().get_mut("checks")?;
+            checks.untag_mut().as_sequence_mut()
+        })
         .flatten()
-        .filter_map(yaml_serde::Value::as_mapping_mut);
+        .filter_map(|check| check.untag_mut().as_mapping_mut());
     for check in checks {
-        check.remove("config");
+        check.remove(&Value::from("config"));
     }
-    match find(&document) {
+    match find(document) {
         Some(key) => Err(Error::Config(format!(
             "'{key}': DQStream does not load plugins at run time. Compile the provider into \
              the binary; see docs/standards.md, \"Extension model\""
@@ -241,6 +291,7 @@ fn reject_runtime_plugins(content: &str) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use figment::Jail;
+    use oneyaml::Value;
 
     use super::{load_config, parse_pipelines};
     use crate::config::{AppConfig, Publish};
@@ -321,7 +372,7 @@ mod tests {
             [true, false]
         );
         // `required` is read by the engine, not handed to the provider.
-        assert!(!pipeline.sinks[1].settings.contains_key("required"));
+        assert!(pipeline.sinks[1].settings.get_str("required").is_none());
         assert_eq!(pipeline.notifiers[0].kind, "hook");
     }
 
@@ -339,7 +390,7 @@ mod tests {
         assert_eq!(pipeline.sinks[1].publish, Publish::Failed);
         assert_eq!(pipeline.sinks[2].publish, Publish::Problems);
         // `publish` is read by the engine, not handed to the provider.
-        assert!(!pipeline.sinks[1].settings.contains_key("publish"));
+        assert!(pipeline.sinks[1].settings.get_str("publish").is_none());
     }
 
     #[test]
@@ -422,6 +473,7 @@ mod tests {
             "connections: { main: { library: libcustom.so } }",
             "connections: { main: !t { library: libcustom.so } }",
             "connections: !t { main: { library: libcustom.so } }",
+            "!t plugins: [libcustom.so]",
         ] {
             let yaml = format!(
                 "version: 1\n{header}\npipelines:{}",
@@ -430,6 +482,7 @@ mod tests {
             refused_as_plugin(&yaml);
         }
         for (from, to) in [
+            ("source: {", "source: { !t plugin: x, "),
             ("source: {", "source: !t { plugin: x, "),
             ("sinks: [{", "sinks: [!t { plugin: x, "),
             (
@@ -448,6 +501,13 @@ mod tests {
         let entry = pipeline("a", "kafka", 1)
             .replace("sinks: [{", "sinks: [{ config: { library: libcustom.so }, ");
         refused_as_plugin(&format!("version: 1\npipelines:{entry}"));
+    }
+
+    fn refusal(yaml: &str) -> String {
+        match parse_pipelines(yaml) {
+            Ok(_) => panic!("expected the file to be refused"),
+            Err(error) => error.to_string(),
+        }
     }
 
     fn refused_as_plugin(yaml: &str) {
@@ -471,6 +531,129 @@ mod tests {
             matches!(&error, Err(e) if e.contains("Pipeline 'a': source: there is no connection 'mian'")),
             "{error:?}"
         );
+    }
+
+    #[test]
+    fn refuses_a_key_written_twice() {
+        let entry = pipeline("a", "kafka", 1);
+        let twice = [
+            format!("version: 1\nversion: 1\npipelines:{entry}"),
+            format!(
+                "version: 1\npipelines:{}",
+                entry.replace("topic: \"t\"", "topic: \"t\", topic: \"u\"")
+            ),
+        ];
+        for yaml in twice {
+            let error = refusal(&yaml);
+            assert!(error.contains("duplicate"), "{error}");
+        }
+    }
+
+    #[test]
+    fn does_not_repeat_a_wrong_value_and_says_where_it_is() {
+        const VALUE: &str = "FAKE_SECRET";
+        let entry = pipeline("a", "kafka", 1);
+        for (yaml, expected) in [
+            (
+                format!("version: {VALUE}\npipelines:{entry}"),
+                "expected u32 at version at line 1 column 10",
+            ),
+            (
+                format!(
+                    "version: 1\npipelines:{}",
+                    entry.replace("window_size: 1", &format!("window_size: {VALUE}"))
+                ),
+                "expected u64 at pipelines[0].processing.window_size",
+            ),
+            (
+                format!(
+                    "version: 1\npipelines:{}",
+                    entry.replace(
+                        "topic: \"r\" }]",
+                        &format!("topic: \"r\", publish: {VALUE} }}]")
+                    )
+                ),
+                "expected one of `all`, `failed`, `problems`",
+            ),
+            (format!("version: 1\npipelines: *{VALUE}\n"), "line 2"),
+        ] {
+            let error = refusal(&yaml);
+            assert!(!error.contains(VALUE), "{error}");
+            assert!(error.contains(expected), "{expected}: {error}");
+        }
+    }
+
+    #[test]
+    fn bounds_the_size_and_the_nesting_of_the_file() {
+        const MIB: usize = 1024 * 1024;
+        let entry = pipeline("a", "kafka", 1);
+        let file = |topic: &str| {
+            let entry = entry.replace("topic: \"t\"", &format!("topic: {topic}"));
+            format!("version: 1\npipelines:{entry}")
+        };
+        assert!(parse_pipelines(&file(&"x".repeat(MIB))).is_ok());
+        for (yaml, expected) in [
+            (file(&"x".repeat(MIB + 1)), "scalar"),
+            (
+                format!("{}{}", file("t"), "\n# comment".repeat(2 * MIB)),
+                "document",
+            ),
+            (
+                file(&format!("{}{}", "[".repeat(200), "]".repeat(200))),
+                "nest",
+            ),
+        ] {
+            let error = refusal(&yaml);
+            assert!(error.contains(expected), "{expected}: {error}");
+        }
+    }
+
+    #[test]
+    fn accepts_a_byte_order_mark() {
+        let yaml = format!(
+            "\u{feff}version: 1\npipelines:{}",
+            pipeline("a", "kafka", 1)
+        );
+        let file = parse_pipelines(&yaml).map_err(|e| e.to_string());
+        assert!(file.is_ok(), "{file:?}");
+    }
+
+    #[test]
+    fn reads_a_leading_zero_as_a_number_except_where_text_is_expected() {
+        let entry = pipeline("007", "kafka", 1)
+            .replace("name: \"007\"", "name: 007")
+            .replace("group_id: \"g\"", "group_id: 007, quoted: \"007\"")
+            .replace("window_size: 1", "window_size: 010");
+        let file = parse_pipelines(&format!("version: 1\npipelines:{entry}")).expect("valid");
+        let pipeline = &file.pipelines[0];
+        assert_eq!(pipeline.name, "007");
+        assert_eq!(pipeline.processing.window_size, Some(10));
+        let settings = &pipeline.source.settings;
+        assert_eq!(settings.get_str("group_id"), Some(&Value::from(7)));
+        assert_eq!(settings.get_str("quoted"), Some(&Value::from("007")));
+    }
+
+    #[test]
+    fn refuses_a_tag_where_the_file_has_a_fixed_shape() {
+        let entry = pipeline("a", "kafka", 1);
+        for (from, to) in [
+            ("source: {", "source: !t {"),
+            ("processing: {", "processing: !t {"),
+        ] {
+            let yaml = format!("version: 1\npipelines:{}", entry.replace(from, to));
+            let error = refusal(&yaml);
+            assert!(error.contains("expected"), "{to}: {error}");
+        }
+    }
+
+    #[test]
+    fn takes_a_connection_with_a_tag() {
+        let yaml = format!(
+            "version: 1\nconnections: {{ main: !t {{ connection: c }} }}\npipelines:{}",
+            pipeline("a", "kafka", 1).replace(r#"connection: "c""#, "connection_ref: main")
+        );
+        let file = parse_pipelines(&yaml).map_err(|e| e.to_string());
+        assert!(file.is_ok(), "{file:?}");
     }
 
     #[test]
