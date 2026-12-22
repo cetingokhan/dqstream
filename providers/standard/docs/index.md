@@ -1,7 +1,8 @@
 # Standard provider
 
-The built-in checks, and a file source and output that need no external system. It is part of
-the `dqstream` binary.
+The built-in checks, a file source and output that need no external system, and an
+[HTTP output](#output-http) and [notifier](#notifier-http) for a program of your own. It is part
+of the `dqstream` binary.
 
 ## Source: `file`
 
@@ -39,6 +40,167 @@ sinks:
 | Key | Required | Meaning |
 |---|---|---|
 | `path` | yes | The file to append to; created if it does not exist. No two sinks, position files or state files may be the same file, and DQStream refuses to start if they are |
+
+## Output: `http`
+
+Posts results to an HTTP or HTTPS endpoint, so that a separate program, in any language, can take
+them: your own database writer, a bridge to another system. An
+[example receiver](#an-example-receiver) is below.
+
+```yaml
+sinks:
+  - kind: http
+    url: https://receiver.example.com/results
+    headers:
+      Authorization: "Bearer ${RECEIVER_TOKEN}"
+    timeout_ms: 5000
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `url` | yes | An `http://` or `https://` address, such as `http://localhost:8000/results`. A user name or password in it is refused: use `headers` |
+| `headers` | no | Headers sent with every request, as a map of names to texts. Put secrets in [variables](../../../docs/running.md#secrets-and-variables). `Content-Type`, `Content-Length`, `Host`, `Connection` and `Transfer-Encoding` are DQStream's own and are refused. `User-Agent` is `dqstream/<version>` unless set here |
+| `timeout_ms` | no | How long one request may take, connecting and the answer included, from 1 to 300000. The default is 10000 |
+| `ca_file` | no | A PEM file with the certificates that the server's certificate is checked against, instead of the system's, up to 4 MiB. For `https` only. It is read when DQStream starts |
+| `max_results_per_request` | no | The most results in one request, from 1 to 10000. The default is 500. More results are sent in several requests, one after the other |
+
+### The request
+
+A `POST` with `Content-Type: application/json`. The body is an array of one or more
+[result messages](../../../docs/contracts.md#result-message):
+
+```json
+[{ "schema_version": 1, "id": "cc1f37ef…", "pipeline": "orders-quality", "status": "failed" }]
+```
+
+(shortened; every field of the contract is sent). There is no `Idempotency-Key` header: each
+result has its own `id`.
+
+### What the answer means
+
+**Answer with a success only once the results are stored.** DQStream commits the positions after
+that, and never sends an acknowledged result again. So a receiver that answers `202 Accepted` and
+then loses what it queued loses results. The body of the answer is not looked at.
+
+| Answer | Taken as | A required sink | An optional sink and a notifier |
+|---|---|---|---|
+| Any `2xx` | Stored | The position is committed | Done |
+| No answer: not reachable, connection refused or lost, TLS failure, timeout | Passing error | Waits, and sends again | What was sent is dropped and logged |
+| `408`, `425`, `429` and every `5xx` | Passing error | Waits, and sends again | What was sent is dropped and logged |
+| `401`, `403`, `404`, `410` and every other `4xx`, `3xx` or status | Permanent error | **The pipeline stops** | What was sent is dropped and logged |
+
+- Waiting follows the engine: nothing is read or committed meanwhile, and the wait grows to a
+  limit. A `Retry-After` header is not read.
+- A request that the receiver refuses would be refused again, which is why `400`, `413` or `422`
+  stop the pipeline instead of being tried for ever. A receiver that wants to be asked again
+  answers `503`. One that sees a result it already has answers `2xx`: a `409 Conflict` is a
+  permanent error and stops the pipeline.
+- Redirects are not followed, since a redirect could send the headers, and the results, somewhere
+  else. Set `url` to the final address.
+- When some requests of a large batch were accepted and a later one fails, all of them are sent
+  again. Delivery is at-least-once: remove duplicates by `id`.
+- A receiver that limits how often it is called has to take all requests of one batch within one
+  period: after a `429` they are sent again from the first one.
+- `timeout_ms` is for one request. A required sink that is stopping finishes the batch it is
+  sending, which can take that long for each of its requests.
+- A TLS failure, such as an expired or unknown certificate, counts as passing, so that replacing
+  the certificate on the server is enough. The log says what failed, at every attempt.
+
+### TLS and secrets
+
+With `https`, the server has to show a certificate for the host name in `url`, signed by an
+authority the system trusts or one in `ca_file`; TLS 1.2 is the oldest version used. The check
+cannot be switched off. On macOS the system's authorities are those of `/etc/ssl/cert.pem`, not the
+Keychain: name a company's own authority in `ca_file`. Client certificates are not supported. With `http`, results and headers,
+tokens included, cross the network readably: use it only for a receiver on the same host or a
+network you trust, such as a container beside DQStream.
+
+The address and the header values are in no error message; a failure names the sink by its place
+in the file, such as `sinks[1] (http)`. With `RUST_LOG=debug`, the HTTP library logs the host and
+port it connects to, but no path, query or header. Proxy settings from the environment,
+such as `HTTPS_PROXY`, are not used.
+
+### An example receiver
+
+It needs only Python. It appends what it gets to a file, and answers `200` after the file is on
+disk. It is for trying DQStream on one machine, not for a network. Save it as `receiver.py`, run `RECEIVER_TOKEN=change-me python3 receiver.py`, and start
+DQStream with `url: http://127.0.0.1:8000/results` and the same variable.
+
+```python
+import hmac
+import json
+import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Lock
+
+TOKEN = os.environ["RECEIVER_TOKEN"]
+LOCK = Lock()
+MOST_BYTES = 16 * 1024 * 1024
+
+
+class Receiver(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"  # keeps the connection open between requests
+    timeout = 60  # ends a connection that stays silent
+
+    def do_POST(self):
+        # Refused before the body is read, so the connection cannot be used again.
+        given = self.headers.get("Authorization", "").encode()
+        if not hmac.compare_digest(given, f"Bearer {TOKEN}".encode()):
+            self.close_connection = True
+            return self.answer(401)
+        length = int(self.headers.get("Content-Length", "0"))
+        if not 0 <= length <= MOST_BYTES:
+            self.close_connection = True
+            return self.answer(413)
+        body = self.rfile.read(length)
+        try:
+            with LOCK, open("received.ndjson", "a", encoding="utf-8") as file:
+                for result in json.loads(body):
+                    file.write(json.dumps(result) + "\n")
+                file.flush()
+                os.fsync(file.fileno())  # stored before the answer says so
+        except OSError:
+            return self.answer(503)  # DQStream sends it again
+        self.answer(200)
+
+    def answer(self, status):
+        self.send_response(status)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+ThreadingHTTPServer(("127.0.0.1", 8000), Receiver).serve_forever()
+```
+
+## Notifier: `http`
+
+Posts the [alerts](../../../docs/running.md#several-sinks-and-notifiers) to an HTTP or HTTPS
+endpoint: the results of checks whose `alert.firing` is `true`, and no others. Use it with
+`alert_after` on the checks that should alert.
+
+```yaml
+notifiers:
+  - kind: http
+    url: https://alerts.example.com/dqstream
+    headers:
+      Authorization: "Bearer ${ALERT_TOKEN}"
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `url` | yes | An `http://` or `https://` address without a user name or password |
+| `headers` | no | Headers sent with every request |
+| `timeout_ms` | no | How long one request may take, from 1 to 300000; 10000 by default |
+| `ca_file` | no | PEM certificates to check the server against, instead of the system's |
+| `max_results_per_request` | no | The most results in one request, from 1 to 10000; 500 by default |
+
+The settings, the [request](#the-request), [TLS and secrets](#tls-and-secrets) and the meaning of
+the [answer](#what-the-answer-means) are those of the `http` output. A notifier is never waited
+for and tries nothing again: alerts that cannot be delivered are dropped and logged. After a refused
+request it goes on with the next one of the batch; after a passing error it drops the rest. It sends the
+result messages as they are, so a service that expects its own format, such as a chat webhook,
+needs a small receiver in between. The [example receiver](#an-example-receiver) works for alerts
+too.
 
 ## Check: `null_ratio`
 
@@ -314,6 +476,15 @@ values are never in a result.
   missing, a position file that cannot be read or written, an input shorter than the position
   file says, and, for the output, a file that is not a results file. A read or write that fails
   half way through is not in the kit: the provider's own tests cover it.
+- The HTTP output passes the conformance kit against a receiver of the tests: a success, `401`
+  and `503`, and an address it refuses. The other statuses, timeouts, batches and TLS are in the
+  provider's own tests. The notifier has no conformance kit; its own tests cover it.
+- The HTTP output returns only after every request was answered with a success, which is as much
+  as the receiver's answer is worth. A request is built in memory and holds at most
+  `max_results_per_request` results. At most 64 KiB of an answer is read, and one connection to
+  an endpoint is kept open between requests.
+- The HTTP output and notifier follow no redirect, use no proxy, and have no client
+  certificates.
 - The file output returns only after the results are on disk. Positions are committed after
   that, so delivery is at-least-once.
 - The results file is created with the first result. A result that a crash left half written is

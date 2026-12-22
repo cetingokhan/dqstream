@@ -29,7 +29,7 @@ Data and platform engineers whose messages are individually valid but drift over
 ### In v0.1
 - A provider SDK, so sources, checks and outputs can be added without changing the core; the notifier is in, telemetry joins when the engine uses it ([design](design/providers.md)); providers are compiled in, never loaded at run time ([rule](standards.md#extension-model))
 - Kafka provider: source and result output, JSON messages
-- Standard provider: built-in checks, file source and file output
+- Standard provider: built-in checks, file source, file output and HTTP output and notifier
 - TLS and SASL (PLAIN, SCRAM) for Kafka
 - A single DQStream instance per deployment
 - `json_root` field extraction
@@ -152,7 +152,7 @@ Measured on 2026-12-19, see [benchmarks](benchmarks.md).
 - [x] Conformance kit: lost lanes, and the repeat read back from Kafka ([#131](https://github.com/cetingokhan/dqstream/issues/131))
 - [x] Settle the SDK before it is published: commit all partitions at once, and use or remove the notifier and telemetry extension points ([#103](https://github.com/cetingokhan/dqstream/issues/103), [#110](https://github.com/cetingokhan/dqstream/issues/110))
 - [x] Several outputs per pipeline, notifier interface ([#28](https://github.com/cetingokhan/dqstream/issues/28))
-- [ ] HTTP output and notifier, so a separate container can receive results and alerts ([#29](https://github.com/cetingokhan/dqstream/issues/29))
+- [x] HTTP output and notifier, so a separate container can receive results and alerts ([#29](https://github.com/cetingokhan/dqstream/issues/29))
 - [x] Provider conformance tests ([#27](https://github.com/cetingokhan/dqstream/issues/27))
 - [x] Replace the deprecated `serde_yaml` with `yaml_serde` ([#25](https://github.com/cetingokhan/dqstream/issues/25))
 - [x] Read the pipeline file with `oneyaml`, so the YAML path has no `unsafe` code ([#135](https://github.com/cetingokhan/dqstream/issues/135))

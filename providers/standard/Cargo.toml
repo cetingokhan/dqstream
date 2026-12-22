@@ -1,6 +1,6 @@
 [package]
 name = "dqstream_provider_standard"
-description = "The checks that need no external system"
+description = "The built-in checks, and sources and sinks that need no particular system"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,11 +8,17 @@ repository.workspace = true
 
 [dependencies]
 dqstream_sdk = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true }
+hyper-openssl = { workspace = true }
+hyper-util = { workspace = true }
 memchr = { workspace = true }
+openssl = { workspace = true }
+openssl-probe = { workspace = true }
 regex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["fs", "io-util"] }
+tokio = { workspace = true, features = ["fs", "io-util", "time"] }
 
 [dev-dependencies]
 dqstream_sdk = { workspace = true, features = ["conformance"] }

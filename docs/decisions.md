@@ -24,6 +24,25 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### HTTP client of the `http` sink and notifier: hyper vs reqwest vs ureq
+
+- **Date and version:** 2026-12-22, `0.1.0-rc.1` at commit `9022556` (issue [#29](https://github.com/cetingokhan/dqstream/issues/29))
+- **Goal:** choose how the standard provider speaks HTTP and TLS.
+- **Options:** (a) `hyper`, `hyper-util` and `hyper-openssl`; (b) `hyper` and `hyper-rustls` with
+  `ring`; (c) `reqwest` with `native-tls`; (d) `reqwest` with `rustls`; (e) `ureq` with
+  `native-tls`, which blocks its thread.
+- **Metrics:** crates that are not in the binary's tree of today (`cargo tree`, Linux x86_64,
+  normal and build dependencies), licenses against `deny.toml` (`cargo deny check licenses`),
+  and whether calls can be cancelled, as the `Output` trait asks.
+- **Benchmark:** none; request speed was not compared.
+- **Result:** New crates: (a) 27, (b) 23, (c) 56, (d) 60, (e) 20. (b) and (d) need `ISC` or
+  other licenses that are not on the list, through `ring`, `rustls-webpki` or `aws-lc`, and (e)
+  needs that of `webpki-root-certs` and would take a thread for each call. (a) and (c) pass, and
+  use the OpenSSL that is already built in for Kafka; (c) adds URL and Unicode handling that
+  nothing here needs.
+- **Chosen:** (a): no new license or TLS library, and a pooled, cancellable client with less than
+  half the new crates of (c).
+
 ### Reading the pipeline file: `yaml_serde` vs `oneyaml` vs `serde-saphyr`
 
 - **Date and version:** 2026-12-22, `0.1.0-rc.1`, issue [#135](https://github.com/cetingokhan/dqstream/issues/135), which has the full comparison

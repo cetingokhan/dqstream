@@ -214,7 +214,15 @@ sinks:
   - { kind: file, path: failures.ndjson, required: false, publish: failed }
 ```
 
-Notifiers are listed the same way, under `notifiers`; no provider offers one yet.
+Notifiers are listed the same way, under `notifiers`. The built-in one is
+[`http`](../providers/standard/docs/index.md#notifier-http), which posts the alerts to a program
+of your own; the same provider has an
+[`http` sink](../providers/standard/docs/index.md#output-http).
+
+```yaml
+notifiers:
+  - { kind: http, url: "http://localhost:8000/alerts" }
+```
 
 - A pipeline waits for its required sinks, and needs at least one. While one of them cannot store
   the results, nothing is read and nothing is committed; only the sinks that have not stored them
