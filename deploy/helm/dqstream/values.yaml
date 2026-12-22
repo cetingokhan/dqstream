@@ -1,0 +1,89 @@
+# Values of the DQStream chart. See README.md.
+
+# A demo to look at, never for real data: one Kafka broker without authentication or disk, Kafka UI,
+# a publisher of test orders, a subscriber that prints the results, and DQStream checking the
+# orders. Without pipelineFile and existingConfigMap the demo brings its own pipeline.
+demo:
+  enabled: false
+  kafka:
+    image: apache/kafka:3.9.0
+  kafkaUi:
+    enabled: true
+    image: provectuslabs/kafka-ui:v0.7.2
+  publisher:
+    # Orders per second.
+    rate: 5
+    # Of 100 orders, about how many have no amount. The demo pipeline allows 5.
+    nullPercent: 5
+
+image:
+  repository: ghcr.io/cetingokhan/dqstream
+  # Empty means the appVersion of the chart.
+  tag: ""
+  # Set it to pin the image, as in "sha256:...". The tag is then not used.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# The pipeline file, as text, put into a ConfigMap. Set it with
+# `--set-file pipelineFile=pipelines.yaml`. Never write a password into it: write ${NAME} and give
+# the variable with `env` or `envFrom`.
+pipelineFile: ""
+# Or the name of a ConfigMap of your own with the key pipelines.yaml. A change of it does not
+# restart the pod.
+existingConfigMap: ""
+
+# Environment variables of the container, such as passwords from a Secret:
+#   - name: KAFKA_PASSWORD
+#     valueFrom:
+#       secretKeyRef: { name: dqstream-kafka, key: password }
+env: []
+# Or every key of a Secret or ConfigMap:
+#   - secretRef: { name: dqstream-kafka }
+envFrom: []
+
+# A volume at /var/lib/dqstream, the working directory, for `state_file`, `position_file` and file
+# outputs. A Kafka pipeline without them needs none. Without it the file system is read only, and a
+# pipeline that needs to write stops and says so.
+persistence:
+  enabled: false
+  # A claim of your own; the next three settings are then not used.
+  existingClaim: ""
+  # Empty means the default class of the cluster.
+  storageClass: ""
+  accessMode: ReadWriteOnce
+  size: 100Mi
+
+# Further volumes, such as baseline files or CA certificates.
+extraVolumes: []
+extraVolumeMounts: []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 64Mi
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""
+terminationGracePeriodSeconds: 30

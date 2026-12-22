@@ -2,8 +2,10 @@
 
 ## Installing
 
-Nothing is released yet. From the first release on:
+Releases are listed on [GitHub](https://github.com/cetingokhan/dqstream/releases).
 
+- **Kubernetes:** the [Helm chart](../deploy/helm/dqstream/README.md), from the first release after
+  `0.1.0-rc.1` on.
 - **Container:** `ghcr.io/cetingokhan/dqstream:<version>`. Mount your pipeline file at
   `/etc/dqstream/pipelines.yaml` and pass the passwords it needs as environment variables.
   [Health probes](#health) answer on port 9000. `:<major>.<minor>` follows the patches of a minor
@@ -12,7 +14,7 @@ Nothing is released yet. From the first release on:
 - **Linux server:** the archive of the GitHub release holds the binary, a systemd unit and
   `INSTALL.md`. It needs glibc 2.34 or newer.
 
-Until then, build either from the sources:
+Or build from the sources:
 
 ```bash
 docker build -t dqstream .
