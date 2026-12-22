@@ -22,7 +22,6 @@
 - [Releasing](releasing.md)
 - [Project standards](standards.md)
 - [Provider design](design/providers.md)
-- [Deployment design](design/deployment.md)
 - [Benchmarking design](design/benchmarking.md)
 - [Message formats (proposal)](design/message-formats.md)
 - [Comparisons and decisions](decisions.md)

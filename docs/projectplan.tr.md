@@ -39,10 +39,12 @@ Mesajları tek tek geçerli olduğu halde zamanla bozulan (null oranı artan, da
 - YAML konfigürasyonu, birbirinden yalıtılmış birden fazla pipeline
 
 ### v0.1 dışında
+Yukarıda olmayan her şey v0.1 sonrasını bekler, örneğin:
+
 - `regex` ile çıkarma (v0.1 sonrasının ilk adayı)
 - İfade olarak yazılan kurallar
 - Avro, Protobuf, Schema Registry
-- Apache Iggy (bkz. 10. bölüm), Redis Streams, Arrow Flight, Pub/Sub
+- Apache Iggy, Redis Streams, Arrow Flight, Pub/Sub
 - Birden fazla kopya ya da çok düğümlü küme çalıştırma
 - Kayan pencereler ve akışlar arası join
 - SASL GSSAPI ve OAUTHBEARER
@@ -100,63 +102,14 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 | En yüksek bellek kullanımı (RSS) 100 MB'ın altında | Doğrulandı: Linux'ta referans yükte 15 MiB, birikmiş veriyi işlerken 41 MiB |
 | Pencere boyutu 100 kat büyüdüğünde bellek sabit kalır | Doğrulandı: 1.000 kayıtlık pencerede 16 MiB, 1.000.000'da 16 MiB |
 | Sonuçlar kullanılan donanımla birlikte yayınlanır | Yapıldı |
-| Ayarlanabilir bellek bütçesi | M2'de yapıldı: [ayarlardan hesaplanan bir tahmin](running.md#memory-budget), zorlanan bir sınır değil |
-| CI'da bellek regresyon kontrolü | M2'de yapıldı: [smoke çalıştırması](development.md#the-smoke-benchmark-in-ci) ve [bellek testi](development.md#memory-held) |
+| Ayarlanabilir bellek bütçesi | Yapıldı: [ayarlardan hesaplanan bir tahmin](running.md#memory-budget), zorlanan bir sınır değil |
+| CI'da bellek regresyon kontrolü | Yapıldı: [smoke çalıştırması](development.md#the-smoke-benchmark-in-ci) ve [bellek testi](development.md#memory-held) |
 
 ## 8. Kilometre Taşları
 
-### M0 - Katkıya hazır temel
-- [x] `.gitignore` içindeki `.github` satırını kaldır
-- [x] CI: format, clippy, test, bağımlılık lisans kontrolü
-- [x] `cargo fmt --check` ve `cargo clippy -D warnings` geçsin
-- [x] `DQSTREAM_PIPELINES_PATH` değişkeninin yok sayılmasını düzelt
-- [x] Mesaj içeriğini loglamayı kaldır
-- [x] README yalnızca var olanı anlatsın; örnek repo adresini düzelt
-- [x] `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `NOTICE`, issue ve PR şablonları
-- [x] Container tabanlı geliştirme ve test ortamı (`./dqdev`)
-- [x] Genişletme modeli yazıldı ve zorunlu kılındı (`cargo xtask arch`, bağımlılık yasakları, başlatma reddi)
-- [x] Tek yerde proje standartları ve Apache Magpie konfigürasyonu
-- [x] Apache Magpie'yi benimse (kurulumunu bakımcı çalıştırır)
-
-### M1 - Uçtan uca ince dilim
-- [x] Açık sözleşmeler: sonuç mesajı şeması, konfigürasyon sürümü ([sözleşmeler](contracts.md))
-- [x] Provider SDK'sı ve kayıt mekanizması
-- [x] Broker bağımlılığı olmayan çekirdek kütüphane sınırı
-- [x] Kafka'yı kendi provider'ına taşı
-- [x] Dosya kaynağı ve çıkışı olan standart provider
-- [x] Artımlı kontrol API'si
-- [x] `json_root` ile çıkarma
-- [x] Partition bazlı pencerelerle `null_ratio`
-- [x] Kafka çıkışı ve sonuç topic'i
-- [x] Yayından sonra offset commit
-- [x] Gerçek Kafka broker'ı ile entegrasyon testi
-- [x] Benchmark'lar ve ilk bellek/hız ölçümü
-
-### M2 - Güven
-- [x] Boş `targets` ya da `checks`, bilinmeyen çıkış türü ve geçersiz kuralları anlaşılır mesajlarla reddet
-- [x] Süre sınırlı pencereler ve boşta kapanma
-- [x] Rebalance yönetimi
-- [x] Bekleyerek yeniden deneme, yayın başarısızken duraklatma, kalıcı hatada durdurma, pipeline kalmayınca hata koduyla çıkış
-- [x] Kafka için TLS ve SASL (PLAIN, SCRAM)
-- [x] Adlandırılmış bağlantılar
-- [x] İstatistikler için property testleri, ayrıştırıcılar için fuzzing
-- [x] `StateStore` ve art arda pencere alarmı
-- [x] Yeniden başlatma ve yeniden okuma testleri
-- [x] Kimlik doğrulayamayan Kafka çıkışı ve silinmiş topic yeniden denenmek yerine pipeline'ı durdursun ([#102](https://github.com/cetingokhan/dqstream/issues/102), [#104](https://github.com/cetingokhan/dqstream/issues/104))
-- [x] Kafka yokluk kontrolünü sağlamlaştır ([#117](https://github.com/cetingokhan/dqstream/issues/117))
-- [x] Pipeline dosyasındaki bilinmeyen üst düzey ayarlar reddedilsin ([#106](https://github.com/cetingokhan/dqstream/issues/106))
-- [x] Dosya kaynağı: kısalan girdiyi bildir, konum dosyasını eşitle ([#107](https://github.com/cetingokhan/dqstream/issues/107))
-- [x] Kafka çıkışı: büyük bir toplu işte gruplar arasında kapanma ve kaybedilen partition'lar, sınır olarak belgelendi ([#109](https://github.com/cetingokhan/dqstream/issues/109))
-- [x] Tekrarlanan commit hataları sağlık durumunda görünsün ([#120](https://github.com/cetingokhan/dqstream/issues/120))
-- [x] Aynı dosyaya yazan iki parça reddedilsin ([#124](https://github.com/cetingokhan/dqstream/issues/124))
-- [x] Uyumluluk kiti: kaybedilen partition’lar ve Kafka’dan tekrarın geri okunması ([#131](https://github.com/cetingokhan/dqstream/issues/131))
-- [x] SDK yayınlanmadan önce oturtulsun: tüm partition'lar tek seferde commit edilsin, bildirim ve telemetri uzantı noktaları kullanılsın ya da kaldırılsın ([#103](https://github.com/cetingokhan/dqstream/issues/103), [#110](https://github.com/cetingokhan/dqstream/issues/110))
-- [x] Pipeline başına birden fazla çıkış, bildirim arayüzü ([#28](https://github.com/cetingokhan/dqstream/issues/28))
-- [x] HTTP çıkışı ve bildirimi: sonuçları ve alarmları ayrı bir container alabilsin ([#29](https://github.com/cetingokhan/dqstream/issues/29))
-- [x] Provider uyumluluk testleri ([#27](https://github.com/cetingokhan/dqstream/issues/27))
-- [x] Kullanımdan kaldırılmış `serde_yaml` yerine `yaml_serde` ([#25](https://github.com/cetingokhan/dqstream/issues/25))
-- [x] Pipeline dosyasını `oneyaml` ile oku, YAML yolunda `unsafe` kod kalmasın ([#135](https://github.com/cetingokhan/dqstream/issues/135))
-- [x] Ayarlanabilir bellek bütçesi ve CI'da bellek regresyon kontrolü ([#41](https://github.com/cetingokhan/dqstream/issues/41))
+### M0 - M2: temel, ilk dilim, güven
+Tamamlandı. Çalışanlar [README](../README.md#what-works-today) dosyasında, değişiklikler
+[değişiklik günlüğünde](../CHANGELOG.md).
 
 ### M3 - Kontroller ve drift
 - [x] Tekrar eden kayıt kontrolü (`duplicate_ratio`)
@@ -197,42 +150,12 @@ join, anahtarları ya da kayıtları tutmak zorundadır; [davranış sözleşmes
 
 ## 9. Topluluk
 
-1. **Projeyi aç:** M0, herkese açık yol haritası, `good first issue` etiketleri, kontrol yazma rehberi, tasarım kararlarının issue'larda tartışılması.
+1. **Projeyi aç:** herkese açık yol haritası, `good first issue` etiketleri, kontrol yazma rehberi, tasarım kararlarının issue'larda tartışılması.
 2. **Kullanıcı ve katkıcı kazan:** düzenli sürümler, zamanında inceleme, katkıya göre yeni committer'lar.
 
-## 10. Apache Iggy
-
-2026-12-16 tarihinde kontrol edildi; API'ler değişiyor, adaptörü tasarlamadan önce yeniden bakılmalı.
-
-- [Apache Iggy connector'ları](https://github.com/apache/iggy-connectors) kaynak (source) ve hedef (sink)
-  eklentileridir: connector runtime'ına yüklenen Rust paylaşımlı kütüphaneleri. Transform'lar runtime'ın içindedir.
-- Sink, mesaj gruplarını sahipli (owned) olarak ve eklenti sınırında serileştirilmiş alır; dolayısıyla
-  kopyasız (zero-copy) tüketimi gösteremez.
-- Kodda, offset'i başarılı bir flush sonrasında saklayan "en az bir kez" modu var. Dokümanın bir kısmı
-  hâlâ yalnızca okurken commit davranışını anlatıyor.
-- Belgelenen sink API'sinde sonuçları bir stream'e geri yazmanın ya da durum saklamanın yolu yok;
-  eklentinin ikisini de kendisi yapması gerekir.
-- Connector reposunda henüz sürüm yok. Yeni özellikler önce onaylanmış bir issue ister; teslimat
-  garantileri tasarım tartışması gerektirir.
-
-**Karar (2026-12-17):** DQStream, broker'dan bağımsız bir çekirdeği olan ayrı bir projedir.
-Önce Kafka çıkar; aynı çekirdek üzerine kurulu Iggy sink'i v0.1'den sonra gelir.
-2026-12-17 itibarıyla `iggy_connector_sdk` crates.io'da yayınlanmamıştı.
-
-## 11. v0.1 Başarı Kriterleri
+## 10. v0.1 Başarı Kriterleri
 
 - Yeni bir kullanıcı kendi topic'inden ilk sonucu 10 dakika içinde alır.
 - Sürecin yeniden başlatılması hiçbir pencere sonucunu kaybettirmez ya da değiştirmez.
 - Bellek hedefleri sağlanır ve başkaları tarafından tekrarlanabilir.
 - Veri alma ve çıkış koduna dokunmadan yeni bir kontrol eklenebilir.
-
-## 12. Riskler
-
-| Risk | Azaltma |
-|---|---|
-| Talebin yetersiz olması | M3'ten önce 4-5 olası kullanıcıyla görüş |
-| Kapsamın büyümesi | 4. bölüm dışındaki her şey v0.1 sonrasını bekler |
-| Yanlış alarmların kullanıcıyı kaçırması | Açık baseline, art arda pencere kuralı, yeniden okuma testleri |
-| Tek geliştirici | Katkıya uygun tasarım, yazılı kararlar |
-| Mevcut araçların ihtiyacı karşılaması | Hafif drift izlemeye odaklan; her sürümden önce alternatifleri gözden geçir |
-| Benzer projelerle isim karışıklığı | v0.1.0'dan önce ismi kontrol et |
