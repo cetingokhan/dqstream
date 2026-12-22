@@ -29,7 +29,7 @@ Mesajları tek tek geçerli olduğu halde zamanla bozulan (null oranı artan, da
 ### v0.1 içinde
 - Provider SDK: kaynak, kontrol ve çıkış çekirdek değiştirilmeden eklenebilir; bildirim SDK'da, telemetri ise motor kullanmaya başlayınca girer ([tasarım](design/providers.md)); provider'lar derlemeye dahil edilir, çalışırken yüklenmez ([kural](standards.md#extension-model))
 - Kafka provider'ı: kaynak ve sonuç çıkışı, JSON mesajlar
-- Standart provider: yerleşik kontroller, dosya kaynağı ve dosya çıkışı
+- Standart provider: yerleşik kontroller, dosya kaynağı, dosya çıkışı ve HTTP çıkışı ile bildirimi
 - Kafka için TLS ve SASL (PLAIN, SCRAM)
 - Kurulum başına tek DQStream kopyası
 - `json_root` ile alan çıkarma

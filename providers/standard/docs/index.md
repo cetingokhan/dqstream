@@ -99,6 +99,10 @@ then loses what it queued loses results. The body of the answer is not looked at
   else. Set `url` to the final address.
 - When some requests of a large batch were accepted and a later one fails, all of them are sent
   again. Delivery is at-least-once: remove duplicates by `id`.
+- A receiver that limits how often it is called has to take all requests of one batch within one
+  period: after a `429` they are sent again from the first one.
+- `timeout_ms` is for one request. A required sink that is stopping finishes the batch it is
+  sending, which can take that long for each of its requests.
 - A TLS failure, such as an expired or unknown certificate, counts as passing, so that replacing
   the certificate on the server is enough. The log says what failed, at every attempt.
 
@@ -106,7 +110,8 @@ then loses what it queued loses results. The body of the answer is not looked at
 
 With `https`, the server has to show a certificate for the host name in `url`, signed by an
 authority the system trusts or one in `ca_file`; TLS 1.2 is the oldest version used. The check
-cannot be switched off. Client certificates are not supported. With `http`, results and headers,
+cannot be switched off. On macOS the system's authorities are those of `/etc/ssl/cert.pem`, not the
+Keychain: name a company's own authority in `ca_file`. Client certificates are not supported. With `http`, results and headers,
 tokens included, cross the network readably: use it only for a receiver on the same host or a
 network you trust, such as a container beside DQStream.
 
@@ -118,10 +123,11 @@ such as `HTTPS_PROXY`, are not used.
 ### An example receiver
 
 It needs only Python. It appends what it gets to a file, and answers `200` after the file is on
-disk. Save it as `receiver.py`, run `RECEIVER_TOKEN=change-me python3 receiver.py`, and start
+disk. It is for trying DQStream on one machine, not for a network. Save it as `receiver.py`, run `RECEIVER_TOKEN=change-me python3 receiver.py`, and start
 DQStream with `url: http://127.0.0.1:8000/results` and the same variable.
 
 ```python
+import hmac
 import json
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -129,15 +135,24 @@ from threading import Lock
 
 TOKEN = os.environ["RECEIVER_TOKEN"]
 LOCK = Lock()
+MOST_BYTES = 16 * 1024 * 1024
 
 
 class Receiver(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"  # keeps the connection open between requests
+    timeout = 60  # ends a connection that stays silent
 
     def do_POST(self):
-        body = self.rfile.read(int(self.headers["Content-Length"]))
-        if self.headers.get("Authorization") != f"Bearer {TOKEN}":
+        # Refused before the body is read, so the connection cannot be used again.
+        given = self.headers.get("Authorization", "").encode()
+        if not hmac.compare_digest(given, f"Bearer {TOKEN}".encode()):
+            self.close_connection = True
             return self.answer(401)
+        length = int(self.headers.get("Content-Length", "0"))
+        if not 0 <= length <= MOST_BYTES:
+            self.close_connection = True
+            return self.answer(413)
+        body = self.rfile.read(length)
         try:
             with LOCK, open("received.ndjson", "a", encoding="utf-8") as file:
                 for result in json.loads(body):
@@ -181,7 +196,8 @@ notifiers:
 
 The settings, the [request](#the-request), [TLS and secrets](#tls-and-secrets) and the meaning of
 the [answer](#what-the-answer-means) are those of the `http` output. A notifier is never waited
-for and tries nothing again: alerts that cannot be delivered are dropped and logged. It sends the
+for and tries nothing again: alerts that cannot be delivered are dropped and logged. After a refused
+request it goes on with the next one of the batch; after a passing error it drops the rest. It sends the
 result messages as they are, so a service that expects its own format, such as a chat webhook,
 needs a small receiver in between. The [example receiver](#an-example-receiver) works for alerts
 too.

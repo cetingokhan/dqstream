@@ -7,6 +7,7 @@ use std::{
     collections::BTreeMap,
     fmt,
     io::Read as _,
+    net::{IpAddr, Ipv6Addr},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -192,13 +193,16 @@ impl Endpoint {
         if url.host().is_none_or(str::is_empty) {
             return Err(refused("`url` names no host"));
         }
-        if url
-            .authority()
-            .is_some_and(|authority| authority.as_str().contains('@'))
-        {
+        let authority = url.authority().map_or("", |authority| authority.as_str());
+        if authority.contains('@') {
             return Err(refused(
                 "`url` cannot hold a user name or password; put an Authorization header in `headers`",
             ));
+        }
+        // A port that cannot be read would be replaced by the default one of the scheme, and
+        // results would go to whatever listens there.
+        if url.port_u16().is_none() && url.host().is_some_and(|host| host != authority) {
+            return Err(refused("`url` has a port that is not a number up to 65535"));
         }
         if !(1..=MAX_TIMEOUT_MS).contains(&config.timeout_ms) {
             return Err(Error::Config(format!(
@@ -217,9 +221,22 @@ impl Endpoint {
         let mut tcp = HttpConnector::new();
         tcp.enforce_http(false);
         tcp.set_nodelay(true);
+        // Shared among the addresses of a name, so that one that does not answer cannot use up
+        // the time of a request and keep the others from being tried.
+        let timeout = Duration::from_millis(config.timeout_ms);
+        tcp.set_connect_timeout(Some(timeout / 2));
         let tls = tls(secure, config.ca_file.as_deref())?;
-        let connector = HttpsConnector::with_connector(tcp, tls)
+        let mut connector = HttpsConnector::with_connector(tcp, tls)
             .map_err(|e| Error::Config(format!("cannot set up TLS: {e}")))?;
+        // An IPv6 address stands in brackets in an address, which the certificate check would
+        // take for a name. It is checked against the address instead; a name is not sent.
+        if let Some(address) = url.host().and_then(bracketed) {
+            connector.set_callback(move |tls, _| {
+                tls.set_use_server_name_indication(false);
+                tls.set_verify_hostname(false);
+                tls.param_mut().set_ip(IpAddr::V6(address))
+            });
+        }
         let client = Client::builder(TokioExecutor::new())
             .pool_idle_timeout(IDLE)
             .pool_timer(TokioTimer::new())
@@ -230,7 +247,7 @@ impl Endpoint {
             client,
             url,
             headers: request_headers(&config.headers)?,
-            timeout: Duration::from_millis(config.timeout_ms),
+            timeout,
             batch: config.max_results_per_request,
         })
     }
@@ -246,11 +263,47 @@ impl Endpoint {
     /// Returns the error of the first request that was not accepted.
     async fn send(&self, results: &[CheckResult]) -> Result<(), Error> {
         for results in results.chunks(self.batch) {
-            let body = serde_json::to_vec(results)
-                .map_err(|e| Error::Permanent(format!("cannot write a result: {e}")))?;
-            self.post(body.into()).await?;
+            self.post_results(results).await?;
         }
         Ok(())
+    }
+
+    /// Posts the alerts, going on after a request that was refused: nothing sends them again,
+    /// and the others may be accepted. It stops at a passing error, which the next request would
+    /// meet as well.
+    ///
+    /// # Arguments
+    ///
+    /// * `alerts` - nothing is sent if there are none.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the first request that was not accepted.
+    async fn send_all(&self, alerts: &[CheckResult]) -> Result<(), Error> {
+        let mut first = Ok(());
+        for alerts in alerts.chunks(self.batch) {
+            match self.post_results(alerts).await {
+                Ok(()) => {}
+                Err(refused @ Error::Permanent(_)) => first = first.and(Err(refused)),
+                Err(error) => return first.and(Err(error)),
+            }
+        }
+        first
+    }
+
+    /// Makes one request of some results.
+    ///
+    /// # Arguments
+    ///
+    /// * `results` - at most as many as one request holds.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of [`Endpoint::post`], or one if a result cannot be written.
+    async fn post_results(&self, results: &[CheckResult]) -> Result<(), Error> {
+        let body = serde_json::to_vec(results)
+            .map_err(|e| Error::Permanent(format!("cannot write a result: {e}")))?;
+        self.post(body.into()).await
     }
 
     /// Makes one request and judges the answer.
@@ -285,6 +338,15 @@ impl Endpoint {
         let _ = timeout_at(deadline, answer.collect()).await;
         judge(status)
     }
+}
+
+/// The IPv6 address of a host written in brackets.
+///
+/// # Arguments
+///
+/// * `host` - as written in an address.
+fn bracketed(host: &str) -> Option<Ipv6Addr> {
+    host.strip_prefix('[')?.strip_suffix(']')?.parse().ok()
 }
 
 /// What an answer says about the results.
@@ -479,7 +541,7 @@ impl HttpNotifier {
 
 impl Notifier for HttpNotifier {
     fn notify<'a>(&'a mut self, alerts: &'a [CheckResult]) -> BoxFuture<'a, Result<(), Error>> {
-        Box::pin(self.0.send(alerts))
+        Box::pin(self.0.send_all(alerts))
     }
 }
 
@@ -672,6 +734,12 @@ mod tests {
             ),
             (serde_json::json!({ "url": ["s3cret"] }), "text"),
             (
+                serde_json::json!({ "url": "http://h:80000/s3cret" }),
+                "port",
+            ),
+            (serde_json::json!({ "url": "http://h:8000x" }), "port"),
+            (serde_json::json!({ "url": "http://[::1]:99999" }), "port"),
+            (
                 serde_json::json!({ "url": "http://h", "headers": "s3cret" }),
                 "map",
             ),
@@ -719,6 +787,38 @@ mod tests {
             };
             assert!(message.contains(expected), "{settings}: {message}");
             assert!(!message.contains("s3cret"), "{settings}: {message}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_notifier_goes_on_after_a_refused_request_and_stops_at_a_passing_error() {
+        for (script, requests) in [([200, 413, 200], 3), ([413, 503, 200], 2)] {
+            let server = Server::start(&script);
+            let mut settings = config(&server.url());
+            settings.max_results_per_request = 1;
+            let mut notifier = HttpNotifier::new(&settings).expect("a notifier");
+
+            let outcome = notifier.notify(&results(3)).await;
+
+            assert!(outcome.is_err(), "{script:?}");
+            assert_eq!(server.requests().len(), requests, "{script:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn checks_the_certificate_of_an_ipv6_address() {
+        let directory = TestDir::new("http-tls-v6");
+        for (name, trusted) in [("::1", true), ("::2", false)] {
+            let (acceptor, pem) = certificate(name);
+            let server = Server::start_tls_v6(acceptor);
+            let mut settings = config(&server.url());
+            let path = directory.path("ca.pem");
+            std::fs::write(&path, pem).expect("written");
+            settings.ca_file = Some(path);
+
+            let outcome = publish(&settings).await;
+
+            assert_eq!(outcome.is_ok(), trusted, "{name}: {outcome:?}");
         }
     }
 

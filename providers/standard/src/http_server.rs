@@ -51,6 +51,7 @@ struct State {
 /// A server on a port of its own. Its threads end with the test process.
 pub(crate) struct Server {
     scheme: &'static str,
+    host: &'static str,
     port: u16,
     state: Arc<Mutex<State>>,
 }
@@ -58,16 +59,21 @@ pub(crate) struct Server {
 impl Server {
     /// Answers the requests with `script`, one status each, and then with 200.
     pub(crate) fn start(script: &[u16]) -> Self {
-        Self::listen(script, None)
+        Self::listen(script, None, "127.0.0.1")
     }
 
     /// The same, over TLS.
     pub(crate) fn start_tls(acceptor: SslAcceptor) -> Self {
-        Self::listen(&[], Some(Arc::new(acceptor)))
+        Self::listen(&[], Some(Arc::new(acceptor)), "127.0.0.1")
     }
 
-    fn listen(script: &[u16], tls: Option<Arc<SslAcceptor>>) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
+    /// The same, over TLS on the IPv6 loopback address.
+    pub(crate) fn start_tls_v6(acceptor: SslAcceptor) -> Self {
+        Self::listen(&[], Some(Arc::new(acceptor)), "[::1]")
+    }
+
+    fn listen(script: &[u16], tls: Option<Arc<SslAcceptor>>, host: &'static str) -> Self {
+        let listener = TcpListener::bind(format!("{host}:0")).expect("a free port");
         let port = listener.local_addr().expect("an address").port();
         let state = Arc::new(Mutex::new(State {
             script: script.to_vec(),
@@ -93,13 +99,14 @@ impl Server {
         });
         Self {
             scheme,
+            host,
             port,
             state,
         }
     }
 
     pub(crate) fn url(&self) -> String {
-        format!("{}://127.0.0.1:{}/results", self.scheme, self.port)
+        format!("{}://{}:{}/results", self.scheme, self.host, self.port)
     }
 
     pub(crate) fn requests(&self) -> Vec<Taken> {

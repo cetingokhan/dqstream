@@ -8,7 +8,8 @@
 //! This must not panic, a refusal must be a configuration error, and an accepted file must check
 //! something. Sources and sinks open nothing: a fuzzer must not make DQStream open or create the
 //! files and connections it names. The settings of the built-in checks, of the `file` source
-//! and sink and of the `http` sink and notifier are read as usual; those of `kafka` are not, so that `librdkafka` is not needed.
+//! and sink and of the `http` sink and notifier are read as usual; those of `kafka` are not, so
+//! that `librdkafka` is not needed.
 //! `psi_drift` has its settings checked but does not read its baseline, and stands in as a
 //! `null_ratio`.
 

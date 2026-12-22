@@ -29,7 +29,7 @@ Data and platform engineers whose messages are individually valid but drift over
 ### In v0.1
 - A provider SDK, so sources, checks and outputs can be added without changing the core; the notifier is in, telemetry joins when the engine uses it ([design](design/providers.md)); providers are compiled in, never loaded at run time ([rule](standards.md#extension-model))
 - Kafka provider: source and result output, JSON messages
-- Standard provider: built-in checks, file source and file output
+- Standard provider: built-in checks, file source, file output and HTTP output and notifier
 - TLS and SASL (PLAIN, SCRAM) for Kafka
 - A single DQStream instance per deployment
 - `json_root` field extraction
