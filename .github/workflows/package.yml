@@ -55,3 +55,29 @@ jobs:
           name: package-${{ matrix.arch }}
           path: dist/
           retention-days: 5
+
+  macos:
+    name: package macos ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: macos-15-intel
+          - arch: arm64
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+      - name: Build, try and pack the archive
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: sh deploy/macos-package.sh "$ARCH"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-macos-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 5

@@ -4,6 +4,7 @@
 
 # User guide
 
+- [Quickstart](quickstart.md)
 - [Terms](glossary.md)
 - [Running DQStream](running.md)
 - [Detecting drift](drift.md)

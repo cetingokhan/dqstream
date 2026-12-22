@@ -74,6 +74,8 @@ and the [conformance tests](sdk/src/conformance.rs) every source and output must
 
 ## Getting started
 
+**On a topic of your own, in ten minutes:** the [quickstart](docs/quickstart.md).
+
 To run a release, without building anything, see [installing](docs/running.md#installing): a
 container image, or an archive with a systemd unit for a Linux server. To try `main`, build it
 from the sources as below.
