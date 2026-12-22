@@ -14,8 +14,8 @@ use dqstream_provider_kafka::KafkaProvider;
 use dqstream_provider_standard::StandardProvider;
 use dqstream_sdk::{Error, Provider, Registry, Settings};
 use dqstream_server::{Engine, bootstrap::load_pipelines};
+use oneyaml::{Mapping, Value};
 use tokio_util::sync::CancellationToken;
-use yaml_serde::{Mapping, Value};
 
 /// The providers of this repository, by their folder in `providers/`.
 const PROVIDERS: [(&str, &dyn Provider); 2] =
@@ -207,30 +207,34 @@ fn markdown_files(dir: &Path, found: &mut Vec<PathBuf>) {
 
 /// A pipeline file for an example: the example itself, or the base with the example's parts.
 fn pipeline_file(example: &str) -> Result<Value, String> {
-    let value: Value = yaml_serde::from_str(example).map_err(|e| e.to_string())?;
+    let value: Value = oneyaml::from_str(example).map_err(|e| e.to_string())?;
     let fragment = match value {
         Value::Sequence(checks) => Mapping::from_iter([("checks".into(), checks.into())]),
         Value::Mapping(map) => map,
         other => return Err(format!("not a mapping or a list of checks: {other:?}")),
     };
-    if fragment.contains_key("pipelines") {
+    if fragment.get_str("pipelines").is_some() {
         return Ok(Value::Mapping(fragment));
     }
 
-    let mut pipeline: Value = yaml_serde::from_str(BASE).expect("the base pipeline");
+    let mut pipeline: Value = oneyaml::from_str(BASE).expect("the base pipeline");
     for (key, part) in fragment {
         let place = match key.as_str() {
             Some("source" | "sinks" | "notifiers" | "processing" | "targets" | "state_file") => {
                 &mut pipeline
             }
-            Some("checks") => &mut pipeline["targets"][0],
+            Some("checks") => pipeline
+                .get_mut("targets")
+                .and_then(Value::as_sequence_mut)
+                .and_then(|targets| targets.get_mut(0))
+                .expect("the base target"),
             _ => return Err(format!("unknown part of a pipeline: {key:?}")),
         };
         place.as_mapping_mut().expect("a mapping").insert(key, part);
     }
     Ok(Value::Mapping(Mapping::from_iter([
         ("version".into(), 1.into()),
-        ("pipelines".into(), Value::Sequence(vec![pipeline])),
+        ("pipelines".into(), Value::Sequence(vec![pipeline].into())),
     ])))
 }
 
@@ -272,7 +276,7 @@ async fn accept(engine: &Engine, example: &str) -> Result<(), String> {
             }
         }
     }
-    let text = yaml_serde::to_string(&file).map_err(|e| e.to_string())?;
+    let text = oneyaml::to_string(&file).map_err(|e| e.to_string())?;
     fs::write("pipelines.yaml", text).map_err(|e| e.to_string())?;
     let file = load_pipelines("pipelines.yaml").map_err(|e| e.to_string())?;
 

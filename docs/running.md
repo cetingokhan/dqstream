@@ -49,6 +49,26 @@ table is refused. Environment variables override the file; others with the `DQST
 left alone, since they may be variables of the pipeline file. `RUST_LOG` sets what is logged (`info` by default), and a `.env` file in the working
 directory is loaded at start.
 
+### How the pipeline file is read
+
+It is YAML 1.2, read with [oneyaml](https://crates.io/crates/oneyaml). `yes`, `no`, `on` and
+`off` are text, `<<` is an ordinary key, and a key written twice in one map is refused. Where
+this differs from what may be expected, or from the builds before oneyaml:
+
+- A number with a leading zero, such as `010`, is the number 10, not text. A setting that expects
+  text, such as `group_id` or a password, then refuses it: write `"010"`. The keys of the
+  pipeline file itself that take text, such as `name`, keep it as written.
+- A byte order mark at the start of the file is accepted.
+- A file over 16 MiB, and a key or value over 1 MiB, is refused.
+- Nesting is limited: 128 maps and lists inside each other, and 64 in the parts of the file that
+  have a fixed shape. Aliases may not expand a small file into a large one.
+- A tag (`!name`) is refused on a key, and on a map or list whose shape is fixed, such as
+  `source` or `processing`.
+
+When the file cannot be read, the message says what is wrong, at which line and column, and,
+where it is known, the path, such as `pipelines[0].processing.window_size`. It repeats names of
+keys, and not the values, which may be secrets.
+
 ## Records that break a rule
 
 Some checks judge single records: for [`null_ratio`](../providers/standard/docs/index.md#check-null_ratio),

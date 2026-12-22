@@ -12,13 +12,13 @@ use std::{
 
 use dqstream_processor::{CheckSpec, Processor, TargetSpec, WindowLimits, parse_duration};
 use dqstream_sdk::{Error, Output, Provider, Registry, Settings, Source};
+use oneyaml::Mapping;
 use tokio::{
     net::TcpListener,
     task::{JoinError, JoinHandle, JoinSet},
 };
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
-use yaml_serde::Mapping;
 
 use crate::{
     bootstrap,

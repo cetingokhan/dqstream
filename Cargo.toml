@@ -40,7 +40,11 @@ memchr = "2"
 # Serialization
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-yaml_serde = "0.10"
+# The pipeline file. Pinned, with the two crates it is made of: the library is young, and a new
+# version may read a file differently.
+oneyaml = "=1.2.0"
+oneyaml-core = "=1.2.0"
+oneyaml-syntax = "=0.2.0"
 
 # Error handling
 thiserror = "2"

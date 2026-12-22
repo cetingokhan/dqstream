@@ -17,7 +17,10 @@ figment = { workspace = true }
 dotenvy = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-yaml_serde = { workspace = true }
+oneyaml = { workspace = true }
+# Not used by name: listed so that the versions in the workspace apply.
+oneyaml-core = { workspace = true }
+oneyaml-syntax = { workspace = true }
 tokio-util = { workspace = true }
 
 [dev-dependencies]

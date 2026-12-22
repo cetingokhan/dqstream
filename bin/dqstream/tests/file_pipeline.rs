@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 /// `violations` is the setting of that name of the check, as YAML.
 async fn run(directory: &Path, count: usize, violations: &str) -> Vec<serde_json::Value> {
     let path = |name: &str| directory.join(name).display().to_string();
-    let file: PipelinesFile = yaml_serde::from_str(&format!(
+    let file: PipelinesFile = oneyaml::from_str(&format!(
         r"
 version: 1
 pipelines:
@@ -138,7 +138,7 @@ async fn writes_every_result_to_each_sink() {
     fs::create_dir_all(&directory).expect("a temporary directory");
     append(&directory, 0..10);
     let path = |name: &str| directory.join(name).display().to_string();
-    let file: PipelinesFile = yaml_serde::from_str(&format!(
+    let file: PipelinesFile = oneyaml::from_str(&format!(
         r"
 version: 1
 pipelines:
@@ -205,7 +205,7 @@ async fn psi_drift_reports_a_shifted_window_the_same_way_on_every_reading() {
         writeln!(lines, "{{\"amount\":{amount}}}").expect("a line");
     }
     fs::write(directory.join("in.ndjson"), lines).expect("written");
-    let file: PipelinesFile = yaml_serde::from_str(&format!(
+    let file: PipelinesFile = oneyaml::from_str(&format!(
         r"
 version: 1
 pipelines:
@@ -309,7 +309,7 @@ async fn refuses_two_parts_that_write_the_same_file() {
         .expect("an engine");
     let check = |pipelines: [String; 2]| {
         let yaml = format!("version: 1\npipelines:{}", pipelines.concat());
-        let file: PipelinesFile = yaml_serde::from_str(&yaml).expect("a pipeline file");
+        let file: PipelinesFile = oneyaml::from_str(&yaml).expect("a pipeline file");
         engine.check(&file).map_err(|e| e.to_string())
     };
 
@@ -355,7 +355,7 @@ async fn refuses_two_parts_that_write_the_same_file() {
 
     let started = engine
         .start(
-            &yaml_serde::from_str(&format!(
+            &oneyaml::from_str(&format!(
                 "version: 1\npipelines:{}{}",
                 pipeline("a", "p1", "o1"),
                 pipeline("b", "p2", "o1")

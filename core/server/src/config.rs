@@ -43,7 +43,7 @@ pub struct PipelinesFile {
     /// Settings declared once, by name: a source, sink or notifier that names one with `connection_ref`
     /// gets them as its own. Each is a map of settings, which its provider validates there.
     #[serde(default)]
-    pub connections: yaml_serde::Mapping,
+    pub connections: oneyaml::Mapping,
     /// The pipelines to run.
     pub pipelines: Vec<PipelineConfig>,
 }
@@ -80,7 +80,7 @@ pub struct SourceConfig {
     pub kind: String,
     /// The other keys of `source`.
     #[serde(flatten)]
-    pub settings: yaml_serde::Mapping,
+    pub settings: oneyaml::Mapping,
 }
 
 /// Where to publish check results.
@@ -100,7 +100,7 @@ pub struct SinkConfig {
     pub publish: Publish,
     /// The other keys of the sink.
     #[serde(flatten)]
-    pub settings: yaml_serde::Mapping,
+    pub settings: oneyaml::Mapping,
 }
 
 /// A sink is required unless the file says otherwise.
@@ -149,7 +149,7 @@ pub struct NotifierConfig {
     pub kind: String,
     /// The other keys of the notifier.
     #[serde(flatten)]
-    pub settings: yaml_serde::Mapping,
+    pub settings: oneyaml::Mapping,
 }
 
 /// When a window closes. `window_size` must be set; the other keys close a window earlier.
@@ -214,7 +214,7 @@ pub struct CheckEntry {
     pub name: Option<String>,
     /// The settings of the check.
     #[serde(default = "default_check_config")]
-    pub config: yaml_serde::Value,
+    pub config: oneyaml::Value,
     /// What the results say about the records that break the rule. It is read by the engine,
     /// not by the check.
     #[serde(default)]
@@ -226,8 +226,8 @@ pub struct CheckEntry {
 }
 
 /// A check without `config` has no settings.
-fn default_check_config() -> yaml_serde::Value {
-    yaml_serde::Value::Mapping(yaml_serde::Mapping::new())
+fn default_check_config() -> oneyaml::Value {
+    oneyaml::Value::Mapping(oneyaml::Mapping::new())
 }
 
 /// The pipeline file format this build reads.
