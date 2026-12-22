@@ -19,7 +19,9 @@ use dqstream_sdk::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::{AlertCounter, Extractor, ViolationSettings, alerts::Alerts, violations::Judge};
+use crate::{
+    AlertCounter, Extractor, Footprint, ViolationSettings, alerts::Alerts, violations::Judge,
+};
 
 /// Makes a fresh instance of a check; each lane needs its own.
 pub type CheckBuilder = Box<dyn Fn() -> Result<Box<dyn Check>, Error> + Send>;
@@ -108,7 +110,7 @@ pub struct ClosedWindow {
 
 /// What could not be read as a plain value of one field, in one window.
 #[derive(Debug, Clone, Copy, Default)]
-struct FieldCounts {
+pub(crate) struct FieldCounts {
     /// Records that had no such field.
     missing: u64,
     /// Records that held `null`.
@@ -134,7 +136,7 @@ impl FieldCounts {
 }
 
 /// The open window of one lane.
-struct Lane {
+pub(crate) struct Lane {
     /// The checks of all fields, in configuration order.
     checks: Vec<Judge>,
     /// One for each field.
@@ -277,6 +279,27 @@ impl Processor {
             failure: None,
             revoked: Vec::new(),
         })
+    }
+
+    /// How many lanes have a window: those records were read from and that were not taken away.
+    #[must_use]
+    pub fn lanes(&self) -> usize {
+        self.lanes.len()
+    }
+
+    /// What the processor can hold in memory with these settings, for any number of lanes.
+    ///
+    /// # Arguments
+    ///
+    /// * `batch` - most records that are read before the completed windows are taken.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Config`] if a check cannot be built.
+    pub fn footprint(&self, batch: u64) -> Result<Footprint, Error> {
+        let records = self.limits.records.unwrap_or(1).max(1);
+        let checks = build_checks(&self.targets)?;
+        Ok(Footprint::new(&self.targets, &checks, records, batch))
     }
 
     /// The windows completed since the last call.

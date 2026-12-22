@@ -78,6 +78,15 @@ impl Judge {
         }
     }
 
+    /// What the check says it holds, see [`Check::memory_bound`].
+    ///
+    /// # Arguments
+    ///
+    /// * `records` - most records of a window.
+    pub(crate) fn memory_bound(&self, records: u64) -> Option<usize> {
+        self.check.memory_bound(records)
+    }
+
     /// Hands one record to the check and notes it if it breaks the rule.
     ///
     /// # Arguments

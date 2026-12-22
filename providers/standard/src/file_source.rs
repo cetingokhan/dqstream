@@ -315,6 +315,11 @@ impl Source for FileSource {
         &self.stream
     }
 
+    fn memory_bound(&self, _lanes: usize) -> Option<usize> {
+        // The read buffer. A line that does not fit in it is a record, which is not counted.
+        Some(READ_BLOCK)
+    }
+
     fn poll<'a>(
         &'a mut self,
         max: usize,

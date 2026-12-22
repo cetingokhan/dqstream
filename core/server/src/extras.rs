@@ -23,7 +23,7 @@ use tracing::warn;
 /// Batches that wait for one receiver. Each holds the results of the windows that closed
 /// together, which are shared between the receivers, so a stuck one holds back this many
 /// batches at most.
-const QUEUE: usize = 8;
+pub(crate) const QUEUE: usize = 8;
 
 /// The longest a receiver that cannot keep up is logged about: once per this, with a count.
 const WARN_EVERY: Duration = Duration::from_secs(30);

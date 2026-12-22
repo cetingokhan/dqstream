@@ -129,6 +129,15 @@ difference. The kit is `dqstream_sdk::conformance`, see
 - A listed exception is exact: a change that makes the code allocate more fails the test, and so
   does one that makes it allocate less, until the number is lowered.
 
+## Memory held
+
+`bin/dqstream/tests/memory.rs` gives the built-in checks and the processor full windows, measures
+the bytes they hold and compares them with what the [memory budget](running.md#memory-budget) is
+worked out from. A change that makes a record, a window or a result cost more than counted fails
+it: fix the code, or raise the bound where the code gives it and say why. It runs with the other
+tests, so CI runs it; the [smoke benchmark](#the-smoke-benchmark-in-ci) limits the peak of the
+whole process.
+
 ## Property tests and fuzzing
 
 A property test says what has to hold for any input and tries it on random ones, with

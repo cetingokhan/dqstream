@@ -26,7 +26,7 @@ use crate::{
 const ENV_PREFIX: &str = "DQSTREAM_";
 
 /// The settings that the environment may override, as `config.toml` names them.
-const ENV_KEYS: [&str; 2] = ["pipelines_path", "health_address"];
+const ENV_KEYS: [&str; 3] = ["pipelines_path", "health_address", "memory_budget_mib"];
 
 /// Separator for nested keys, so that `_` stays part of a key name.
 const ENV_NESTING_SEPARATOR: &str = "__";

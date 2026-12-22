@@ -37,6 +37,21 @@ const MAX_WINDOWS: usize = 16_384;
 /// the room the buffers keep to grow.
 const MAX_TOTAL_WINDOWS: usize = 128 * MAX_WINDOWS;
 
+/// The most bytes `counters` counters take: the windows they remember with room to grow, and,
+/// while the state is saved, a copy of them and their text.
+///
+/// # Arguments
+///
+/// * `counters` - lanes times checks that alert after several windows.
+pub(crate) fn memory_bound(counters: usize) -> usize {
+    /// A remembered window: 32 bytes in the counter and as much room to grow, 32 in the copy
+    /// that is saved and at most about 48 in the file's text.
+    const WINDOW: usize = 64 + 32 + 48;
+    /// The rest of a counter, its names in the copy included.
+    const COUNTER: usize = 256;
+    counters.saturating_mul(share(counters).saturating_mul(WINDOW) + COUNTER)
+}
+
 /// The count of one check in one lane, in the form in which it is kept across restarts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

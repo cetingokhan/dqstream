@@ -53,6 +53,10 @@ const MAX_CA_FILE: u64 = 4 * 1024 * 1024;
 /// How long an unused connection is kept, shorter than common servers and proxies keep theirs.
 const IDLE: Duration = Duration::from_secs(30);
 
+/// What one sink or notifier holds besides the results: its connection and the buffers of it,
+/// and the certificates a server is checked against. An allowance, not measured.
+const HELD_BYTES: usize = 2 * 1024 * 1024;
+
 /// Headers that describe the request DQStream builds, which settings cannot change.
 const OWN_HEADERS: [HeaderName; 5] = [
     header::CONNECTION,
@@ -515,6 +519,10 @@ impl HttpOutput {
 }
 
 impl Output for HttpOutput {
+    fn memory_bound(&self) -> Option<usize> {
+        Some(HELD_BYTES)
+    }
+
     fn publish<'a>(&'a mut self, results: &'a [CheckResult]) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(self.0.send(results))
     }
@@ -540,6 +548,10 @@ impl HttpNotifier {
 }
 
 impl Notifier for HttpNotifier {
+    fn memory_bound(&self) -> Option<usize> {
+        Some(HELD_BYTES)
+    }
+
     fn notify<'a>(&'a mut self, alerts: &'a [CheckResult]) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(self.0.send_all(alerts))
     }

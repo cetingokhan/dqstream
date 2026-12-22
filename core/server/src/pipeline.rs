@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// Most records taken from the source before results are published.
-const MAX_BATCH: usize = 10_000;
+pub(crate) const MAX_BATCH: usize = 10_000;
 
 /// Least time between two commits of positions, because a commit is a request to the broker and
 /// two file syncs of the state. A restart or a rebalance reads again what was published since the
@@ -69,6 +69,8 @@ pub struct PipelineRunner {
     committed_at: Option<Instant>,
     /// Commits that failed since the last one that worked.
     failed_commits: u32,
+    /// Most lanes the estimate of the memory budget holds for, until more were read.
+    lanes_in_budget: Option<usize>,
 }
 
 impl std::fmt::Debug for PipelineRunner {
@@ -113,6 +115,7 @@ impl PipelineRunner {
             pending: BTreeMap::new(),
             committed_at: None,
             failed_commits: 0,
+            lanes_in_budget: None,
         }
     }
 
@@ -136,6 +139,17 @@ impl PipelineRunner {
     #[must_use]
     pub fn also_feeding(mut self, extras: Vec<Extra>) -> Self {
         self.extras = extras;
+        self
+    }
+
+    /// Warns, once, if more than `lanes` lanes are read, which is as many as the memory budget
+    /// was found to hold.
+    ///
+    /// # Arguments
+    ///
+    /// * `lanes` - the most lanes of this pipeline the estimate fits; `None` without a budget.
+    pub(crate) fn within_budget(mut self, lanes: Option<usize>) -> Self {
+        self.lanes_in_budget = lanes;
         self
     }
 
@@ -212,6 +226,17 @@ impl PipelineRunner {
             };
             if let Some(failure) = self.processor.take_failure() {
                 return Err(failure);
+            }
+            if let Some(fits) = self.lanes_in_budget
+                && self.processor.lanes() > fits
+            {
+                self.lanes_in_budget = None;
+                warn!(
+                    pipeline = %self.name,
+                    lanes = self.processor.lanes(),
+                    fits,
+                    "Reading more partitions than the memory budget holds by estimate"
+                );
             }
             let failed = match polled {
                 Ok(count) => {
