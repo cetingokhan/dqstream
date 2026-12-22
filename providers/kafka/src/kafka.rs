@@ -988,10 +988,19 @@ mod tests {
         let mut source = source_that_has_read(&cluster, 1).await;
         cluster.broker_down(1).expect("down");
 
-        let outcome = tokio::time::timeout(Duration::from_secs(3), source.commit(&[(0, 0)])).await;
-        assert!(outcome.is_err(), "committed with the broker down");
-        cluster.broker_up(1).expect("up");
-        source.commit(&[(0, 0)]).await.expect("committed");
+        // One commit, waited for to its end, as the engine does. A commit that is given up runs
+        // on in its thread, where it may never get an answer: the runtime of the test would then
+        // wait for that thread without end.
+        {
+            let mut commit = source.commit(&[(0, 0)]);
+            let early = tokio::time::timeout(Duration::from_secs(3), &mut commit).await;
+            assert!(early.is_err(), "committed with the broker down");
+            cluster.broker_up(1).expect("up");
+            tokio::time::timeout(Duration::from_secs(60), commit)
+                .await
+                .expect("the commit ends once the broker is back")
+                .expect("committed");
+        }
 
         let producer: BaseProducer = ClientConfig::new()
             .set("bootstrap.servers", cluster.bootstrap_servers())
