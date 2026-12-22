@@ -169,7 +169,7 @@ Measured on 2026-12-19, see [benchmarks](benchmarks.md).
 - [ ] Check for deviation from the average of the reference window ([#91](https://github.com/cetingokhan/dqstream/issues/91))
 - [x] Baseline format and PSI for numeric fields ([#35](https://github.com/cetingokhan/dqstream/issues/35), [#37](https://github.com/cetingokhan/dqstream/issues/37))
 - [ ] PSI for categorical fields ([#38](https://github.com/cetingokhan/dqstream/issues/38))
-- [ ] `profile` command ([#36](https://github.com/cetingokhan/dqstream/issues/36))
+- [x] `profile` command ([#36](https://github.com/cetingokhan/dqstream/issues/36))
 
 ### M4 - v0.1.0 release
 - [x] Published benchmarks

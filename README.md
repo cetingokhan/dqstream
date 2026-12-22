@@ -50,6 +50,7 @@ and the [conformance tests](sdk/src/conformance.rs) every source and output must
 | [Results](providers/standard/docs/index.md#output-http) and [alerts](providers/standard/docs/index.md#notifier-http) over HTTP, to a program of your own | Works |
 | [`rule` check](providers/standard/docs/index.md#record-check-rule): conditions over several fields of a record, written as expressions | Works |
 | [`unreadable_ratio` check](providers/standard/docs/index.md#record-check-unreadable_ratio): records that are not valid JSON | Works |
+| [`dqstream profile`](docs/running.md#proposing-a-pipeline): samples a stream, proposes a pipeline file and writes a baseline | Works |
 | `json_root` field extraction, without building a document tree | Works |
 | `null_ratio` check over count, time and idle windows per partition | Works |
 | [`duplicate_ratio` check](providers/standard/docs/index.md#check-duplicate_ratio): repeated values within one window, in bounded memory | Works |
@@ -69,7 +70,7 @@ and the [conformance tests](sdk/src/conformance.rs) every source and output must
 | [Container image and Linux archives](docs/running.md#installing) | Release candidate |
 | [Helm chart](deploy/helm/dqstream/README.md) for Kubernetes | From the first release after `0.1.0-rc.1` |
 | YAML configuration, refused with a message when it cannot work | Works |
-| Other checks, categorical baselines, the `profile` command, sending alerts to people, metrics | Not implemented |
+| Other checks, categorical baselines, sending alerts to people, metrics | Not implemented |
 
 ## Getting started
 

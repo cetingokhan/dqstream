@@ -35,6 +35,7 @@ use crate::{
     filter::Filtered,
     health::Health,
     pipeline::{MAX_BATCH, PipelineRunner},
+    profile,
     state::{self, FileStateStore},
     variables::Variables,
 };
@@ -116,7 +117,7 @@ impl EngineBuilder {
                 println!("dqstream {}", env!("CARGO_PKG_VERSION"));
                 return ExitCode::SUCCESS;
             }
-            Command::Run | Command::Check => {}
+            Command::Run | Command::Check | Command::Profile(_) => {}
         }
 
         // A .env file is optional; load it before logging so it can set RUST_LOG.
@@ -528,6 +529,10 @@ impl Engine {
     ///
     /// * `arguments` - what the command line asks for.
     async fn obey(&self, arguments: &Arguments) -> Result<(), Error> {
+        if let Command::Profile(options) = &arguments.command {
+            println!("{}", self.profile(options).await?);
+            return Ok(());
+        }
         let config = bootstrap::load_config(arguments.config.as_deref().map(Path::new))?;
         info!(?config, "Global configuration ready");
         let file = bootstrap::load_pipelines(&config.pipelines_path)?;
@@ -541,6 +546,29 @@ impl Engine {
             return Ok(());
         }
         self.run_until_signal(&config, &file).await
+    }
+
+    /// Samples a stream and writes a proposed pipeline for it.
+    ///
+    /// # Arguments
+    ///
+    /// * `options` - what the command line asks for.
+    async fn profile(&self, options: &profile::Options) -> Result<String, Error> {
+        let config = bootstrap::load_source(&options.source)?;
+        let mut source = self
+            .component(&Mapping::new(), &config.settings, |own| {
+                self.registry.create_source(&config.kind, own)
+            })
+            .map_err(|e| within("source", e))?;
+        let kinds = self.registry.kinds();
+        profile::run(
+            options,
+            &config,
+            source.as_mut(),
+            |what, kind| kinds.contains(&(what, kind)),
+            |text| self.check(&bootstrap::parse_pipelines(text)?),
+        )
+        .await
     }
 
     /// Builds every pipeline without starting any, so nothing is read and no group is joined.
