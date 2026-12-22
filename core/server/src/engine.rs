@@ -3,7 +3,12 @@
 
 //! Assembles the providers, starts the pipelines and runs until told to stop.
 
-use std::{path::Path, process::ExitCode, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    process::ExitCode,
+    sync::Arc,
+};
 
 use dqstream_processor::{CheckSpec, Processor, TargetSpec, WindowLimits, parse_duration};
 use dqstream_sdk::{Error, Output, Provider, Registry, Settings, Source};
@@ -24,7 +29,7 @@ use crate::{
     filter::Filtered,
     health::Health,
     pipeline::PipelineRunner,
-    state::FileStateStore,
+    state::{self, FileStateStore},
     variables::Variables,
 };
 
@@ -153,6 +158,51 @@ struct Parts {
     processor: Processor,
     /// Keeps what has to survive a restart, if a check needs that.
     state: Option<FileStateStore>,
+    /// The files the parts write, each with the part that writes it.
+    writes: Vec<(String, PathBuf)>,
+}
+
+/// Pairs each file a part writes with the name of the part.
+///
+/// # Arguments
+///
+/// * `place` - the part, such as `source`.
+/// * `paths` - the files it writes.
+fn named(place: &str, paths: Vec<PathBuf>) -> Vec<(String, PathBuf)> {
+    paths
+        .into_iter()
+        .map(|path| (place.to_string(), path))
+        .collect()
+}
+
+/// Which part writes each file, over all the pipelines of a file.
+#[derive(Debug, Default)]
+struct Written(HashMap<PathBuf, String>);
+
+impl Written {
+    /// Takes the files of one pipeline, refusing one that is written already: what one writer
+    /// stores, the other would cut or overwrite.
+    ///
+    /// # Arguments
+    ///
+    /// * `pipeline` - name of the pipeline.
+    /// * `writes` - its files, each with the part that writes it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Config`] if a file is written twice, however it is spelled.
+    fn claim(&mut self, pipeline: &str, writes: &[(String, PathBuf)]) -> Result<(), Error> {
+        for (place, path) in writes {
+            let by = format!("{place} of pipeline '{pipeline}'");
+            if let Some(other) = self.0.insert(bootstrap::resolved(path), by) {
+                // Without the path, which may be what a variable held.
+                return Err(Error::Config(format!(
+                    "Pipeline '{pipeline}': {place} writes a file that {other} writes already"
+                )));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// A started pipeline: its name and the task that runs it.
@@ -204,9 +254,13 @@ impl Engine {
         health: &Health,
     ) -> Result<Vec<Running>, Error> {
         let mut pipelines = Vec::new();
+        let mut written = Written::default();
         for config in &file.pipelines {
             match self.assemble(config, &file.connections) {
-                Ok(parts) => pipelines.push(parts),
+                Ok(parts) => {
+                    written.claim(&config.name, &parts.writes)?;
+                    pipelines.push(parts);
+                }
                 Err(Error::Config(e)) => {
                     return Err(Error::Config(format!("Pipeline '{}': {e}", config.name)));
                 }
@@ -253,6 +307,7 @@ impl Engine {
                 self.registry.create_source(&config.source.kind, own)
             })
             .map_err(|e| within("source", e))?;
+        let mut writes = named("source", source.writes());
         let mut outputs = Vec::new();
         let mut extras = Vec::new();
         for (at, sink) in config.sinks.iter().enumerate() {
@@ -262,6 +317,7 @@ impl Engine {
                     self.registry.create_output(&sink.kind, own)
                 })
                 .map_err(|e| within(&place, e))?;
+            writes.extend(named(&place, output.writes()));
             // What the sink is given; by default, everything.
             let output: Box<dyn Output> = match sink.publish {
                 Publish::All => output,
@@ -295,6 +351,48 @@ impl Engine {
             });
         }
 
+        let targets = self.targets(config)?;
+
+        let duration = |key: &str, text: &Option<String>| {
+            text.as_deref()
+                .map(parse_duration)
+                .transpose()
+                .map_err(|e| within(key, e))
+        };
+        let processing = &config.processing;
+        let limits = WindowLimits {
+            records: processing.window_size,
+            duration: duration("window_duration", &processing.window_duration)?,
+            idle: duration("idle_timeout", &processing.idle_timeout)?,
+        };
+        let processor = Processor::new(&config.name, source.stream(), limits, targets)?;
+        let state = state_store(config)?;
+        // A `state_file` that no check needs is never written.
+        if let (Some(_), Some(path)) = (&state, &config.state_file) {
+            let temporary = state::temporary(path).into();
+            writes.extend(named("state_file", vec![path.clone(), temporary]));
+        }
+        Ok(Parts {
+            name: config.name.clone(),
+            source,
+            outputs,
+            extras,
+            processor,
+            state,
+            writes,
+        })
+    }
+
+    /// Describes the checks of one configured pipeline, for its processor to build.
+    ///
+    /// # Arguments
+    ///
+    /// * `config` - one pipeline of the pipeline file.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Config`] if an extract mode or the settings of a check are refused.
+    fn targets(&self, config: &PipelineConfig) -> Result<Vec<TargetSpec>, Error> {
         let mut targets = Vec::new();
         for target in &config.targets {
             if !matches!(target.extract.mode, ExtractMode::JsonRoot) {
@@ -328,28 +426,7 @@ impl Engine {
                 checks,
             });
         }
-
-        let duration = |key: &str, text: &Option<String>| {
-            text.as_deref()
-                .map(parse_duration)
-                .transpose()
-                .map_err(|e| within(key, e))
-        };
-        let processing = &config.processing;
-        let limits = WindowLimits {
-            records: processing.window_size,
-            duration: duration("window_duration", &processing.window_duration)?,
-            idle: duration("idle_timeout", &processing.idle_timeout)?,
-        };
-        let processor = Processor::new(&config.name, source.stream(), limits, targets)?;
-        Ok(Parts {
-            name: config.name.clone(),
-            source,
-            outputs,
-            extras,
-            processor,
-            state: state_store(config)?,
-        })
+        Ok(targets)
     }
 
     /// Builds a source, sink or notifier from its settings and those of its connection, with `${NAME}`
@@ -406,9 +483,12 @@ impl Engine {
     ///
     /// Returns the first pipeline that cannot be built.
     pub fn check(&self, file: &PipelinesFile) -> Result<(), Error> {
+        let mut written = Written::default();
         for config in &file.pipelines {
-            self.assemble(config, &file.connections)
+            let parts = self
+                .assemble(config, &file.connections)
                 .map_err(|e| within(&format!("Pipeline '{}'", config.name), e))?;
+            written.claim(&config.name, &parts.writes)?;
         }
         Ok(())
     }

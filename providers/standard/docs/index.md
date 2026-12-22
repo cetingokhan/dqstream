@@ -17,7 +17,7 @@ source:
 | Key | Required | Meaning |
 |---|---|---|
 | `path` | yes | The file to read. It must exist, and is expected to only grow |
-| `position_file` | no | Where the last processed line number is kept. The folder must exist and be writable. Two pipelines must not share one. Without it, a restart reads the file from its beginning |
+| `position_file` | no | Where the last processed line number is kept. The folder must exist and be writable. Two pipelines must not share one, and DQStream refuses to start if they do, or if it is the input file. Without it, a restart reads the file from its beginning |
 
 The file is one lane, and the position of a record is its line number, counted from 0. A line
 counts once it ends with a newline. Blank lines are skipped. If the file has fewer lines than the
@@ -38,7 +38,7 @@ sinks:
 
 | Key | Required | Meaning |
 |---|---|---|
-| `path` | yes | The file to append to; created if it does not exist. Two pipelines must not share one |
+| `path` | yes | The file to append to; created if it does not exist. No two sinks, position files or state files may be the same file, and DQStream refuses to start if they are |
 
 ## Check: `null_ratio`
 

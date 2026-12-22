@@ -29,6 +29,10 @@ const MAX_BATCH: usize = 10_000;
 /// back, so on a quiet one up to the length of a poll (5 s for Kafka), and longer while it fails.
 const COMMIT_EVERY: Duration = Duration::from_millis(500);
 
+/// Failed commits in a row after which the pipeline counts as retrying. One or two are common,
+/// as during a rebalance.
+const FAILED_COMMITS: u32 = 3;
+
 /// Waits between attempts to read or publish: doubling from the first to the second.
 const RETRY: (Duration, Duration) = (Duration::from_millis(500), Duration::from_secs(30));
 
@@ -61,8 +65,10 @@ pub struct PipelineRunner {
     fed: Option<Extras>,
     /// Positions whose results are published and that wait to be committed, by lane.
     pending: BTreeMap<u32, u128>,
-    /// When positions were last committed; `None` until then.
+    /// When positions were last committed, or a commit was last tried; `None` until then.
     committed_at: Option<Instant>,
+    /// Commits that failed since the last one that worked.
+    failed_commits: u32,
 }
 
 impl std::fmt::Debug for PipelineRunner {
@@ -106,6 +112,7 @@ impl PipelineRunner {
             fed: None,
             pending: BTreeMap::new(),
             committed_at: None,
+            failed_commits: 0,
         }
     }
 
@@ -284,7 +291,11 @@ impl PipelineRunner {
     /// * `now` - commit even if the last commit was not long ago, as at the end.
     async fn commit(&mut self, now: bool) -> Result<(), Error> {
         for lane in self.processor.take_revoked() {
-            self.pending.remove(&lane);
+            // Nothing is left to commit, so nothing is failing.
+            if self.pending.remove(&lane).is_some() && self.pending.is_empty() {
+                self.failed_commits = 0;
+                self.reporter.committing(false);
+            }
         }
         let due = now
             || self
@@ -316,13 +327,26 @@ impl PipelineRunner {
             Ok(()) => {
                 self.pending.clear();
                 self.committed_at = Some(Instant::now());
+                self.failed_commits = 0;
+                self.reporter.committing(false);
                 for (lane, position) in positions {
                     self.processor.committed(lane, position);
                 }
             }
             // The next commit covers these; at worst the windows are read again.
             Err(Error::Transient(e)) => {
-                warn!(pipeline = %self.name, error = %e, "Commit failed");
+                // Spaced like the commits that work, so that the count is of attempts over time.
+                self.committed_at = Some(Instant::now());
+                self.failed_commits = self.failed_commits.saturating_add(1);
+                warn!(
+                    pipeline = %self.name,
+                    error = %e,
+                    failed = self.failed_commits,
+                    "Commit failed"
+                );
+                if self.failed_commits >= FAILED_COMMITS {
+                    self.reporter.committing(true);
+                }
             }
             Err(e) => return Err(e),
         }
@@ -500,6 +524,7 @@ mod tests {
         config::Publish,
         extras::{Extra, Receiver},
         filter::Filtered,
+        health::{Health, State},
         state::{Snapshot, StateStore},
     };
 
@@ -904,6 +929,109 @@ mod tests {
         );
         runner.run().await.expect("a clean end");
         calls.lock().expect("no poisoned lock").clone()
+    }
+
+    /// Refuses every commit with a transient error, until `working` is set.
+    struct Refusing {
+        working: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl Source for Refusing {
+        fn stream(&self) -> &'static str {
+            "s"
+        }
+
+        fn poll<'a>(
+            &'a mut self,
+            _: usize,
+            _: &'a mut dyn RecordHandler,
+        ) -> BoxFuture<'a, Result<usize, Error>> {
+            Box::pin(async { Ok(0) })
+        }
+
+        fn commit<'a>(&'a mut self, _: &'a [(u32, u128)]) -> BoxFuture<'a, Result<(), Error>> {
+            let working = self.working.load(std::sync::atomic::Ordering::Relaxed);
+            Box::pin(async move {
+                if working {
+                    Ok(())
+                } else {
+                    Err(Error::Transient("no offsets topic".into()))
+                }
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn says_retrying_after_commits_failed_in_a_row_and_running_once_one_works() {
+        let working = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let health = Health::default();
+        let targets = vec![TargetSpec {
+            field: "a".into(),
+            path: "$.a".into(),
+            checks: vec![counting::spec()],
+        }];
+        let limits = WindowLimits {
+            records: Some(1),
+            ..WindowLimits::default()
+        };
+        let mut runner = PipelineRunner::new(
+            "p".into(),
+            Box::new(Refusing {
+                working: Arc::clone(&working),
+            }),
+            only(Flaky {
+                errors: Vec::new(),
+                calls: Calls::default(),
+            }),
+            Processor::new("p", "s", limits, targets).expect("a valid configuration"),
+            CancellationToken::new(),
+        )
+        .reporting(health.reporter("p"));
+        runner.pending.insert(3, 9);
+
+        for expected in [State::Running, State::Running, State::Retrying] {
+            runner.commit(true).await.expect("a transient error");
+            assert_eq!(health.state("p"), Some(expected));
+        }
+        working.store(true, std::sync::atomic::Ordering::Relaxed);
+        runner.commit(true).await.expect("committed");
+        assert_eq!(health.state("p"), Some(State::Running));
+    }
+
+    #[tokio::test]
+    async fn says_running_again_when_what_could_not_be_committed_is_taken_away() {
+        let health = Health::default();
+        let limits = WindowLimits {
+            records: Some(1),
+            ..WindowLimits::default()
+        };
+        let targets = vec![TargetSpec {
+            field: "a".into(),
+            path: "$.a".into(),
+            checks: vec![counting::spec()],
+        }];
+        let mut runner = PipelineRunner::new(
+            "p".into(),
+            Box::new(Refusing {
+                working: Arc::default(),
+            }),
+            only(Flaky {
+                errors: Vec::new(),
+                calls: Calls::default(),
+            }),
+            Processor::new("p", "s", limits, targets).expect("a valid configuration"),
+            CancellationToken::new(),
+        )
+        .reporting(health.reporter("p"));
+        runner.pending.insert(3, 9);
+        for _ in 0..3 {
+            runner.commit(true).await.expect("a transient error");
+        }
+        assert_eq!(health.state("p"), Some(State::Retrying));
+
+        runner.processor.revoked(&[3]);
+        runner.commit(true).await.expect("nothing left to commit");
+        assert_eq!(health.state("p"), Some(State::Running));
     }
 
     #[tokio::test]

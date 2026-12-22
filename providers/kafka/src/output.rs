@@ -384,7 +384,7 @@ impl Output for KafkaOutput {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::{
         task::Poll,
         time::{Duration, Instant},
@@ -437,7 +437,7 @@ mod tests {
         refusals.record("one broker".into(), ago(Duration::from_millis(1)));
     }
 
-    fn result() -> CheckResult {
+    pub(crate) fn result() -> CheckResult {
         serde_json::from_value(serde_json::json!({
             "schema_version": 1,
             "id": "id",

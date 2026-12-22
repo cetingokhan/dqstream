@@ -152,6 +152,10 @@ fn complete_length(file: &mut std::fs::File) -> std::io::Result<u64> {
 }
 
 impl Output for FileOutput {
+    fn writes(&self) -> Vec<PathBuf> {
+        vec![self.path.clone()]
+    }
+
     fn publish<'a>(&'a mut self, results: &'a [CheckResult]) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(async move {
             let mut lines = Vec::new();

@@ -125,6 +125,8 @@ pub trait RecordHandler: Send {
 }
 
 pub trait Source: Send {
+    /// Files it writes, none by default; no two parts may write the same one.
+    fn writes(&self) -> Vec<PathBuf>;
     /// Hands up to `max` records to `handler`: one boxed future per batch, none per record.
     fn poll<'a>(&'a mut self, max: usize, handler: &'a mut dyn RecordHandler)
         -> BoxFuture<'a, Result<usize, Error>>;
@@ -141,6 +143,8 @@ pub trait Check: Send {
 }
 
 pub trait Output: Send {
+    /// As for a source.
+    fn writes(&self) -> Vec<PathBuf>;
     fn publish<'a>(&'a mut self, results: &'a [CheckResult]) -> BoxFuture<'a, Result<(), Error>>;
 }
 

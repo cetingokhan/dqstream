@@ -4,7 +4,10 @@
 //! The Kafka source and sink against the conformance kit of the SDK, on a broker that runs
 //! inside the test.
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use dqstream_sdk::{
     BoxFuture, CheckResult, Error, Output, Source,
@@ -12,13 +15,16 @@ use dqstream_sdk::{
 };
 use rdkafka::{
     ClientConfig, Message, Offset, TopicPartitionList,
-    consumer::{Consumer, StreamConsumer},
+    consumer::{Consumer, ConsumerContext as _, Rebalance, StreamConsumer},
     mocking::MockCluster,
     producer::{BaseProducer, BaseRecord, DefaultProducerContext, Producer},
     types::{RDKafkaApiKey, RDKafkaRespErr},
 };
 
-use crate::{KafkaOutput, KafkaOutputConfig, KafkaSource, KafkaSourceConfig, Protocol, Security};
+use crate::{
+    KafkaOutput, KafkaOutputConfig, KafkaSource, KafkaSourceConfig, Protocol, Security,
+    rebalance::Rebalances,
+};
 
 /// How long reading back results may take.
 const WAIT: Duration = Duration::from_secs(60);
@@ -27,6 +33,8 @@ const WAIT: Duration = Duration::from_secs(60);
 struct Topic {
     /// The broker.
     cluster: MockCluster<'static, DefaultProducerContext>,
+    /// The consumer of the source opened last, to take partitions away from it.
+    last: Mutex<Option<Arc<StreamConsumer<Rebalances>>>>,
 }
 
 impl Topic {
@@ -47,7 +55,10 @@ impl Topic {
                 .expect("queued");
         }
         producer.flush(Duration::from_secs(30)).expect("delivered");
-        Self { cluster }
+        Self {
+            cluster,
+            last: Mutex::new(None),
+        }
     }
 
     fn config(&self, topic: &str, group: &str, security: Security) -> KafkaSourceConfig {
@@ -70,7 +81,20 @@ impl Topic {
 impl SourceFixture for Topic {
     fn open(&self) -> Result<Box<dyn Source>, Error> {
         let source = KafkaSource::new(self.config("t", "conformance", Security::default()))?;
+        *self.last.lock().expect("no poisoned lock") = Some(source.consumer());
         Ok(Box::new(source))
+    }
+
+    /// Tells the consumer what a rebalance would, so that the loss is not reported yet.
+    fn take_away(&self, lane: u32) -> bool {
+        let last = self.last.lock().expect("no poisoned lock");
+        let consumer = last.as_ref().expect("a source was opened");
+        let mut partitions = TopicPartitionList::new();
+        partitions.add_partition("t", i32::try_from(lane).expect("a partition"));
+        consumer
+            .context()
+            .pre_rebalance(&Rebalance::Revoke(&partitions));
+        true
     }
 
     fn lanes(&self) -> Vec<(u32, Vec<u128>)> {
@@ -131,6 +155,11 @@ async fn the_kafka_source_keeps_a_record_that_is_not_taken() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_kafka_source_commits_nothing_of_a_lost_lane() {
+    conformance::source_commits_nothing_of_a_lost_lane(&Topic::new()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_kafka_source_reports_errors_by_class() {
     conformance::source_reports_errors_by_class(&Topic::new()).await;
 }
@@ -175,9 +204,16 @@ impl OutputFixture for Results {
                 .expect("a partition");
             consumer.assign(&start).expect("assigned");
 
+            // To the end of the partition, so that a repeat is read back too, and no less than
+            // what the caller expects.
+            let (_, end) = consumer
+                .fetch_watermarks("results", 0, WAIT)
+                .expect("the watermarks");
+            let end = usize::try_from(end).expect("a count");
+
             let deadline = Instant::now() + WAIT;
             let mut read = Vec::new();
-            while read.len() < at_least {
+            while read.len() < at_least.max(end) {
                 let left = deadline.saturating_duration_since(Instant::now());
                 let message = tokio::time::timeout(left, consumer.recv())
                     .await
@@ -211,6 +247,19 @@ impl OutputFixture for Results {
             opened: refused.map(|output| Box::new(output) as Box<dyn Output>),
         }]
     }
+}
+
+/// The kit allows an output to store a repeat or not; Kafka's does, and this sees that the
+/// second publish stored something.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_kafka_sink_stores_a_repeat() {
+    let results = Results::new();
+    let mut output = results.open().expect("an output");
+    let published: Vec<CheckResult> = vec![crate::output::tests::result()];
+    output.publish(&published).await.expect("published");
+    output.publish(&published).await.expect("published again");
+
+    assert_eq!(results.stored(1).await.len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
