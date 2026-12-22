@@ -1,0 +1,25 @@
+apiVersion: v2
+name: dqstream
+description: A data quality and drift monitor for data streams
+type: application
+# Both are the version of the DQStream that the chart installs: `./dqdev release prepare` sets them.
+version: 0.1.0-rc.1
+appVersion: "0.1.0-rc.1"
+kubeVersion: ">=1.25.0-0"
+home: https://cetingokhan.github.io/dqstream/
+sources:
+  - https://github.com/cetingokhan/dqstream
+keywords:
+  - data-quality
+  - data-drift
+  - streaming
+  - kafka
+maintainers:
+  - name: cetingokhan
+    url: https://github.com/cetingokhan
+annotations:
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/category: monitoring-logging
+  artifacthub.io/links: |
+    - name: Documentation
+      url: https://cetingokhan.github.io/dqstream/docs/
