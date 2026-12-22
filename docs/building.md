@@ -11,8 +11,9 @@ check, `multiple_of`, its tests, and the binary. CI builds and tests it.
 ## What you need
 
 - Rust, in the version of [rust-toolchain.toml](../rust-toolchain.toml) or later.
-- For the Kafka provider also CMake, a C and C++ compiler and Perl, which build its client library.
-  Without that provider, none of them.
+- For the standard provider also a C compiler, Perl and Make, which build OpenSSL for its
+  [HTTP output](../providers/standard/docs/index.md#output-http).
+- For the Kafka provider those, CMake and a C++ compiler, which build its client library.
 
 ## 1. The project
 

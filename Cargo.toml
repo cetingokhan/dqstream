@@ -40,7 +40,11 @@ memchr = "2"
 # Serialization
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-yaml_serde = "0.10"
+# The pipeline file. Pinned, with the two crates it is made of: the library is young, and a new
+# version may read a file differently.
+oneyaml = "=1.2.0"
+oneyaml-core = "=1.2.0"
+oneyaml-syntax = "=0.2.0"
 
 # Error handling
 thiserror = "2"
@@ -65,6 +69,15 @@ rdkafka = { version = "0.36", features = [
     "libz-static",
     "zstd",
 ] }
+
+# The HTTP sink and notifier. TLS is the OpenSSL that is built in for Kafka, so no other TLS
+# library is added; the probe finds the system's certificates, which that build does not know of.
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+hyper-openssl = { version = "0.10", features = ["client-legacy"] }
+http-body-util = "0.1"
+openssl = { version = "0.10", features = ["vendored"] }
+openssl-probe = "0.2"
 
 # Property tests. No forking or timeouts, which keeps the dependencies few.
 proptest = { version = "1", default-features = false, features = ["std"] }

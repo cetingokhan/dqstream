@@ -21,7 +21,7 @@ minutes. Later runs reuse the cached layers and build output.
 | `./dqdev all` | Every check, including integration tests. Run it before a pull request. |
 | `./dqdev check` | Architecture, format, clippy, unit tests, API docs, licenses, advisories and website |
 | `./dqdev test` | Unit tests; `./dqdev test -- NAME` runs the matching ones |
-| `./dqdev it` | Integration tests against a throwaway Kafka |
+| `./dqdev it` | Integration tests against a throwaway Kafka; the `commit_round_trips` measurement is left out |
 | `./dqdev bench` | [Benchmarks](benchmarks.md) against a throwaway Kafka |
 | `./dqdev arch`, `fmt`, `clippy`, `doc`, `deny` | One check; `arch` enforces the [extension model](standards.md#extension-model) |
 | `./dqdev site` | Build the [website](https://cetingokhan.github.io/dqstream/) into `target/site` and check its links |
@@ -129,6 +129,15 @@ difference. The kit is `dqstream_sdk::conformance`, see
   `cargo test -p dqstream_processor --test allocation`.
 - A listed exception is exact: a change that makes the code allocate more fails the test, and so
   does one that makes it allocate less, until the number is lowered.
+
+## Memory held
+
+`bin/dqstream/tests/memory.rs` gives the built-in checks and the processor full windows, measures
+the bytes they hold and compares them with what the [memory budget](running.md#memory-budget) is
+worked out from. A change that makes a record, a window or a result cost more than counted fails
+it: fix the code, or raise the bound where the code gives it and say why. It runs with the other
+tests, so CI runs it; the [smoke benchmark](#the-smoke-benchmark-in-ci) limits the peak of the
+whole process.
 
 ## Property tests and fuzzing
 

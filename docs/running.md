@@ -2,8 +2,10 @@
 
 ## Installing
 
-Nothing is released yet. From the first release on:
+Releases are listed on [GitHub](https://github.com/cetingokhan/dqstream/releases).
 
+- **Kubernetes:** the [Helm chart](../deploy/helm/dqstream/README.md), from the first release after
+  `0.1.0-rc.1` on.
 - **Container:** `ghcr.io/cetingokhan/dqstream:<version>`. Mount your pipeline file at
   `/etc/dqstream/pipelines.yaml` and pass the passwords it needs as environment variables.
   [Health probes](#health) answer on port 9000. `:<major>.<minor>` follows the patches of a minor
@@ -12,7 +14,7 @@ Nothing is released yet. From the first release on:
 - **Linux server:** the archive of the GitHub release holds the binary, a systemd unit and
   `INSTALL.md`. It needs glibc 2.34 or newer.
 
-Until then, build either from the sources:
+Or build from the sources:
 
 ```bash
 docker build -t dqstream .
@@ -42,12 +44,122 @@ Two files: the settings of the process, and the pipelines.
 |---|---|---|---|
 | `pipelines_path` | `DQSTREAM_PIPELINES_PATH` | `pipelines.yaml` | The [pipeline file](contracts.md#configuration-version) |
 | `health_address` | `DQSTREAM_HEALTH_ADDRESS` | not set | Where to answer [health probes](#health) |
+| `memory_budget_mib` | `DQSTREAM_MEMORY_BUDGET_MIB` | not set | The [memory budget](#memory-budget), in MiB |
 
 `config.toml` is read from the working directory if it is there; a file named with `--config` has
 to exist. Relative paths are relative to the working directory. A setting in the file that is not in the
 table is refused. Environment variables override the file; others with the `DQSTREAM_` prefix are
 left alone, since they may be variables of the pipeline file. `RUST_LOG` sets what is logged (`info` by default), and a `.env` file in the working
 directory is loaded at start.
+
+### How the pipeline file is read
+
+It is YAML 1.2, read with [oneyaml](https://crates.io/crates/oneyaml). `yes`, `no`, `on` and
+`off` are text, `<<` is an ordinary key, and a key written twice in one map is refused. Where
+this differs from what may be expected, or from the builds before oneyaml:
+
+- A number with a leading zero, such as `010`, is the number 10, not text. A setting that expects
+  text, such as `group_id` or a password, then refuses it: write `"010"`. The keys of the
+  pipeline file itself that take text, such as `name`, keep it as written.
+- A byte order mark at the start of the file is accepted.
+- A file over 16 MiB, and a key or value over 1 MiB, is refused.
+- Nesting is limited: 128 maps and lists inside each other, and 64 in the parts of the file that
+  have a fixed shape. Aliases may not expand a small file into a large one.
+- A tag (`!name`) is refused on a key, and on a map or list whose shape is fixed, such as
+  `source` or `processing`.
+
+```yaml ignore
+# Refused, and what to write instead
+group_id: 007         # read as the number 7, where text is expected
+group_id: "007"       # text, with its zeros
+
+source: !local        # a tag on a map of a fixed shape
+  kind: file
+source:
+  kind: file
+
+!my_key kind: file    # a tag on a key
+kind: file
+```
+
+Each pair shows the refused line or lines first. In a whole file, quoting looks like this:
+
+```yaml
+version: 1
+pipelines:
+  - name: 007                   # name is text already: kept as written
+    source: { kind: kafka, connection: "localhost:9092", topic: orders, group_id: "007" }   # quoted
+    sinks: [{ kind: file, path: results.ndjson }]
+    processing: { window_size: 1000 }
+    targets:
+      - field: amount
+        extract: { mode: json_root, rule: "$.amount" }
+        checks: [{ kind: null_ratio, config: { max_null_ratio: 0.05 } }]
+```
+
+When the file cannot be read, the message says what is wrong, at which line and column, and,
+where it is known, the path, such as `pipelines[0].processing.window_size`. It repeats names of
+keys, and not the values, which may be secrets.
+
+## Memory budget
+
+```toml
+memory_budget_mib = 128
+```
+
+With a budget, DQStream estimates before it starts the most memory the settings of all pipelines
+can need, and refuses to start, and `dqstream check` fails, if that is more. The message says what
+needs how much. Without a budget, nothing is estimated.
+
+**The budget is a check of the settings, not a limit on the process.** DQStream does not watch its
+memory or hold itself to the figure. To enforce a limit, set one on the container or the service,
+with room above the estimate.
+
+How many partitions a topic has is not known at start. The start is refused if the budget does not
+hold one partition for each pipeline. If it does, the log says how many partitions for each
+pipeline it holds (`partitions_that_fit`), and a pipeline that reads more of them warns once.
+
+The estimate adds up:
+
+| Part | What is counted |
+|---|---|
+| The program | 16 MiB, once. An allowance, rounded up from the [measured](benchmarks.md) 12 to 19 MiB of one pipeline at a steady load |
+| Kafka source | 16 MiB of read-ahead for each pipeline; for each partition 1 MiB of one fetch and 0.5 MiB of what the client keeps, an allowance from the measurement below |
+| File source | Its read buffer of 256 KiB |
+| Kafka sink | 4 MiB of messages on their way |
+| `http` sink or notifier | 2 MiB for its connection and certificates, an allowance that was not measured |
+| `duplicate_ratio` | For each partition and configured check, the set of hashes of at most `max_distinct_values` or `window_size` values, whichever is less: about 1.7 MiB for 100,000 |
+| `text_pattern` | For each partition and configured check, 4 MiB, an allowance from the limits set on the pattern's program and cache. A simple pattern takes far less; a very large one may take more |
+| `psi_drift`, `null_ratio`, `numeric_statistics` | Under 40 KiB for each partition and check |
+| [Listed records](#records-that-break-a-rule) | `violations.max_records` of them, or `window_size` if less, for each partition and check |
+| [Alert counters](#alerts-after-several-failing-windows) | As many windows as they can remember, and the copy that is saved |
+| Results | Those of the windows that 10,000 records can complete, and one more window of each partition, at 4 KiB a result and its listed records; twice, for the copy a sink writes, and 9 times more for each optional sink and notifier, which may have that many batches waiting |
+
+Small windows cost the most in results: with `window_size: 1`, one batch gives 10,000 results for
+each check.
+
+It takes every part at its worst at the same time, so a process usually holds less, with
+`text_pattern` far less. In backlogs [measured](decisions.md) with a release build, one run each:
+
+| Load | Peak of the process | Estimate |
+|---|---|---|
+| 3 partitions, `null_ratio`, `duplicate_ratio`, `text_pattern` and `numeric_statistics` | 43 MiB | about 67 MiB |
+| 24 partitions, the same checks | 54 MiB | about 272 MiB |
+| 24 partitions, `null_ratio` | 64 MiB | about 74 MiB |
+
+A budget can therefore refuse settings that would run in less. The estimate does not cover
+everything:
+
+- What the Kafka clients take beyond the read-ahead, the fetches, the queued messages and the
+  allowance for each partition: their bookkeeping for each message and broker.
+- Records larger than usual: a fetch of one larger than 1 MiB, a line of a file, the text of an
+  escaped string while it is read.
+- Windows that `window_duration` closes before they are full, which can give more results in one
+  batch than counted.
+- The copy of the results that a sink with `publish` other than `all` takes from a batch.
+- Baseline files, and what the memory allocator keeps or rounds up.
+- A provider's source, check or sink that does not say what it holds. DQStream names each in a
+  warning.
 
 ## Records that break a rule
 
@@ -103,7 +215,7 @@ targets:
 | Key | Where | Meaning |
 |---|---|---|
 | `alert_after` | a check | Failing windows in a row, at least 1, from which its results are alerts |
-| `state_file` | a pipeline | Where the count is kept across restarts. Needed if a check has `alert_after`, and not used otherwise |
+| `state_file` | a pipeline | Where the count is kept across restarts. Needed if a check has `alert_after`, and not used otherwise. No other pipeline, sink or position file may write it |
 
 Every window still gives a result. DQStream sends nothing anywhere else: whoever reads the results
 acts on [`alert.firing`](contracts.md#alerts).
@@ -134,7 +246,8 @@ acts on [`alert.firing`](contracts.md#alerts).
 It is a small JSON file, written after results are published and before positions are committed,
 so every batch of completed windows costs a write to disk. It is replaced in one step, through
 `<state_file>.tmp`, so a crash leaves the previous one. While it cannot be written, the pipeline
-waits and commits nothing, as when results cannot be published.
+waits and commits nothing, as when results cannot be published: the source stands by, and
+stays in its consumer group.
 
 - A count belongs to the field and the name of its check. Renaming either starts it again.
 - A pipeline that cannot write the file stops when it starts, before it reads anything.
@@ -149,6 +262,10 @@ waits and commits nothing, as when results cannot be published.
 
 ## Several sinks and notifiers
 
+No two parts may write the same file: DQStream refuses to start when file sinks, position files,
+state files or their `.tmp` files of one or several pipelines resolve to one path. It does not see
+hard links.
+
 `sinks` is a list, and a pipeline writes every result to each of its sinks. A sink is
 **required** unless it says `required: false`:
 
@@ -159,7 +276,15 @@ sinks:
   - { kind: file, path: failures.ndjson, required: false, publish: failed }
 ```
 
-Notifiers are listed the same way, under `notifiers`; no provider offers one yet.
+Notifiers are listed the same way, under `notifiers`. The built-in one is
+[`http`](../providers/standard/docs/index.md#notifier-http), which posts the alerts to a program
+of your own; the same provider has an
+[`http` sink](../providers/standard/docs/index.md#output-http).
+
+```yaml
+notifiers:
+  - { kind: http, url: "http://localhost:8000/alerts" }
+```
 
 - A pipeline waits for its required sinks, and needs at least one. While one of them cannot store
   the results, nothing is read and nothing is committed; only the sinks that have not stored them
@@ -267,7 +392,8 @@ With `health_address` set, for example `0.0.0.0:9000`, DQStream answers over HTT
 | `/readyz` | while every pipeline is running | 503 |
 
 The body of `/readyz` names each pipeline and its state: `running`, `retrying` (a read, a publish
-or writing the state file failed and is tried again) or `stopped`.
+or writing the state file failed and is tried again, or three commits of positions in a row
+failed) or `stopped`.
 
 ```json
 {"pipelines":{"orders-quality":"running","payments-quality":"retrying"}}

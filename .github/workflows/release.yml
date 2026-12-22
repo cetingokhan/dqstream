@@ -27,6 +27,7 @@ env:
   VERSION: ${{ inputs.version }}
   DRY_RUN: ${{ inputs.dry_run }}
   IMAGE: ghcr.io/${{ github.repository }}
+  CHARTS: ghcr.io/${{ github.repository_owner }}/charts
   # Off until the crate exists on crates.io and trusts this workflow: see docs/releasing.md.
   PUBLISH_SDK: ${{ vars.PUBLISH_SDK == 'true' }}
 
@@ -34,6 +35,7 @@ jobs:
   ready:
     name: ready to release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       checks: read
@@ -87,6 +89,7 @@ jobs:
     name: what is published
     needs: [ready, package]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       TAGS: ${{ needs.ready.outputs.tags }}
       PRERELEASE: ${{ needs.ready.outputs.prerelease }}
@@ -102,6 +105,8 @@ jobs:
         run: |
           (cd dist && sha256sum dqstream-*.tar.gz >SHA256SUMS)
           cargo xtask release notes "$VERSION" >dist/notes.md
+      - name: The Helm chart can be packaged
+        run: helm package deploy/helm/dqstream --destination chart
       # Builds the SDK from its package alone, as whoever depends on it does. Uploads nothing.
       - name: The SDK can be published
         run: cargo publish --dry-run --locked --package dqstream_sdk
@@ -125,7 +130,8 @@ jobs:
               echo "- image \`$IMAGE:$tag\`, amd64 and arm64"
             done
             echo "- the images of the two architectures stay visible as \`$IMAGE:$VERSION-amd64\` and \`-arm64\`"
-            echo "- attestations of the image and of the archives"
+            echo "- Helm chart \`oci://$CHARTS/dqstream\` version \`$VERSION\`"
+            echo "- attestations of the image, the chart and the archives"
             if [ "$PUBLISH_SDK" = true ]; then
               echo "- crate \`dqstream_sdk $VERSION\` on crates.io"
             else
@@ -163,6 +169,7 @@ jobs:
     needs: [ready, preview]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     # A maintainer can require an approval for this environment in the repository settings. A dry
     # run never gets here, so it needs none.
     environment: release
@@ -216,6 +223,21 @@ jobs:
           docker buildx imagetools create "${tags[@]}" "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
           digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{.Manifest.Digest}}')
           echo "digest=$digest" >>"$GITHUB_OUTPUT"
+      - name: Push the Helm chart
+        id: chart
+        run: |
+          echo "$GH_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          # A published chart is never replaced.
+          if helm show chart "oci://$CHARTS/dqstream" --version "$VERSION" >/dev/null 2>&1; then
+            echo "::error::chart $VERSION exists already; release the next version instead"
+            exit 1
+          fi
+          helm package deploy/helm/dqstream --destination chart
+          pushed=$(helm push "chart/dqstream-$VERSION.tgz" "oci://$CHARTS" 2>&1)
+          echo "$pushed"
+          digest=$(echo "$pushed" | sed -n 's/^Digest: *//p')
+          test -n "$digest"
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
       - name: Checksums of the archives
         run: cd dist && sha256sum dqstream-*.tar.gz >SHA256SUMS
       - name: Provenance of the archives
@@ -227,6 +249,12 @@ jobs:
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+      - name: Provenance of the chart
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.CHARTS }}/dqstream
+          subject-digest: ${{ steps.chart.outputs.digest }}
           push-to-registry: true
       - name: Publish the SDK
         if: ${{ env.PUBLISH_SDK == 'true' }}

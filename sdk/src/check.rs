@@ -115,6 +115,18 @@ pub trait Check: Send {
 
     /// Returns the verdict for the window and starts the next one.
     fn finish(&mut self) -> Outcome;
+
+    /// The most memory the instance holds, in bytes, itself included, as long as no window has
+    /// more than `records` records; `None`, the default, if the check does not say. It is added
+    /// up for the memory budget and enforces nothing.
+    ///
+    /// # Arguments
+    ///
+    /// * `records` - most records of a window, at least 1.
+    fn memory_bound(&self, records: u64) -> Option<usize> {
+        let _ = records;
+        None
+    }
 }
 
 #[cfg(test)]

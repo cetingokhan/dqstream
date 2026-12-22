@@ -139,6 +139,13 @@ impl Check for TextPattern {
         }
     }
 
+    fn memory_bound(&self, _records: u64) -> Option<usize> {
+        // The limits set on the compiled program and on the cache it fills while matching. The
+        // library applies them to parts of an expression, so this is an allowance and not a
+        // proof; a simple pattern takes far less, but the library does not tell how much.
+        Some(std::mem::size_of::<Self>() + PROGRAM_LIMIT + CACHE_LIMIT)
+    }
+
     #[expect(
         clippy::cast_precision_loss,
         reason = "window sizes are far below 2^52"

@@ -7,15 +7,16 @@
 //! The file is read as the engine reads it, and every pipeline is built as `dqstream check` does.
 //! This must not panic, a refusal must be a configuration error, and an accepted file must check
 //! something. Sources and sinks open nothing: a fuzzer must not make DQStream open or create the
-//! files and connections it names. The settings of the built-in checks and of the `file` source
-//! and sink are read as usual; those of `kafka` are not, so that `librdkafka` is not needed.
+//! files and connections it names. The settings of the built-in checks, of the `file` source
+//! and sink and of the `http` sink and notifier are read as usual; those of `kafka` are not, so
+//! that `librdkafka` is not needed.
 //! `psi_drift` has its settings checked but does not read its baseline, and stands in as a
 //! `null_ratio`.
 
 use std::{fs, process, thread};
 
 use dqstream_provider_standard::{
-    DuplicateRatio, FileOutputConfig, FileSourceConfig, NullRatio, NullRatioSettings,
+    DuplicateRatio, FileOutputConfig, FileSourceConfig, HttpConfig, NullRatio, NullRatioSettings,
     NumericStatistics, PsiDriftSettings, TextPattern,
 };
 use dqstream_sdk::{
@@ -75,6 +76,14 @@ impl Provider for Offline {
         })?;
         registry.add_source("kafka", |_| Ok(Box::new(Nowhere)))?;
         registry.add_output("kafka", |_| Ok(Box::new(Nowhere)))?;
+        registry.add_output("http", |settings| {
+            settings.parse::<HttpConfig>()?;
+            Ok(Box::new(Nowhere))
+        })?;
+        registry.add_notifier("http", |settings| {
+            settings.parse::<HttpConfig>()?;
+            Ok(Box::new(Nowhere))
+        })?;
         registry.add_notifier("hook", |_| Ok(Box::new(Nowhere)))?;
         registry.add_check("null_ratio", |settings| {
             Ok(Box::new(NullRatio::new(&settings.parse()?)?))

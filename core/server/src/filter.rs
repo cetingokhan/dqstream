@@ -32,6 +32,14 @@ impl Filtered {
 }
 
 impl Output for Filtered {
+    fn writes(&self) -> Vec<std::path::PathBuf> {
+        self.inner.writes()
+    }
+
+    fn memory_bound(&self) -> Option<usize> {
+        self.inner.memory_bound()
+    }
+
     fn publish<'a>(&'a mut self, results: &'a [CheckResult]) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(async move {
             if self.publish == Publish::All {

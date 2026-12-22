@@ -1,7 +1,11 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
-use std::{net::SocketAddr, num::NonZeroU32, path::PathBuf};
+use std::{
+    net::SocketAddr,
+    num::{NonZeroU32, NonZeroU64},
+    path::PathBuf,
+};
 
 use dqstream_processor::ViolationSettings;
 use dqstream_sdk::Status;
@@ -19,6 +23,9 @@ pub struct AppConfig {
     pub pipelines_path: String,
     /// Where to answer health probes, such as `0.0.0.0:9000`; nowhere if not set.
     pub health_address: Option<SocketAddr>,
+    /// Memory in MiB that the settings of the pipelines have to fit in by estimate, or DQStream
+    /// does not start. Nothing is estimated if not set, and nothing is limited either way.
+    pub memory_budget_mib: Option<NonZeroU64>,
 }
 
 impl Default for AppConfig {
@@ -26,6 +33,7 @@ impl Default for AppConfig {
         Self {
             pipelines_path: "pipelines.yaml".to_string(),
             health_address: None,
+            memory_budget_mib: None,
         }
     }
 }
@@ -43,7 +51,7 @@ pub struct PipelinesFile {
     /// Settings declared once, by name: a source, sink or notifier that names one with `connection_ref`
     /// gets them as its own. Each is a map of settings, which its provider validates there.
     #[serde(default)]
-    pub connections: yaml_serde::Mapping,
+    pub connections: oneyaml::Mapping,
     /// The pipelines to run.
     pub pipelines: Vec<PipelineConfig>,
 }
@@ -80,7 +88,7 @@ pub struct SourceConfig {
     pub kind: String,
     /// The other keys of `source`.
     #[serde(flatten)]
-    pub settings: yaml_serde::Mapping,
+    pub settings: oneyaml::Mapping,
 }
 
 /// Where to publish check results.
@@ -100,7 +108,7 @@ pub struct SinkConfig {
     pub publish: Publish,
     /// The other keys of the sink.
     #[serde(flatten)]
-    pub settings: yaml_serde::Mapping,
+    pub settings: oneyaml::Mapping,
 }
 
 /// A sink is required unless the file says otherwise.
@@ -149,7 +157,7 @@ pub struct NotifierConfig {
     pub kind: String,
     /// The other keys of the notifier.
     #[serde(flatten)]
-    pub settings: yaml_serde::Mapping,
+    pub settings: oneyaml::Mapping,
 }
 
 /// When a window closes. `window_size` must be set; the other keys close a window earlier.
@@ -214,7 +222,7 @@ pub struct CheckEntry {
     pub name: Option<String>,
     /// The settings of the check.
     #[serde(default = "default_check_config")]
-    pub config: yaml_serde::Value,
+    pub config: oneyaml::Value,
     /// What the results say about the records that break the rule. It is read by the engine,
     /// not by the check.
     #[serde(default)]
@@ -226,8 +234,8 @@ pub struct CheckEntry {
 }
 
 /// A check without `config` has no settings.
-fn default_check_config() -> yaml_serde::Value {
-    yaml_serde::Value::Mapping(yaml_serde::Mapping::new())
+fn default_check_config() -> oneyaml::Value {
+    oneyaml::Value::Mapping(oneyaml::Mapping::new())
 }
 
 /// The pipeline file format this build reads.

@@ -15,6 +15,9 @@ use std::{
 /// The line of `CHANGELOG.md` below which releases are listed, newest first.
 const MARKER: &str = "<!-- releases -->";
 
+/// The Helm chart, whose version and `appVersion` are the version of the workspace.
+const CHART: &str = "deploy/helm/dqstream/Chart.yaml";
+
 /// What `release` accepts.
 pub(crate) const USAGE: &str = "usage: cargo xtask release <step>
   prepare <patch|minor|major|VERSION>   set the version and add its changelog entry
@@ -159,7 +162,7 @@ fn image_tags(version: &Version) -> Vec<String> {
     tags
 }
 
-/// Writes the new version to the manifest, the lock file and the changelog.
+/// Writes the new version to the manifest, the lock file, the Helm chart and the changelog.
 ///
 /// # Arguments
 ///
@@ -168,8 +171,10 @@ fn image_tags(version: &Version) -> Vec<String> {
 fn prepare(root: &Path, wanted: &str) -> Result<(), String> {
     let manifest_path = root.join("Cargo.toml");
     let changelog_path = root.join("CHANGELOG.md");
+    let chart_path = root.join(CHART);
     let manifest = read(&manifest_path)?;
     let changelog = read(&changelog_path)?;
+    let chart = read(&chart_path)?;
 
     let version = next(&current(&manifest)?, wanted)?;
     let name = version.to_string();
@@ -196,6 +201,8 @@ fn prepare(root: &Path, wanted: &str) -> Result<(), String> {
         &entry(&name, date.trim(), &subjects.lines().collect::<Vec<_>>()),
     )?;
     let manifest = set(&manifest, &version)?;
+    let chart = set_chart(&chart, &version)?;
+    fs::write(&chart_path, chart).map_err(|e| format!("{CHART}: {e}"))?;
     fs::write(&changelog_path, changelog).map_err(|e| format!("CHANGELOG.md: {e}"))?;
     fs::write(&manifest_path, manifest).map_err(|e| format!("Cargo.toml: {e}"))?;
 
@@ -218,8 +225,42 @@ fn prepare(root: &Path, wanted: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Fails unless `version` is the one in the manifest, has a changelog entry and no tag, and does
-/// not come after its own release.
+/// Sets the version of the chart and of the program it installs, which are the same.
+///
+/// # Arguments
+///
+/// * `chart` - the chart's `Chart.yaml`.
+/// * `version` - of the release.
+///
+/// # Errors
+///
+/// Returns an error unless there is exactly one `version` and one `appVersion` line.
+fn set_chart(chart: &str, version: &Version) -> Result<String, String> {
+    let mut found = (0, 0);
+    let mut result = String::with_capacity(chart.len());
+    for line in chart.split_inclusive('\n') {
+        let end = &line[line.trim_end().len()..];
+        if line.starts_with("version:") {
+            found.0 += 1;
+            let _ = write!(result, "version: {version}{end}");
+        } else if line.starts_with("appVersion:") {
+            found.1 += 1;
+            let _ = write!(result, "appVersion: \"{version}\"{end}");
+        } else {
+            result.push_str(line);
+        }
+    }
+    if found == (1, 1) {
+        Ok(result)
+    } else {
+        Err(format!(
+            "{CHART} needs one `version` and one `appVersion` line"
+        ))
+    }
+}
+
+/// Fails unless `version` is the one in the manifest and the chart, has a changelog entry and no
+/// tag, and does not come after its own release.
 ///
 /// # Arguments
 ///
@@ -231,6 +272,12 @@ fn verify(root: &Path, version: &str) -> Result<(), String> {
     if wanted != have {
         return Err(format!(
             "Cargo.toml has version {have}, not {version}; prepare the release first"
+        ));
+    }
+    let chart = read(&root.join(CHART))?;
+    if set_chart(&chart, &wanted)? != chart {
+        return Err(format!(
+            "{CHART} is not at version {version}; prepare the release first"
         ));
     }
     if section(&read(&root.join("CHANGELOG.md"))?, &wanted).is_none() {
@@ -538,7 +585,12 @@ fn read(path: &Path) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Version, current, entry, image_tags, insert, next, parse, plan, section, set};
+    use std::path::Path;
+
+    use super::{
+        CHART, Version, current, entry, image_tags, insert, next, parse, plan, read, section, set,
+        set_chart,
+    };
 
     const MANIFEST: &str = "[workspace]\n\n[workspace.package]\nversion = \"0.1.0\"\n\
                             edition = \"2024\"\n\n[workspace.dependencies]\n\
@@ -626,6 +678,27 @@ mod tests {
 
         let raised = set(MANIFEST, &version("0.2.0")).expect("a version line");
         assert_eq!(raised, MANIFEST.replace("\"0.1.0\"", "\"0.2.0\""));
+    }
+
+    #[test]
+    fn the_chart_takes_the_version_for_itself_and_the_program() {
+        let chart = "apiVersion: v2\nversion: 0.1.0\nappVersion: \"0.1.0\"\nname: dqstream\n";
+        let raised = set_chart(chart, &version("0.2.0-rc.1")).expect("both lines");
+        assert_eq!(
+            raised,
+            "apiVersion: v2\nversion: 0.2.0-rc.1\nappVersion: \"0.2.0-rc.1\"\nname: dqstream\n"
+        );
+        assert!(set_chart("version: 0.1.0\n", &version("0.2.0")).is_err());
+    }
+
+    /// A release is refused when the chart was not prepared with it, so keep them in step always.
+    #[test]
+    fn the_chart_of_this_repository_is_at_its_version() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let manifest = read(&root.join("Cargo.toml")).expect("the manifest");
+        let chart = read(&root.join(CHART)).expect("the chart");
+        let version = current(&manifest).expect("a version");
+        assert_eq!(set_chart(&chart, &version).as_ref(), Ok(&chart));
     }
 
     #[test]

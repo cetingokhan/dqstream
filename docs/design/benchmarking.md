@@ -269,6 +269,9 @@ The `integration tests` job runs `smoke` after the integration tests, and fails 
 - `dqstream` reaches more resident memory than `--max-rss-mib` allows, counting the peak of the
   run (`VmHWM`).
 
+What a record or a window costs in memory is checked apart from this run, by a
+[test](../development.md#memory-held) that needs no broker.
+
 Nothing else fails it: rate, latency and CPU are only reported. The limit is set once, in
 [ci.yml](../../.github/workflows/ci.yml), and the reason for its value is in
 [decisions](../decisions.md). The report is kept for five days as the `smoke-report` artifact of

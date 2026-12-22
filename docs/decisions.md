@@ -24,6 +24,66 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Memory budget: an estimate checked at start vs a warning only vs a limit enforced while running
+
+- **Date and version:** 2026-12-22, `0.1.0-rc.1` at commit `9022556` (issue [#41](https://github.com/cetingokhan/dqstream/issues/41))
+- **Goal:** what a configured memory budget does, when what is read and how many partitions there
+  are is not known at start.
+- **Options:** (a) add up the most the settings can need and refuse to start if one partition for
+  each pipeline does not fit, warning later if more partitions are read; (b) the same sum, only
+  warned about; (c) a shared counter that checks reserve from while running, degrading results
+  when it is used up.
+- **Metrics:** what can be promised, what a provider has to do, and the change to results.
+- **Benchmark:** the bytes held by the built-in checks and the processor are compared with their
+  bounds in `bin/dqstream/tests/memory.rs`. For the whole process: the `catch-up` scenario of
+  `dqstream_bench`, release build in Docker on an Apple M2 Pro, windows of 1,000, one run each, with
+  its 3 partitions and, changed for the run, 24. Peaks and estimates: 43 and about 67 MiB (3
+  partitions, `--checks all`), 54 and about 272 MiB (24, the same), 64 and about 74 MiB (24,
+  `null_ratio`). Without the allowance of 0.5 MiB for each partition of the Kafka source, the
+  last estimate was 62 MiB, below the peak.
+- **Result:** (c) is the only one that limits anything, but every provider would have to reserve,
+  and a check that is refused memory would give another verdict for the same records. (b) lets a
+  process start that the user said must not need that much. (a) and (b) need one optional method
+  of checks, sources and outputs, and nothing per record.
+- **Chosen:** (a): a budget that someone sets is meant to stop what cannot fit; the documentation
+  says that it is an estimate and limits nothing.
+
+### HTTP client of the `http` sink and notifier: hyper vs reqwest vs ureq
+
+- **Date and version:** 2026-12-22, `0.1.0-rc.1` at commit `9022556` (issue [#29](https://github.com/cetingokhan/dqstream/issues/29))
+- **Goal:** choose how the standard provider speaks HTTP and TLS.
+- **Options:** (a) `hyper`, `hyper-util` and `hyper-openssl`; (b) `hyper` and `hyper-rustls` with
+  `ring`; (c) `reqwest` with `native-tls`; (d) `reqwest` with `rustls`; (e) `ureq` with
+  `native-tls`, which blocks its thread.
+- **Metrics:** crates that are not in the binary's tree of today (`cargo tree`, Linux x86_64,
+  normal and build dependencies), licenses against `deny.toml` (`cargo deny check licenses`),
+  and whether calls can be cancelled, as the `Output` trait asks.
+- **Benchmark:** none; request speed was not compared.
+- **Result:** New crates: (a) 27, (b) 23, (c) 56, (d) 60, (e) 20. (b) and (d) need `ISC` or
+  other licenses that are not on the list, through `ring`, `rustls-webpki` or `aws-lc`, and (e)
+  needs that of `webpki-root-certs` and would take a thread for each call. (a) and (c) pass, and
+  use the OpenSSL that is already built in for Kafka; (c) adds URL and Unicode handling that
+  nothing here needs.
+- **Chosen:** (a): no new license or TLS library, and a pooled, cancellable client with less than
+  half the new crates of (c).
+
+### Reading the pipeline file: `yaml_serde` vs `oneyaml` vs `serde-saphyr`
+
+- **Date and version:** 2026-12-22, `0.1.0-rc.1`, issue [#135](https://github.com/cetingokhan/dqstream/issues/135), which has the full comparison
+- **Goal:** replace `yaml_serde`, which depends on C transpiled to unsafe Rust, before the pipeline file format is relied on.
+- **Options:** `yaml_serde` 0.10, `oneyaml` 1.2.0 and `serde-saphyr`.
+- **Metrics:** change to the code, `unsafe` in the YAML path, what 26 cases read as, hostile input,
+  parse time and peak memory, build time and size, fuzzing, maintenance.
+- **Benchmark:** the three libraries from the same code base, on a file of 10,000 pipelines (1.8 MB);
+  300 s of the `configuration` fuzz target each. The issue records neither the commit nor the machine.
+- **Result:** `oneyaml` and `serde-saphyr` refused all hostile input early, while `yaml_serde`
+  accepted a 100 MiB scalar and a map of 1,000,000 keys (339 and 617 MB peak). `oneyaml` took 61 and
+  53 ms to parse (generic, typed) against 79 and 54 for `yaml_serde` and 125 and 100 for
+  `serde-saphyr`, and its own crates forbid `unsafe`. It changed 14 files (+139/-86) against +484/-121
+  and a value tree of our own for `serde-saphyr`, and read 26 cases as `yaml_serde` did except for
+  five rare differences. Its weak point is its age: 59 commits, 4 releases and one owner.
+- **Chosen:** `oneyaml`, pinned, for no `unsafe` in the YAML path, bounded memory and the small change.
+
 ### Lane lookup per record: `BTreeMap` entry vs last-lane cache over a sorted vector
 
 - **Date and version:** 2026-12-22, `0.1.0-rc.1` at commit `e94a951`

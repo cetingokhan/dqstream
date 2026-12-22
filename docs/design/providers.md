@@ -6,7 +6,7 @@ which replaces the sketch below wherever they differ.
 
 **Telemetry is planned and is not part of the SDK yet.** The engine does not create or call it,
 so providers cannot register it until it does; the sketches below show what is intended. The
-notifier is in the SDK, and the engine feeds it; no provider offers one yet.
+notifier is in the SDK, the engine feeds it, and the standard provider has one over HTTP.
 
 ## Goal
 
@@ -125,6 +125,8 @@ pub trait RecordHandler: Send {
 }
 
 pub trait Source: Send {
+    /// Files it writes, none by default; no two parts may write the same one.
+    fn writes(&self) -> Vec<PathBuf>;
     /// Hands up to `max` records to `handler`: one boxed future per batch, none per record.
     fn poll<'a>(&'a mut self, max: usize, handler: &'a mut dyn RecordHandler)
         -> BoxFuture<'a, Result<usize, Error>>;
@@ -141,6 +143,8 @@ pub trait Check: Send {
 }
 
 pub trait Output: Send {
+    /// As for a source.
+    fn writes(&self) -> Vec<PathBuf>;
     fn publish<'a>(&'a mut self, results: &'a [CheckResult]) -> BoxFuture<'a, Result<(), Error>>;
 }
 
@@ -208,7 +212,7 @@ pipelines:
 | `core/common` | `sdk/`: the traits, types and a conformance test kit |
 | `core/processor`, `core/server` | the engine in `core/` and the `dqstream` binary in `bin/` |
 | `core/ingestion`, `core/output` | `providers/kafka/` |
-| `core/checks` | `providers/standard/`: built-in checks, file source and file output |
+| `core/checks` | `providers/standard/`: built-in checks, file source and file output, HTTP output and notifier |
 
 The project ships no S3 output; it is an example of what a third-party provider can add.
 

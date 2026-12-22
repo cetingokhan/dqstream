@@ -23,6 +23,7 @@ fn run(directory: &Path, arguments: &[&str]) -> Output {
         .current_dir(directory)
         .env_remove("DQSTREAM_PIPELINES_PATH")
         .env_remove("DQSTREAM_HEALTH_ADDRESS")
+        .env_remove("DQSTREAM_MEMORY_BUDGET_MIB")
         .env_remove("MISSING_VARIABLE")
         .output()
         .expect("the program runs")
@@ -168,4 +169,27 @@ fn stops_at_a_corrupt_state_file_and_says_so() {
     let log = text(&output.stdout);
     assert!(log.contains("state file 'state.json' is corrupt"), "{log}");
     assert!(!directory.join("results.ndjson").exists());
+}
+
+#[test]
+fn refuses_settings_that_cannot_fit_in_the_memory_budget() {
+    let directory = folder("budget");
+    write_pipeline(&directory, "{ kind: file, path: results.ndjson }");
+
+    // The program alone is counted with more than this.
+    fs::write(directory.join("config.toml"), "memory_budget_mib = 8\n").expect("the settings");
+    for arguments in [&["check"][..], &[]] {
+        let output = run(&directory, arguments);
+
+        assert_eq!(output.status.code(), Some(1), "{arguments:?}");
+        let error = text(&output.stderr);
+        assert!(error.contains("memory_budget_mib is 8"), "{error}");
+        assert!(error.contains("pipeline 'cli'"), "{error}");
+    }
+    assert!(!directory.join("results.ndjson").exists());
+
+    fs::write(directory.join("config.toml"), "memory_budget_mib = 128\n").expect("the settings");
+    let output = run(&directory, &["check"]);
+
+    assert!(output.status.success(), "{}", text(&output.stderr));
 }

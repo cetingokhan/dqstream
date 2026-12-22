@@ -18,6 +18,9 @@ pub trait Check: Send {
 
     /// Returns the verdict for the window and starts the next one.
     fn finish(&mut self) -> Outcome;
+
+    /// The most bytes the instance holds, if it says; `None` by default.
+    fn memory_bound(&self, records: u64) -> Option<usize> { None }
 }
 ```
 
@@ -204,6 +207,16 @@ Run it with the other tests, alone with `./dqdev test -- allocation`, or with
 `cargo test -p <crate> --test allocation`. It counts in a debug build, as CI does: an optimizer may
 remove an allocation that nothing uses.
 
+## The memory bound
+
+Give `memory_bound`, so that the [memory budget](running.md#memory-budget) counts your check:
+the most bytes one instance holds, itself included, while no window has more than `records`
+records. A check with a fixed state returns `std::mem::size_of::<Self>()`, plus what it allocated
+when it was built. One whose state grows with the values, up to a limit of its own, uses the
+smaller of that limit and `records`. The budget warns about a check that does not say.
+
+A source, an output and a notifier have a `memory_bound` of the same kind, documented in the SDK.
+
 ## A provider of your own
 
 A provider is a crate that registers checks, sources or outputs. It is compiled into the binary;
@@ -253,11 +266,14 @@ The smallest examples are the file [source](../providers/standard/src/file_sourc
   it, end the poll without counting it, and hand it over first in the next poll, unless its lane
   is taken away until then. The engine will use this while it fetches a schema it does not know.
 - A source that has to stay in touch with its server implements `stand_by`, which runs while
-  results cannot be published.
+  results cannot be published or the state cannot be saved.
 - A source whose lanes can be taken away reports them with `RecordHandler::revoked`, or with the
   callback of `stand_by`, and its `commit` leaves out a lane that is lost and not reported
   yet.
 - An **output** returns `Ok` from `publish` only when the results are stored.
+- A source or output that writes files returns every one of them from `writes`, temporary files
+  too, so that the engine can refuse two parts that write the same file. The default is none. An
+  output that wraps another passes its files on.
 
 Return `Error::Transient` for a failure that trying again may fix, and `Error::Permanent`
 otherwise.
@@ -278,6 +294,7 @@ Every source and output has to pass the kit in `dqstream_sdk::conformance`, and 
 | Source | without a `commit`, a source opened later hands over the same records again; after one, it continues after the committed position, losing nothing and repeating nothing older |
 | Source | `commit` of an empty slice succeeds and does nothing, and the same positions can be committed twice |
 | Source | a record that the handler does not take ends the `poll`, is not counted, and comes first and unchanged in the next one |
+| Source | a lane that is taken away and not reported yet is left out of `commit`, and is reported by `stand_by` or the next `poll`; only for a source whose fixture can take a lane away (`take_away`) |
 | Output | `publish` returns `Ok` only when the results can be read back, and it takes an empty slice and the same results twice |
 | Both | a source or output that cannot work reports the kind of error you say it must: `Error::Config`, `Error::Transient` or `Error::Permanent` |
 | Check | windows of 1,000 and of 4,000 records make as many allocations, so that `observe` allocates nothing for each record |
@@ -324,6 +341,10 @@ async fn passes_the_conformance_kit() {
     check_source(Fixture::new).await;
 }
 ```
+
+A source whose lanes can be taken away also implements `take_away`: it makes the source opened
+last lose a lane without having reported it yet. The default returns `false`, and then
+`source_commits_nothing_of_a_lost_lane` checks nothing. The Kafka fixture is the example.
 
 An output gets an `OutputFixture`, which opens a new output on an empty place and reads back what
 was stored: `check_output` runs the checks. Both fixtures can offer `unusable()`: sources or

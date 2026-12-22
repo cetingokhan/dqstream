@@ -1,7 +1,7 @@
 # Design: packaging and deployment
 
-Status: 2026-12-17. The image, the archive, the systemd unit and the release process are
-**built**; nothing is released yet, and the Helm chart is **proposed**. It details M4 of the
+Status: 2026-12-17. The image, the archive, the systemd unit, the release process and the
+Helm chart are **built**. `0.1.0-rc.1` is released, without a chart. It details M4 of the
 [project plan](../projectplan.en.md).
 
 ## Goal
@@ -48,21 +48,27 @@ also offers binaries.
 Publishing is its own process, started by hand: see [releasing](../releasing.md). There is no
 image of the main branch and no `latest`, so what runs somewhere is always a version somebody
 decided on. A release candidate (`0.1.0-rc.1`) is published like a release, to try the publishing
-before the final version, and has only its own image tag. The chart will have its own version; its
-`appVersion` is the release it installs.
+before the final version, and has only its own image tag. The chart has the version of the release
+it installs: one number to choose, at the price that a fix of the chart alone needs a patch release.
 
 ## Helm chart
 
 It lives in `deploy/helm/dqstream`, so a change of the configuration and of the chart is one pull
-request. CI lints it and installs it into a throwaway cluster.
+request. The [Package](../../.github/workflows/package.yml) workflow lints it and installs it, with
+the image it just built, into a throwaway cluster ([helm-test.sh](../../deploy/helm-test.sh)).
 
 | Object | Choice | Why |
 |---|---|---|
 | `Deployment` | one replica, `Recreate` | v0.1 runs a single instance |
-| `ConfigMap` | `pipelines.yaml` from the values, with a checksum annotation | a changed pipeline restarts the pod |
+| `ConfigMap` | `pipelines.yaml` as text from the values, with a checksum annotation; or one of your own | a changed pipeline restarts the pod; text keeps numbers and `${NAME}` as written |
 | `Secret` | referred to, never created from plain values | Kafka credentials |
 | Security context | non-root, read-only root file system, no capabilities | |
 | Volume | only for the file source, the file output and the [state file](../running.md#the-state-file) | the Kafka source keeps its position in Kafka |
+
+`demo.enabled` adds what the [demo stack](../../docker-compose.yml) has: one Kafka broker, Kafka
+UI, a publisher and a subscriber, each in a pod of its own. The publisher and the subscriber are
+the console tools of the Kafka image, so the demo needs no image that DQStream would have to
+publish; the orders are simpler than those of `tools/kafka_publisher`.
 
 ## What the program needed first
 
@@ -79,5 +85,6 @@ So the chart can use a liveness probe on `/livez`, a readiness probe on `/readyz
 ## Order of work
 
 1. Done: image, archive, systemd unit, release workflow with a dry run and release candidates.
-2. The Helm chart, tested in CI, and added to the release.
-3. `v0.1.0-rc.1`, which is the first time the steps that publish run, then `v0.1.0`.
+2. Done: `v0.1.0-rc.1`, the first run of the steps that publish.
+3. Done: the Helm chart, tested in CI, and added to the release.
+4. The next release candidate, which publishes the chart for the first time, then `v0.1.0`.

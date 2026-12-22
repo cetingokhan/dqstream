@@ -37,7 +37,7 @@ fn refusal(from: &str, to: &str) -> String {
 
 /// Why the engine does not start with this file.
 fn start(yaml: &str) -> String {
-    let file: PipelinesFile = yaml_serde::from_str(yaml).expect("YAML");
+    let file: PipelinesFile = oneyaml::from_str(yaml).expect("YAML");
     let engine = Engine::builder()
         .provider(&StandardProvider)
         .build()

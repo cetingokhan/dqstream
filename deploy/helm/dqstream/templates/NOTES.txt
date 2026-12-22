@@ -1,0 +1,20 @@
+DQStream {{ .Chart.AppVersion }} runs as deployment {{ include "dqstream.fullname" . }}.
+
+It is ready while every pipeline is running:
+
+  kubectl --namespace {{ .Release.Namespace }} rollout status deployment/{{ include "dqstream.fullname" . }}
+  kubectl --namespace {{ .Release.Namespace }} logs deployment/{{ include "dqstream.fullname" . }}
+{{- if .Values.demo.enabled }}
+
+This is the demo. The first start pulls the Kafka images, which takes a while.
+
+The results, as they arrive:
+
+  kubectl --namespace {{ .Release.Namespace }} logs --follow deployment/{{ include "dqstream.demoName" . }}-subscriber
+{{- if .Values.demo.kafkaUi.enabled }}
+
+Kafka UI, then open http://localhost:8080. It has no authentication; do not expose it:
+
+  kubectl --namespace {{ .Release.Namespace }} port-forward service/{{ include "dqstream.demoName" . }}-ui 8080
+{{- end }}
+{{- end }}

@@ -129,8 +129,28 @@ pub trait RecordHandler: Send {
 
 /// Reads records from a stream.
 pub trait Source: Send {
+    /// Files this writes to. The engine refuses to start two pipelines, or two parts of one,
+    /// that would write the same file. It compares resolved paths: it does not see hard links, and on
+    /// a file system that ignores case, not two spellings of a file that does not exist yet. Include files written on
+    /// the way, such as a temporary one that is renamed over the target. None by default.
+    fn writes(&self) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+
     /// Name of the topic or stream being read, as results report it.
     fn stream(&self) -> &str;
+
+    /// The most memory the source holds, in bytes, while it reads `lanes` lanes, as far as its
+    /// settings decide it: what it reads ahead, not what a single record takes. `None`, the
+    /// default, if it does not say. It is added up for the memory budget and enforces nothing.
+    ///
+    /// # Arguments
+    ///
+    /// * `lanes` - how many lanes are read, at least 1.
+    fn memory_bound(&self, lanes: usize) -> Option<usize> {
+        let _ = lanes;
+        None
+    }
 
     /// Hands up to `max` records to `handler` and returns how many there were.
     ///
@@ -178,7 +198,8 @@ pub trait Source: Send {
     /// Returns an [`Error`] if the positions cannot be stored.
     fn commit<'a>(&'a mut self, positions: &'a [(u32, u128)]) -> BoxFuture<'a, Result<(), Error>>;
 
-    /// Runs while the engine cannot take records, because results cannot be published.
+    /// Runs while the engine cannot take records, because results cannot be published or the
+    /// state cannot be saved.
     ///
     /// A source that has to stay in touch with its server does so here, without handing out or
     /// losing records. Lanes that are taken away meanwhile are passed to `revoked`, as

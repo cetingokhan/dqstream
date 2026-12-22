@@ -1,14 +1,18 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
-//! The file source and output against the conformance kit of the SDK.
+//! The file source and output, and the HTTP output, against the conformance kit of the SDK.
 
 use dqstream_sdk::{
     BoxFuture, CheckResult, Error, Output, Source,
     conformance::{ErrorClass, OutputFixture, SourceFixture, Unusable, check_output, check_source},
 };
 
-use crate::{FileOutput, FileOutputConfig, FileSource, FileSourceConfig, test_dir::TestDir};
+use crate::{
+    FileOutput, FileOutputConfig, FileSource, FileSourceConfig, HttpOutput,
+    http_server::{Server, config},
+    test_dir::TestDir,
+};
 
 /// Lines 0, 1, 3 and 4 hold a record; line 2 is blank.
 struct Input {
@@ -131,4 +135,56 @@ impl OutputFixture for Results {
 #[tokio::test]
 async fn the_file_output_passes_the_conformance_kit() {
     check_output(Results::new).await;
+}
+
+/// A receiver that keeps what it accepted.
+struct Receiver {
+    server: Server,
+}
+
+impl Receiver {
+    fn new() -> Self {
+        Self {
+            server: Server::start(&[]),
+        }
+    }
+
+    fn output(url: &str) -> Result<Box<dyn Output>, Error> {
+        HttpOutput::new(&config(url)).map(|output| Box::new(output) as Box<dyn Output>)
+    }
+}
+
+impl OutputFixture for Receiver {
+    fn open(&self) -> Result<Box<dyn Output>, Error> {
+        Self::output(&self.server.url())
+    }
+
+    fn stored(&self, _at_least: usize) -> BoxFuture<'_, Vec<CheckResult>> {
+        // Kept before the receiver answers, so there is nothing to wait for.
+        Box::pin(async move { self.server.stored() })
+    }
+
+    fn unusable(&self) -> Vec<Unusable<Box<dyn Output>>> {
+        let refusing = Server::start(&[401]);
+        let busy = Server::start(&[503]);
+        vec![
+            Unusable {
+                expected: ErrorClass::Config,
+                opened: Self::output("ftp://example.com/results"),
+            },
+            Unusable {
+                expected: ErrorClass::Permanent,
+                opened: Self::output(&refusing.url()),
+            },
+            Unusable {
+                expected: ErrorClass::Transient,
+                opened: Self::output(&busy.url()),
+            },
+        ]
+    }
+}
+
+#[tokio::test]
+async fn the_http_output_passes_the_conformance_kit() {
+    check_output(Receiver::new).await;
 }

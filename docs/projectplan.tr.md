@@ -29,7 +29,7 @@ Mesajları tek tek geçerli olduğu halde zamanla bozulan (null oranı artan, da
 ### v0.1 içinde
 - Provider SDK: kaynak, kontrol ve çıkış çekirdek değiştirilmeden eklenebilir; bildirim SDK'da, telemetri ise motor kullanmaya başlayınca girer ([tasarım](design/providers.md)); provider'lar derlemeye dahil edilir, çalışırken yüklenmez ([kural](standards.md#extension-model))
 - Kafka provider'ı: kaynak ve sonuç çıkışı, JSON mesajlar
-- Standart provider: yerleşik kontroller, dosya kaynağı ve dosya çıkışı
+- Standart provider: yerleşik kontroller, dosya kaynağı, dosya çıkışı ve HTTP çıkışı ile bildirimi
 - Kafka için TLS ve SASL (PLAIN, SCRAM)
 - Kurulum başına tek DQStream kopyası
 - `json_root` ile alan çıkarma
@@ -100,8 +100,8 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 | En yüksek bellek kullanımı (RSS) 100 MB'ın altında | Doğrulandı: Linux'ta referans yükte 15 MiB, birikmiş veriyi işlerken 41 MiB |
 | Pencere boyutu 100 kat büyüdüğünde bellek sabit kalır | Doğrulandı: 1.000 kayıtlık pencerede 16 MiB, 1.000.000'da 16 MiB |
 | Sonuçlar kullanılan donanımla birlikte yayınlanır | Yapıldı |
-| Ayarlanabilir bellek bütçesi | Yapılmadı; M2'ye taşındı |
-| CI'da bellek regresyon kontrolü | Yapılmadı; M2'ye taşındı |
+| Ayarlanabilir bellek bütçesi | M2'de yapıldı: [ayarlardan hesaplanan bir tahmin](running.md#memory-budget), zorlanan bir sınır değil |
+| CI'da bellek regresyon kontrolü | M2'de yapıldı: [smoke çalıştırması](development.md#the-smoke-benchmark-in-ci) ve [bellek testi](development.md#memory-held) |
 
 ## 8. Kilometre Taşları
 
@@ -147,13 +147,16 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 - [x] Pipeline dosyasındaki bilinmeyen üst düzey ayarlar reddedilsin ([#106](https://github.com/cetingokhan/dqstream/issues/106))
 - [x] Dosya kaynağı: kısalan girdiyi bildir, konum dosyasını eşitle ([#107](https://github.com/cetingokhan/dqstream/issues/107))
 - [x] Kafka çıkışı: büyük bir toplu işte gruplar arasında kapanma ve kaybedilen partition'lar, sınır olarak belgelendi ([#109](https://github.com/cetingokhan/dqstream/issues/109))
+- [x] Tekrarlanan commit hataları sağlık durumunda görünsün ([#120](https://github.com/cetingokhan/dqstream/issues/120))
+- [x] Aynı dosyaya yazan iki parça reddedilsin ([#124](https://github.com/cetingokhan/dqstream/issues/124))
+- [x] Uyumluluk kiti: kaybedilen partition’lar ve Kafka’dan tekrarın geri okunması ([#131](https://github.com/cetingokhan/dqstream/issues/131))
 - [x] SDK yayınlanmadan önce oturtulsun: tüm partition'lar tek seferde commit edilsin, bildirim ve telemetri uzantı noktaları kullanılsın ya da kaldırılsın ([#103](https://github.com/cetingokhan/dqstream/issues/103), [#110](https://github.com/cetingokhan/dqstream/issues/110))
 - [x] Pipeline başına birden fazla çıkış, bildirim arayüzü ([#28](https://github.com/cetingokhan/dqstream/issues/28))
-- [ ] HTTP çıkışı ve bildirimi: sonuçları ve alarmları ayrı bir container alabilsin ([#29](https://github.com/cetingokhan/dqstream/issues/29))
+- [x] HTTP çıkışı ve bildirimi: sonuçları ve alarmları ayrı bir container alabilsin ([#29](https://github.com/cetingokhan/dqstream/issues/29))
 - [x] Provider uyumluluk testleri ([#27](https://github.com/cetingokhan/dqstream/issues/27))
 - [x] Kullanımdan kaldırılmış `serde_yaml` yerine `yaml_serde` ([#25](https://github.com/cetingokhan/dqstream/issues/25))
-- [ ] Pipeline dosyasını `oneyaml` ile oku, YAML yolunda `unsafe` kod kalmasın ([#135](https://github.com/cetingokhan/dqstream/issues/135))
-- [ ] Ayarlanabilir bellek bütçesi ve CI'da bellek regresyon kontrolü ([#41](https://github.com/cetingokhan/dqstream/issues/41))
+- [x] Pipeline dosyasını `oneyaml` ile oku, YAML yolunda `unsafe` kod kalmasın ([#135](https://github.com/cetingokhan/dqstream/issues/135))
+- [x] Ayarlanabilir bellek bütçesi ve CI'da bellek regresyon kontrolü ([#41](https://github.com/cetingokhan/dqstream/issues/41))
 
 ### M3 - Kontroller ve drift
 - [x] Tekrar eden kayıt kontrolü (`duplicate_ratio`)

@@ -29,6 +29,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     env:
       ARCH: ${{ matrix.arch }}
     steps:
@@ -37,6 +38,10 @@ jobs:
         run: docker build --tag "dqstream:$ARCH" .
       - name: Try the image
         run: sh deploy/smoke-test.sh "dqstream:$ARCH"
+      # One architecture is enough: the chart is the same for both.
+      - name: Try the Helm chart
+        if: matrix.arch == 'amd64'
+        run: sh deploy/helm-test.sh "dqstream:$ARCH"
       - name: Pack the archive and the image
         run: |
           version=$(sed -n '/^\[workspace.package\]/,/^\[workspace.dependencies\]/s/^version = "\(.*\)"/\1/p' Cargo.toml)

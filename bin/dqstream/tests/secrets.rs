@@ -37,7 +37,7 @@ pipelines:
 
 /// Why the file is refused, when every variable holds [`VALUE`].
 fn refusal(yaml: &str) -> String {
-    let file: PipelinesFile = yaml_serde::from_str(yaml).expect("YAML");
+    let file: PipelinesFile = oneyaml::from_str(yaml).expect("YAML");
     Engine::builder()
         .provider(&StandardProvider)
         .provider(&KafkaProvider)

@@ -7,6 +7,21 @@ use crate::{BoxFuture, CheckResult, Error};
 
 /// Receives every result.
 pub trait Output: Send {
+    /// Files this writes to. The engine refuses to start two pipelines, or two parts of one,
+    /// that would write the same file. It compares resolved paths: it does not see hard links, and on
+    /// a file system that ignores case, not two spellings of a file that does not exist yet. Include files written on
+    /// the way, such as a temporary one that is renamed over the target. None by default.
+    fn writes(&self) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+
+    /// The most memory the output holds, in bytes, as far as its settings decide it, not
+    /// counting the results it is given and one copy of them as they are written. `None`, the
+    /// default, if it does not say. It is added up for the memory budget and enforces nothing.
+    fn memory_bound(&self) -> Option<usize> {
+        None
+    }
+
     /// Delivers the results. When it returns `Ok`, they are stored.
     ///
     /// # Arguments

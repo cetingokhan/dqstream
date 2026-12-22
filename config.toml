@@ -1,2 +1,5 @@
 # Path to the pipeline definitions file.
 pipelines_path = "pipelines.yaml"
+# Refuse to start if the pipelines can need more than this by estimate. Nothing is limited.
+# See docs/running.md.
+# memory_budget_mib = 256

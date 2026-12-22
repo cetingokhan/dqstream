@@ -29,7 +29,7 @@ Data and platform engineers whose messages are individually valid but drift over
 ### In v0.1
 - A provider SDK, so sources, checks and outputs can be added without changing the core; the notifier is in, telemetry joins when the engine uses it ([design](design/providers.md)); providers are compiled in, never loaded at run time ([rule](standards.md#extension-model))
 - Kafka provider: source and result output, JSON messages
-- Standard provider: built-in checks, file source and file output
+- Standard provider: built-in checks, file source, file output and HTTP output and notifier
 - TLS and SASL (PLAIN, SCRAM) for Kafka
 - A single DQStream instance per deployment
 - `json_root` field extraction
@@ -100,8 +100,8 @@ Measured on 2026-12-19, see [benchmarks](benchmarks.md).
 | Peak resident memory under 100 MB | Confirmed: 15 MiB on Linux at the reference load, 41 MiB while catching up |
 | Resident memory flat when window size grows 100 times | Confirmed: 16 MiB with windows of 1,000 records, 16 MiB with 1,000,000 |
 | Results published with the hardware used | Done |
-| A configurable memory budget | Not done; moved to M2 |
-| A memory regression check in CI | Not done; moved to M2 |
+| A configurable memory budget | Done in M2: an [estimate from the settings](running.md#memory-budget), not an enforced limit |
+| A memory regression check in CI | Done in M2: the [smoke run](development.md#the-smoke-benchmark-in-ci) and the [memory test](development.md#memory-held) |
 
 ## 8. Milestones
 
@@ -147,13 +147,16 @@ Measured on 2026-12-19, see [benchmarks](benchmarks.md).
 - [x] Refuse unknown top-level settings in the pipeline file ([#106](https://github.com/cetingokhan/dqstream/issues/106))
 - [x] File source: report a shortened input and sync the position file ([#107](https://github.com/cetingokhan/dqstream/issues/107))
 - [x] Kafka sink: shutdown and lost partitions between groups of a large batch, documented as a limit ([#109](https://github.com/cetingokhan/dqstream/issues/109))
+- [x] Report repeated commit failures in the health state ([#120](https://github.com/cetingokhan/dqstream/issues/120))
+- [x] Refuse two parts that write the same file ([#124](https://github.com/cetingokhan/dqstream/issues/124))
+- [x] Conformance kit: lost lanes, and the repeat read back from Kafka ([#131](https://github.com/cetingokhan/dqstream/issues/131))
 - [x] Settle the SDK before it is published: commit all partitions at once, and use or remove the notifier and telemetry extension points ([#103](https://github.com/cetingokhan/dqstream/issues/103), [#110](https://github.com/cetingokhan/dqstream/issues/110))
 - [x] Several outputs per pipeline, notifier interface ([#28](https://github.com/cetingokhan/dqstream/issues/28))
-- [ ] HTTP output and notifier, so a separate container can receive results and alerts ([#29](https://github.com/cetingokhan/dqstream/issues/29))
+- [x] HTTP output and notifier, so a separate container can receive results and alerts ([#29](https://github.com/cetingokhan/dqstream/issues/29))
 - [x] Provider conformance tests ([#27](https://github.com/cetingokhan/dqstream/issues/27))
 - [x] Replace the deprecated `serde_yaml` with `yaml_serde` ([#25](https://github.com/cetingokhan/dqstream/issues/25))
-- [ ] Read the pipeline file with `oneyaml`, so the YAML path has no `unsafe` code ([#135](https://github.com/cetingokhan/dqstream/issues/135))
-- [ ] A configurable memory budget, and a memory regression check in CI ([#41](https://github.com/cetingokhan/dqstream/issues/41))
+- [x] Read the pipeline file with `oneyaml`, so the YAML path has no `unsafe` code ([#135](https://github.com/cetingokhan/dqstream/issues/135))
+- [x] A configurable memory budget, and a memory regression check in CI ([#41](https://github.com/cetingokhan/dqstream/issues/41))
 
 ### M3 - Checks and drift
 - [x] Duplicate check (`duplicate_ratio`)

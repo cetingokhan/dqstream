@@ -223,7 +223,7 @@ fn folder(path: &Path) -> &Path {
 /// # Arguments
 ///
 /// * `path` - the file.
-fn temporary(path: &Path) -> OsString {
+pub(crate) fn temporary(path: &Path) -> OsString {
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".tmp");
     temporary

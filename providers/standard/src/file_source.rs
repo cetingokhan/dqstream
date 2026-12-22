@@ -74,6 +74,17 @@ impl FileSource {
     pub fn new(config: FileSourceConfig) -> Result<Self, Error> {
         let file = std::fs::File::open(&config.path)
             .map_err(|e| Error::Config(format!("cannot open '{}': {e}", config.path.display())))?;
+        // Saving the position would replace the input.
+        if let Some(position) = &config.position_file
+            && [position.clone(), temporary(position)]
+                .iter()
+                .any(|written| same_file(written, &config.path))
+        {
+            return Err(Error::Config(format!(
+                "position_file: it, or its temporary file, is the input '{}'",
+                config.path.display()
+            )));
+        }
         let resume_at = match &config.position_file {
             Some(path) => committed_lines(path)?,
             None => 0,
@@ -232,6 +243,19 @@ fn temporary(path: &Path) -> PathBuf {
     temporary.into()
 }
 
+/// Whether both paths name one existing file, however they are spelled.
+///
+/// # Arguments
+///
+/// * `first` - a path.
+/// * `second` - another.
+fn same_file(first: &Path, second: &Path) -> bool {
+    matches!(
+        (first.canonicalize(), second.canonicalize()),
+        (Ok(first), Ok(second)) if first == second
+    )
+}
+
 /// The folder that a file is in.
 ///
 /// # Arguments
@@ -280,8 +304,20 @@ fn committed_lines(path: &PathBuf) -> Result<u128, Error> {
 }
 
 impl Source for FileSource {
+    fn writes(&self) -> Vec<PathBuf> {
+        self.position_file
+            .iter()
+            .flat_map(|path| [path.clone(), temporary(path)])
+            .collect()
+    }
+
     fn stream(&self) -> &str {
         &self.stream
+    }
+
+    fn memory_bound(&self, _lanes: usize) -> Option<usize> {
+        // The read buffer. A line that does not fit in it is a record, which is not counted.
+        Some(READ_BLOCK)
     }
 
     fn poll<'a>(

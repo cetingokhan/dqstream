@@ -54,6 +54,7 @@ Changing this rule needs an issue and the agreement of the maintainers first.
 | Tests wait for a condition with a deadline, never a fixed sleep | review |
 | A check has an allocation test: nothing is allocated for each record, or the test lists the exception with its measure and reason | the test: CI (`test`); that a new check has one: review |
 | Claims about speed or memory come with a benchmark | review |
+| A built-in check and the processor hold no more memory than the [memory budget](running.md#memory-budget) counts | CI (`test`) |
 | The `smoke` benchmark has right results, and `dqstream` stays under the memory limit set in [ci.yml](../.github/workflows/ci.yml) | CI (`bench`, in the integration job) |
 
 ## Documentation
