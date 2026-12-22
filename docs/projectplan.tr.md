@@ -152,7 +152,7 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 - [x] Uyumluluk kiti: kaybedilen partition’lar ve Kafka’dan tekrarın geri okunması ([#131](https://github.com/cetingokhan/dqstream/issues/131))
 - [x] SDK yayınlanmadan önce oturtulsun: tüm partition'lar tek seferde commit edilsin, bildirim ve telemetri uzantı noktaları kullanılsın ya da kaldırılsın ([#103](https://github.com/cetingokhan/dqstream/issues/103), [#110](https://github.com/cetingokhan/dqstream/issues/110))
 - [x] Pipeline başına birden fazla çıkış, bildirim arayüzü ([#28](https://github.com/cetingokhan/dqstream/issues/28))
-- [ ] HTTP çıkışı ve bildirimi: sonuçları ve alarmları ayrı bir container alabilsin ([#29](https://github.com/cetingokhan/dqstream/issues/29))
+- [x] HTTP çıkışı ve bildirimi: sonuçları ve alarmları ayrı bir container alabilsin ([#29](https://github.com/cetingokhan/dqstream/issues/29))
 - [x] Provider uyumluluk testleri ([#27](https://github.com/cetingokhan/dqstream/issues/27))
 - [x] Kullanımdan kaldırılmış `serde_yaml` yerine `yaml_serde` ([#25](https://github.com/cetingokhan/dqstream/issues/25))
 - [x] Pipeline dosyasını `oneyaml` ile oku, YAML yolunda `unsafe` kod kalmasın ([#135](https://github.com/cetingokhan/dqstream/issues/135))

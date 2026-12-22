@@ -5,7 +5,7 @@ A memory-efficient **data quality and drift monitor for data streams**, written 
 > **Status: early development.** Five checks work on JSON fields, per lane window:
 > `null_ratio`, `duplicate_ratio`, `text_pattern`, `numeric_statistics`, and `psi_drift`, which
 > compares a numeric field with a baseline. Records are read from
-> Kafka or from files, and results are written to Kafka or to files. The
+> Kafka or from files, and results are written to Kafka, to files or over HTTP. The
 > [plan](docs/projectplan.en.md) ([Türkçe](docs/projectplan.tr.md)) describes where it is going.
 
 [Website](https://cetingokhan.github.io/dqstream/) ·
@@ -27,7 +27,7 @@ first one, and a provider like any other.
 | Provider | Offers | State |
 |---|---|---|
 | [`kafka`](providers/kafka/docs/index.md) | Source and output for Kafka topics | Works |
-| [`standard`](providers/standard/docs/index.md) | The built-in checks, a file source and a file output (newline delimited JSON) | Works |
+| [`standard`](providers/standard/docs/index.md) | The built-in checks, a file source and a file output (newline delimited JSON), an HTTP output and notifier | Works |
 | Apache Iggy | Source and output | Planned, after v0.1 |
 | Other stream systems, such as Redis Streams or Pub/Sub | Source and output | Open: one provider crate each |
 
@@ -43,6 +43,7 @@ and the [conformance tests](sdk/src/conformance.rs) every source and output must
 | Several pipelines, each with its own source and one or more outputs | Works |
 | Kafka source and result topic | Works |
 | File source and output (newline delimited JSON), without any external system | Works |
+| [Results](providers/standard/docs/index.md#output-http) and [alerts](providers/standard/docs/index.md#notifier-http) over HTTP, to a program of your own | Works |
 | `json_root` field extraction, without building a document tree | Works |
 | `null_ratio` check over count, time and idle windows per partition | Works |
 | [`duplicate_ratio` check](providers/standard/docs/index.md#check-duplicate_ratio): repeated values within one window, in bounded memory | Works |
@@ -64,7 +65,7 @@ and the [conformance tests](sdk/src/conformance.rs) every source and output must
 ### Prerequisites
 
 - Stable Rust (`rustup`)
-- CMake and a C compiler (the Kafka provider builds `librdkafka` from source)
+- CMake, a C and C++ compiler, Perl and Make, which build `librdkafka` and OpenSSL from source
 - Docker with Docker Compose
 
 ### Run the Kafka example
@@ -186,6 +187,22 @@ outputs of different providers can be mixed, such as a Kafka source with a file 
 A line counts once it ends with a newline, and the file is followed as it grows. A last result
 that a crash left half written is removed at the next start.
 
+### Results and alerts over HTTP
+
+The `http` sink posts results, and the `http` notifier alerts, to a program of your own in any
+language:
+
+```yaml
+    sinks:
+      - { kind: http, url: "http://localhost:8000/results" }
+    notifiers:
+      - { kind: http, url: "http://localhost:8000/alerts" }
+```
+
+A required sink holds the positions back until the program answers with a success. The
+[provider page](providers/standard/docs/index.md#output-http) says what every answer means and has
+an example receiver.
+
 ### Test publisher
 
 The `kafka-publisher` service is configured in `docker-compose.yml`.
@@ -204,7 +221,7 @@ The `kafka-publisher` service is configured in `docker-compose.yml`.
 |---|---|
 | `sdk` | The interfaces providers implement, and the result type |
 | `providers/kafka` | The Kafka provider |
-| `providers/standard` | The built-in checks, file source and file output |
+| `providers/standard` | The built-in checks, file source and file output, HTTP output and notifier |
 | `core/processor` | Windows and field extraction, without broker or async code |
 | `core/server` | The engine |
 | `bin/dqstream` | The `dqstream` binary: engine and official providers |

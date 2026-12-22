@@ -1,8 +1,8 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
-//! The standard provider: the built-in checks, and a file source and output that need no
-//! external system.
+//! The standard provider: the built-in checks, a file source and output that need no external
+//! system, and an HTTP output and notifier for any program that answers HTTP.
 
 pub mod baseline;
 #[cfg(test)]
@@ -10,6 +10,9 @@ mod conformance;
 mod duplicate_ratio;
 mod file_output;
 mod file_source;
+mod http;
+#[cfg(test)]
+mod http_server;
 mod null_ratio;
 mod numeric_statistics;
 mod psi_drift;
@@ -23,12 +26,13 @@ use crate::baseline::Baselines;
 pub use duplicate_ratio::{DuplicateRatio, DuplicateRatioSettings};
 pub use file_output::{FileOutput, FileOutputConfig};
 pub use file_source::{FileSource, FileSourceConfig};
+pub use http::{Hidden, HttpConfig, HttpNotifier, HttpOutput};
 pub use null_ratio::{NullRatio, NullRatioSettings};
 pub use numeric_statistics::{NumericStatistics, NumericStatisticsSettings};
 pub use psi_drift::{PsiDrift, PsiDriftSettings};
 pub use text_pattern::{TextPattern, TextPatternSettings};
 
-/// Offers the built-in checks and the `file` source and output.
+/// Offers the built-in checks, the `file` source and output, and the `http` output and notifier.
 ///
 /// Baseline files are read once per registry, so every lane of a `psi_drift` check shares one copy.
 #[derive(Debug, Clone, Copy)]
@@ -45,6 +49,12 @@ impl Provider for StandardProvider {
         })?;
         registry.add_output("file", |settings| {
             Ok(Box::new(FileOutput::new(settings.parse()?)?))
+        })?;
+        registry.add_output("http", |settings| {
+            Ok(Box::new(HttpOutput::new(&settings.parse()?)?))
+        })?;
+        registry.add_notifier("http", |settings| {
+            Ok(Box::new(HttpNotifier::new(&settings.parse()?)?))
         })?;
         registry.add_check("null_ratio", |settings| {
             Ok(Box::new(NullRatio::new(&settings.parse()?)?))
