@@ -93,7 +93,8 @@ then loses what it queued loses results. The body of the answer is not looked at
   limit. A `Retry-After` header is not read.
 - A request that the receiver refuses would be refused again, which is why `400`, `413` or `422`
   stop the pipeline instead of being tried for ever. A receiver that wants to be asked again
-  answers `503`; one that sees a result it already has answers `2xx`.
+  answers `503`. One that sees a result it already has answers `2xx`: a `409 Conflict` is a
+  permanent error and stops the pipeline.
 - Redirects are not followed, since a redirect could send the headers, and the results, somewhere
   else. Set `url` to the final address.
 - When some requests of a large batch were accepted and a later one fails, all of them are sent
