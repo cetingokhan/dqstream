@@ -65,6 +65,35 @@ this differs from what may be expected, or from the builds before oneyaml:
 - A tag (`!name`) is refused on a key, and on a map or list whose shape is fixed, such as
   `source` or `processing`.
 
+```yaml ignore
+# Refused, and what to write instead
+group_id: 007         # read as the number 7, where text is expected
+group_id: "007"       # text, with its zeros
+
+source: !local        # a tag on a map of a fixed shape
+  kind: file
+source:
+  kind: file
+
+!my_key kind: file    # a tag on a key
+kind: file
+```
+
+Each pair shows the refused line or lines first. In a whole file, quoting looks like this:
+
+```yaml
+version: 1
+pipelines:
+  - name: 007                   # name is text already: kept as written
+    source: { kind: kafka, connection: "localhost:9092", topic: orders, group_id: "007" }   # quoted
+    sinks: [{ kind: file, path: results.ndjson }]
+    processing: { window_size: 1000 }
+    targets:
+      - field: amount
+        extract: { mode: json_root, rule: "$.amount" }
+        checks: [{ kind: null_ratio, config: { max_null_ratio: 0.05 } }]
+```
+
 When the file cannot be read, the message says what is wrong, at which line and column, and,
 where it is known, the path, such as `pipelines[0].processing.window_size`. It repeats names of
 keys, and not the values, which may be secrets.
