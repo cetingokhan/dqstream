@@ -129,7 +129,7 @@ The estimate adds up:
 | Kafka sink | 4 MiB of messages on their way |
 | `http` sink or notifier | 2 MiB for its connection and certificates, an allowance that was not measured |
 | `duplicate_ratio` | For each partition and configured check, the set of hashes of at most `max_distinct_values` or `window_size` values, whichever is less: about 1.7 MiB for 100,000 |
-| `text_pattern` | For each partition and configured check, 4 MiB: what a compiled pattern and its cache may grow to. A simple pattern takes far less |
+| `text_pattern` | For each partition and configured check, 4 MiB, an allowance from the limits set on the pattern's program and cache. A simple pattern takes far less; a very large one may take more |
 | `psi_drift`, `null_ratio`, `numeric_statistics` | Under 40 KiB for each partition and check |
 | [Listed records](#records-that-break-a-rule) | `violations.max_records` of them, or `window_size` if less, for each partition and check |
 | [Alert counters](#alerts-after-several-failing-windows) | As many windows as they can remember, and the copy that is saved |
@@ -156,6 +156,7 @@ everything:
   escaped string while it is read.
 - Windows that `window_duration` closes before they are full, which can give more results in one
   batch than counted.
+- The copy of the results that a sink with `publish` other than `all` takes from a batch.
 - Baseline files, and what the memory allocator keeps or rounds up.
 - A provider's source, check or sink that does not say what it holds. DQStream names each in a
   warning.

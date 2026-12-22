@@ -54,6 +54,13 @@ Positions of different lanes cannot be compared with each other.
 | State file | Where a pipeline keeps what has to survive a restart, such as [how many windows in a row have failed](running.md#the-state-file) |
 | At-least-once | After a crash or restart a result can be written again, but none is left out |
 
+## Memory
+
+| Term | Meaning |
+|---|---|
+| Memory budget | A figure set with `memory_budget_mib`, which the estimate of the settings is compared with before the start. It [limits nothing](running.md#memory-budget) while DQStream runs |
+| Memory bound | What a check, source, output or notifier says it holds at most; the estimate adds these up |
+
 ## Extending
 
 | Term | Meaning |

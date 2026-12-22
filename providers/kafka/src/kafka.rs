@@ -43,7 +43,7 @@ const PREFETCH_KIB: usize = 16 * 1024;
 const FETCH_BYTES_PER_PARTITION: usize = 1024 * 1024;
 
 /// Allowance for what the client itself keeps for each partition it reads. Not derived but taken
-/// from backlogs of 24 partitions, whose peaks of 64 and 69 MiB were above an estimate without
+/// from a backlog of 24 partitions, whose peak of 64 MiB was above an estimate of 62 MiB without
 /// it, see `docs/decisions.md`.
 const CLIENT_BYTES_PER_PARTITION: usize = 512 * 1024;
 

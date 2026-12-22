@@ -82,12 +82,12 @@ impl Pipeline<'_> {
     /// * `lanes` - how many partitions it reads.
     fn needs(&self, lanes: usize) -> Needs {
         let optional = self.extras.iter().filter_map(|extra| held(&extra.receiver));
-        let sinks: usize = self
+        let sinks = self
             .outputs
             .iter()
             .filter_map(|(_, output)| output.memory_bound())
             .chain(optional)
-            .sum();
+            .fold(0_usize, usize::saturating_add);
         // The batch and the copy a sink writes it into; and for each queue, the batches it
         // holds and the one being delivered. Queues share batches, but may lag apart.
         let batches = 2 + (QUEUE as u64 + 1) * self.extras.len() as u64;
@@ -186,7 +186,8 @@ pub(crate) fn check(budget_mib: NonZeroU64, pipelines: &[Pipeline<'_>]) -> Resul
         )));
     }
 
-    // The estimate only grows with the partitions: the most that fit is found by halving.
+    // The estimate grows with the partitions, so the most that fit is found by halving. Alert
+    // counters sharing their total can make it dip a little, and the figure be off by a few.
     let (mut fits, mut too_many) = (1, MOST_LANES + 1);
     while too_many - fits > 1 {
         let middle = fits + (too_many - fits) / 2;
@@ -222,8 +223,8 @@ mod tests {
 
     use dqstream_processor::{CheckSpec, Processor, TargetSpec, ViolationSettings, WindowLimits};
     use dqstream_sdk::{
-        BoxFuture, Check, Error, Observation, Outcome, RecordHandler, RecordVerdict, Severity,
-        Source, Status,
+        BoxFuture, Check, CheckResult, Error, Observation, Outcome, Output, RecordHandler,
+        RecordVerdict, Severity, Source, Status,
     };
 
     use super::{MIB, Pipeline, check, total};
@@ -273,8 +274,21 @@ mod tests {
         }
     }
 
-    #[test]
-    fn says_how_many_partitions_fit_and_refuses_when_none_does() {
+    /// A sink that says it holds more than any machine has.
+    struct Endless;
+
+    impl Output for Endless {
+        fn memory_bound(&self) -> Option<usize> {
+            Some(usize::MAX)
+        }
+
+        fn publish<'a>(&'a mut self, _: &'a [CheckResult]) -> BoxFuture<'a, Result<(), Error>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    /// A processor of one [`Heavy`] check.
+    fn heavy() -> Processor {
         let spec = CheckSpec {
             name: "heavy".into(),
             kind: "heavy".into(),
@@ -291,8 +305,31 @@ mod tests {
             records: Some(10_000),
             ..WindowLimits::default()
         };
-        let processor =
-            Processor::new("budget", "orders", limits, vec![target]).expect("a configuration");
+        Processor::new("budget", "orders", limits, vec![target]).expect("a configuration")
+    }
+
+    #[test]
+    fn bounds_too_large_to_add_up_are_refused() {
+        let outputs: Vec<(String, Box<dyn Output>)> = vec![
+            ("sink 1".into(), Box::new(Endless)),
+            ("sink 2".into(), Box::new(Endless)),
+        ];
+        let processor = heavy();
+        let pipelines = [Pipeline {
+            name: "budget",
+            source: &Silent,
+            outputs: &outputs,
+            extras: &[],
+            footprint: processor.footprint(10_000).expect("the check builds"),
+        }];
+
+        assert!(total(&pipelines, 1) >= usize::MAX as u64);
+        assert!(check(NonZeroU64::new(1024).expect("not zero"), &pipelines).is_err());
+    }
+
+    #[test]
+    fn says_how_many_partitions_fit_and_refuses_when_none_does() {
+        let processor = heavy();
         let pipelines = [Pipeline {
             name: "budget",
             source: &Silent,

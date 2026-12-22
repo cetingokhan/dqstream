@@ -213,6 +213,54 @@ fn small_windows_stay_within_the_estimate(registry: &'static Registry) {
     );
 }
 
+/// The results with the most in their details: a drift check and every numeric limit broken.
+fn large_results_stay_within_the_estimate(registry: &'static Registry, baseline: &Path) {
+    let drift = json!({ "baseline": baseline, "baseline_field": "amount", "max_psi": 1e-9 });
+    let limits = json!({
+        "minimum_lower": 1e9, "maximum_upper": -1.0, "mean_upper": -1.0
+    });
+    let targets = ["amount", "note", "id"]
+        .iter()
+        .map(|field| TargetSpec {
+            field: (*field).into(),
+            path: "$.amount".into(),
+            checks: [
+                ("psi_drift", drift.clone()),
+                ("numeric_statistics", limits.clone()),
+            ]
+            .into_iter()
+            .map(|(kind, settings)| CheckSpec {
+                name: kind.into(),
+                kind: kind.into(),
+                violations: ViolationSettings::default(),
+                alert_after: std::num::NonZeroU32::new(1),
+                build: Box::new(move || {
+                    registry.create_check(kind, &Settings::new(settings.clone()))
+                }),
+            })
+            .collect(),
+        })
+        .collect();
+    let window = WindowLimits {
+        records: Some(1),
+        ..WindowLimits::default()
+    };
+    let mut processor = Processor::new("memory", "orders", window, targets).expect("valid");
+    let footprint = processor.footprint(1000).expect("the checks build");
+    let payloads: Vec<String> = (0..1000).map(payload).collect();
+
+    let region = Region::new(GLOBAL);
+    feed(&mut processor, 0, 0, &payloads);
+    let closed = processor.take_closed();
+
+    assert_eq!(closed.len(), 1000);
+    assert_within(
+        "results with details",
+        held(&region),
+        footprint.open_windows(1) + footprint.results(1),
+    );
+}
+
 /// Alert counters that only grow, as when nothing can be committed, and the copy that is saved.
 fn alert_counters_stay_within_the_estimate(registry: &'static Registry) {
     let payloads: Vec<String> = (0..1000).map(payload).collect();
@@ -250,6 +298,7 @@ fn memory_held_stays_within_what_the_budget_counts() {
     checks_hold_no_more_than_they_say(registry, &baseline);
     open_windows_and_results_stay_within_the_estimate(registry);
     small_windows_stay_within_the_estimate(registry);
+    large_results_stay_within_the_estimate(registry, &baseline);
     alert_counters_stay_within_the_estimate(registry);
 
     fs::remove_dir_all(&directory).expect("the folder is removed");
