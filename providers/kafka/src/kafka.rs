@@ -42,6 +42,11 @@ const PREFETCH_KIB: usize = 16 * 1024;
 /// `max.partition.fetch.bytes`, which is not set here.
 const FETCH_BYTES_PER_PARTITION: usize = 1024 * 1024;
 
+/// Allowance for what the client itself keeps for each partition it reads. Not derived but taken
+/// from backlogs of 24 partitions, whose peaks of 64 and 69 MiB were above an estimate without
+/// it, see `docs/decisions.md`.
+const CLIENT_BYTES_PER_PARTITION: usize = 512 * 1024;
+
 /// How long `librdkafka` waits before reading ahead again once that limit is reached. With its
 /// default of a second, a small limit would starve the engine.
 const PREFETCH_BACKOFF_MS: &str = "10";
@@ -510,7 +515,8 @@ impl Source for KafkaSource {
 
     fn memory_bound(&self, lanes: usize) -> Option<usize> {
         // A fetch lands on top of what was read ahead already.
-        Some((PREFETCH_KIB * 1024).saturating_add(lanes.saturating_mul(FETCH_BYTES_PER_PARTITION)))
+        let partition = FETCH_BYTES_PER_PARTITION + CLIENT_BYTES_PER_PARTITION;
+        Some((PREFETCH_KIB * 1024).saturating_add(lanes.saturating_mul(partition)))
     }
 
     fn poll<'a>(

@@ -34,8 +34,13 @@ How and when to add an entry is in the [project standards](standards.md#comparis
   warned about; (c) a shared counter that checks reserve from while running, degrading results
   when it is used up.
 - **Metrics:** what can be promised, what a provider has to do, and the change to results.
-- **Benchmark:** none. The sum is compared with the bytes held by the built-in checks and the
-  processor in `bin/dqstream/tests/memory.rs`, not with the memory of a whole process.
+- **Benchmark:** the bytes held by the built-in checks and the processor are compared with their
+  bounds in `bin/dqstream/tests/memory.rs`. For the whole process: the `catch-up` scenario of
+  `dqstream_bench`, release build in Docker on an Apple M2 Pro, windows of 1,000, one run each, with
+  its 3 partitions and, changed for the run, 24. Peaks and estimates: 43 and about 67 MiB (3
+  partitions, `--checks all`), 54 and about 272 MiB (24, the same), 64 and about 74 MiB (24,
+  `null_ratio`). Without the allowance of 0.5 MiB for each partition of the Kafka source, the
+  last estimate was 62 MiB, below the peak.
 - **Result:** (c) is the only one that limits anything, but every provider would have to reserve,
   and a check that is refused memory would give another verdict for the same records. (b) lets a
   process start that the user said must not need that much. (a) and (b) need one optional method

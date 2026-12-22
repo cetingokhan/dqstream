@@ -124,7 +124,7 @@ The estimate adds up:
 | Part | What is counted |
 |---|---|
 | The program | 16 MiB, once. An allowance, rounded up from the [measured](benchmarks.md) 12 to 19 MiB of one pipeline at a steady load |
-| Kafka source | 16 MiB of read-ahead, and 1 MiB of one fetch for each partition, for each pipeline |
+| Kafka source | 16 MiB of read-ahead for each pipeline; for each partition 1 MiB of one fetch and 0.5 MiB of what the client keeps, an allowance from the measurement below |
 | File source | Its read buffer of 256 KiB |
 | Kafka sink | 4 MiB of messages on their way |
 | `duplicate_ratio` | For each partition and configured check, the set of hashes of at most `max_distinct_values` or `window_size` values, whichever is less: about 1.7 MiB for 100,000 |
@@ -137,13 +137,20 @@ The estimate adds up:
 Small windows cost the most in results: with `window_size: 1`, one batch gives 10,000 results for
 each check.
 
-It takes every part at its worst at the same time, so a process usually holds much less. It does
-not cover everything:
+It takes every part at its worst at the same time, so a process usually holds less, with
+`text_pattern` far less. In backlogs [measured](decisions.md) with a release build, one run each:
 
-- What the Kafka clients take beyond the read-ahead, the fetches and the queued messages: their
-  bookkeeping for each message, partition and broker. A run that worked off a backlog of 24
-  partitions [peaked at 69 MiB](decisions.md), above the 60 MiB that the program, the source and
-  the sink are counted with.
+| Load | Peak of the process | Estimate |
+|---|---|---|
+| 3 partitions, `null_ratio`, `duplicate_ratio`, `text_pattern` and `numeric_statistics` | 43 MiB | about 67 MiB |
+| 24 partitions, the same checks | 54 MiB | about 272 MiB |
+| 24 partitions, `null_ratio` | 64 MiB | about 74 MiB |
+
+A budget can therefore refuse settings that would run in less. The estimate does not cover
+everything:
+
+- What the Kafka clients take beyond the read-ahead, the fetches, the queued messages and the
+  allowance for each partition: their bookkeeping for each message and broker.
 - Records larger than usual: a fetch of one larger than 1 MiB, a line of a file, the text of an
   escaped string while it is read.
 - Windows that `window_duration` closes before they are full, which can give more results in one
