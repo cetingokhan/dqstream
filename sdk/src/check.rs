@@ -171,6 +171,18 @@ pub trait RecordCheck: Send {
     /// * `observation` - the position of one record and its configured fields.
     fn observe(&mut self, observation: RecordObservation<'_>) -> RecordVerdict;
 
+    /// Adds a record that could not be read, for example because it is not valid JSON, and says
+    /// whether that breaks the rule. By default it does not. [`RecordCheck::observe`] is not
+    /// called for such a record.
+    ///
+    /// # Arguments
+    ///
+    /// * `position` - position of the record within its lane.
+    fn unreadable(&mut self, position: u128) -> RecordVerdict {
+        let _ = position;
+        RecordVerdict::Pass
+    }
+
     /// Returns the verdict for the window and starts the next one.
     fn finish(&mut self) -> Outcome;
 

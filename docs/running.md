@@ -183,8 +183,8 @@ targets:
 | Key | Meaning |
 |---|---|
 | `record` | A name of your choice, which results report as `target`. No field or other record of the pipeline has the same one |
-| `fields` | 1 to 16 fields, each with the name that the checks know it by and the rule that finds it. A name has letters, digits and underscores, does not start with a digit and is at most 100 characters long |
-| `checks` | As for a field, but of the kinds that look at several fields. Of the built-in ones that is [`rule`](../providers/standard/docs/index.md#record-check-rule) |
+| `fields` | Up to 16 fields, each with the name that the checks know it by and the rule that finds it. A name has letters, digits and underscores, does not start with a digit and is at most 100 characters long |
+| `checks` | As for a field, but of the kinds that look at several fields. Of the built-in ones these are [`rule`](../providers/standard/docs/index.md#record-check-rule) and [`unreadable_ratio`](../providers/standard/docs/index.md#record-check-unreadable_ratio), which needs no `fields` |
 
 `name`, `violations.max_records` and `alert_after` work as they do for a field. A field can be in
 several targets; each record is still read once.

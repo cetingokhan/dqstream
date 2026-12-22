@@ -129,7 +129,10 @@ fn says_what_is_wrong_with_a_record() {
     let rule = "{ kind: rule, config: { expect: amount > 0, max_violation_ratio: 0 } }";
     let one = "        fields: { amount: @ }\n";
     for (target, expected) in [
-        (record("", rule), "target 'order' needs either"),
+        (
+            record("", rule),
+            "'amount' is not a field of the record. Its fields: []",
+        ),
         (
             record("        extract: @\n", rule),
             "target 'order' needs either",
@@ -138,7 +141,6 @@ fn says_what_is_wrong_with_a_record() {
             record("        field: amount\n        extract: @\n", rule),
             "target 'amount' needs either",
         ),
-        (record("        fields: {}\n", rule), "1 to 16 fields"),
         (
             record(
                 "        fields: { amount: { mode: regex, rule: x } }\n",

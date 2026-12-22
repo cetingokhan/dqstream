@@ -57,7 +57,9 @@ of the window, and name them if the pipeline file
 | `violations.records[].truncated` | `true` when `value` is the beginning of a longer string; absent otherwise |
 
 `violations` is absent when the check reported no record: none broke its rule, or the check does
-not judge single records. Records counted in `records.malformed` are not judged.
+not judge single records. Records counted in `records.malformed` are not judged,
+except by [`unreadable_ratio`](../providers/standard/docs/index.md#record-check-unreadable_ratio),
+whose rule they break.
 
 `value` is a JSON string, number, boolean or `null`. It is absent, also when values are asked for,
 if the record had no such field or held an object or an array. A string is cut to at most 128

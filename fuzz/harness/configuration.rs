@@ -17,7 +17,7 @@ use std::{fs, process, thread};
 
 use dqstream_provider_standard::{
     DuplicateRatio, FileOutputConfig, FileSourceConfig, HttpConfig, NullRatio, NullRatioSettings,
-    NumericStatistics, PsiDriftSettings, Rule, TextPattern,
+    NumericStatistics, PsiDriftSettings, Rule, TextPattern, UnreadableRatio,
 };
 use dqstream_sdk::{
     BoxFuture, CheckResult, Error, Notifier, Output, Provider, RecordHandler, Registry, Source,
@@ -106,6 +106,9 @@ impl Provider for Offline {
         })?;
         registry.add_record_check("rule", |settings, fields| {
             Ok(Box::new(Rule::new(&settings.parse()?, fields)?))
+        })?;
+        registry.add_record_check("unreadable_ratio", |settings, _| {
+            Ok(Box::new(UnreadableRatio::new(&settings.parse()?)?))
         })
     }
 }

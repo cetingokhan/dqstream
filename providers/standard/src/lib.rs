@@ -21,6 +21,7 @@ mod rule;
 #[cfg(test)]
 mod test_dir;
 mod text_pattern;
+mod unreadable_ratio;
 
 use dqstream_sdk::{Error, Provider, Registry};
 
@@ -34,6 +35,7 @@ pub use numeric_statistics::{NumericStatistics, NumericStatisticsSettings};
 pub use psi_drift::{PsiDrift, PsiDriftSettings};
 pub use rule::{Rule, RuleSettings};
 pub use text_pattern::{TextPattern, TextPatternSettings};
+pub use unreadable_ratio::{UnreadableRatio, UnreadableRatioSettings};
 
 /// Offers the built-in checks, the `file` source and output, and the `http` output and notifier.
 ///
@@ -77,6 +79,9 @@ impl Provider for StandardProvider {
         })?;
         registry.add_record_check("rule", |settings, fields| {
             Ok(Box::new(Rule::new(&settings.parse()?, fields)?))
+        })?;
+        registry.add_record_check("unreadable_ratio", |settings, _| {
+            Ok(Box::new(UnreadableRatio::new(&settings.parse()?)?))
         })
     }
 }
