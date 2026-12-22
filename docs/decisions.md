@@ -24,6 +24,30 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Lane lookup per record: `BTreeMap` entry vs last-lane cache over a sorted vector
+
+- **Date and version:** 2026-12-22, `0.1.0-rc.1` at commit `e94a951`
+- **Goal:** Kafka hands over the records of one partition in a row, so see whether remembering the
+  last lane saves enough of the `BTreeMap` lookup that every record makes in `Processor::add`.
+- **Options:** (a) `BTreeMap<u32, Lane>` and one `entry` call per record (current); (b) the lanes in
+  a vector sorted by lane number, with the position of the last lane remembered and compared with
+  the lane of the record before it is used.
+- **Metrics:** ns per record, behavior of windows, idle order and revocation, and the code to keep.
+- **Benchmark:** `dqstream_bench core`, release build, two runs of each option in turn; and a
+  throwaway ignored test (3,000,000 records of `{"a":1}` with `null_ratio`, windows of 1,000, median
+  of 11, four runs of each option in turn). Apple M2 Pro, macOS host, load average 5 to 8. Option (b)
+  was not committed.
+- **Result:** With 500 records of a lane in a row, (b) was 0.7 ns faster with 3 lanes, 2.0 ns with 12
+  and 5.5 ns with 256, on a minimal record of 29 to 35 ns; with the lane changing on every record the
+  difference was between -0.8 and +0.2 ns. In `core` the reference record got 5.5 ns (`null_ratio`)
+  and 3.5 ns (all checks) faster, dense numeric records 51 and 58 ns (3%) slower in both runs,
+  escaped strings with `null_ratio` 28 ns slower, and the other figures moved by less than 1%. The
+  `core` differences are larger than a lane lookup can cost, so the layout of the compiled code is
+  the likely cause, which was not checked. Windows, idle order and revocation behaved as before: the
+  tests of the processor, the standard provider and the server passed, the allocation test included.
+- **Chosen:** (a), because with 3 to 12 lanes the gain is 2 ns or less, under 1% of the cheapest
+  `core` record, and (b) needs a map of our own of about 130 lines.
+
 ### Sink `publish`: `failed` only vs a second `problems` value
 
 - **Date and version:** 2026-12-21, `0.1.0-rc.1` at commit `b042eab` (issue [#165](https://github.com/cetingokhan/dqstream/issues/165))
