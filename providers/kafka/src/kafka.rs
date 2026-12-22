@@ -6,9 +6,15 @@
 //! Reads messages from Kafka with `rdkafka::StreamConsumer` and lends them to the engine
 //! without copying.
 
-use std::{future::Future, sync::Arc, time::Duration};
+use std::{
+    future::Future,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 
-use dqstream_sdk::{BoxFuture, Error, Provider, Record, RecordHandler, Registry, Source};
+use dqstream_sdk::{
+    BoxFuture, Error, Flow, Headers, Provider, Record, RecordHandler, Registry, Source,
+};
 
 use crate::{
     KafkaOutput, Security,
@@ -19,7 +25,7 @@ use crate::{
 use rdkafka::{
     ClientConfig, Message, Offset, TopicPartitionList,
     consumer::{CommitMode, Consumer, StreamConsumer},
-    message::BorrowedMessage,
+    message::{BorrowedMessage, Headers as _, OwnedMessage},
 };
 use serde::Deserialize;
 use tracing::{info, warn};
@@ -90,6 +96,23 @@ pub struct KafkaSource {
     paused: bool,
     /// Whether the brokers have said that they do not know the topic.
     absence: Absence,
+    /// The message the handler did not take, copied out of the buffer of `librdkafka`, to be
+    /// handed over first by the next poll.
+    kept: Mutex<Option<OwnedMessage>>,
+}
+
+/// The headers of a message, which `librdkafka` parses when the first one is asked for.
+struct MessageHeaders<'a, M>(&'a M);
+
+impl<M: Message> Headers for MessageHeaders<'_, M> {
+    fn last(&self, name: &str) -> Option<&[u8]> {
+        let headers = self.0.headers()?;
+        (0..headers.count())
+            .rev()
+            .map(|at| headers.get(at))
+            .find(|header| header.key == name)
+            .and_then(|header| header.value)
+    }
 }
 
 impl std::fmt::Debug for KafkaSource {
@@ -158,6 +181,7 @@ impl KafkaSource {
             subscribed: false,
             paused: false,
             absence: Absence::default(),
+            kept: Mutex::new(None),
         })
     }
 
@@ -218,6 +242,12 @@ impl KafkaSource {
             return;
         }
         info!(topic = %self.topic, partitions = ?revoked, "Partitions taken away");
+        // Whoever has the partition now reads the message again, and so does this consumer if
+        // it comes back.
+        self.kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take_if(|message| revoked.contains(&message.partition()));
         // A pause outlives the assignment: a partition that was paused by standing by and comes
         // back later would never be read again.
         let mut paused = TopicPartitionList::new();
@@ -297,8 +327,12 @@ impl KafkaSource {
     ///
     /// * `received` - what the consumer returned: a message or an error.
     /// * `handler` - gets the record.
-    /// * `count` - records handed over so far; counts the one handed over now.
+    /// * `count` - records taken so far; counts the one handed over now, if it is taken.
     /// * `failure` - the first transient error of this poll.
+    ///
+    /// # Returns
+    ///
+    /// Whether the poll goes on. An error does not end it.
     ///
     /// # Errors
     ///
@@ -309,15 +343,16 @@ impl KafkaSource {
         handler: &mut dyn RecordHandler,
         count: &mut usize,
         failure: &mut Option<Error>,
-    ) -> Result<(), Error> {
+    ) -> Result<Flow, Error> {
         match self.hand_over(received, handler) {
-            Ok(()) => *count += 1,
+            Ok(Flow::Continue) => *count += 1,
+            Ok(Flow::Stop) => return Ok(Flow::Stop),
             Err(e @ Error::Transient(_)) => {
                 failure.get_or_insert(e);
             }
             Err(e) => return Err(e),
         }
-        Ok(())
+        Ok(Flow::Continue)
     }
 
     /// Skips the errors that are queued already, so that one burst of them costs one wait. A
@@ -349,7 +384,8 @@ impl KafkaSource {
         }
     }
 
-    /// Lends one message to the handler; the payload stays in the buffer of `librdkafka`.
+    /// Lends one message to the handler; the payload stays in the buffer of `librdkafka`. Only
+    /// a message that is not taken is copied, and kept for the next poll.
     ///
     /// # Arguments
     ///
@@ -359,11 +395,64 @@ impl KafkaSource {
         &self,
         received: Result<BorrowedMessage<'_>, rdkafka::error::KafkaError>,
         handler: &mut dyn RecordHandler,
-    ) -> Result<(), Error> {
+    ) -> Result<Flow, Error> {
         self.report_revoked(|lanes| handler.revoked(lanes));
         let message = received.map_err(|e| self.consume_error(&e))?;
         // A record arrived, so the topic is there.
         self.absence.clear();
+        let flow = self.lend(&message, handler)?;
+        if flow == Flow::Stop {
+            self.keep(message.detach());
+        }
+        Ok(flow)
+    }
+
+    /// Hands over the message that the last poll had to keep, if there is one and its partition
+    /// is still ours.
+    ///
+    /// # Arguments
+    ///
+    /// * `handler` - gets the record, as it was before.
+    ///
+    /// # Returns
+    ///
+    /// Whether it was taken; `None` if there was none.
+    fn hand_over_kept(&self, handler: &mut dyn RecordHandler) -> Result<Option<Flow>, Error> {
+        let kept = self
+            .kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let Some(message) = kept else {
+            return Ok(None);
+        };
+        let flow = self.lend(&message, handler)?;
+        if flow == Flow::Stop {
+            self.keep(message);
+        }
+        Ok(Some(flow))
+    }
+
+    /// Keeps a message for the next poll.
+    ///
+    /// # Arguments
+    ///
+    /// * `message` - the one the handler did not take.
+    fn keep(&self, message: OwnedMessage) {
+        *self.kept.lock().unwrap_or_else(PoisonError::into_inner) = Some(message);
+    }
+
+    /// Lends a message to the handler as a record.
+    ///
+    /// # Arguments
+    ///
+    /// * `message` - borrowed from the consumer, or the kept one.
+    /// * `handler` - gets the record.
+    fn lend<M: Message>(
+        &self,
+        message: &M,
+        handler: &mut dyn RecordHandler,
+    ) -> Result<Flow, Error> {
         let (Ok(lane), Ok(position)) = (
             u32::try_from(message.partition()),
             u128::try_from(message.offset()),
@@ -373,13 +462,11 @@ impl KafkaSource {
                 self.topic
             )));
         };
-        handler.record(Record {
-            lane,
-            position,
-            timestamp_ms: message.timestamp().to_millis(),
-            payload: message.payload().unwrap_or_default(),
-        });
-        Ok(())
+        Ok(handler.record(
+            Record::new(lane, position, message.payload())
+                .with_timestamp_ms(message.timestamp().to_millis())
+                .with_headers(&MessageHeaders(message)),
+        ))
     }
 }
 
@@ -445,20 +532,28 @@ impl Source for KafkaSource {
             // be joined again meanwhile.
             let mut failure = None;
             let until = tokio::time::Instant::now() + POLL_TIMEOUT;
-            while count == 0 {
+            let mut flow = match self.hand_over_kept(handler)? {
+                Some(Flow::Stop) => return Ok(0),
+                Some(Flow::Continue) => {
+                    count = 1;
+                    Flow::Continue
+                }
+                None => Flow::Continue,
+            };
+            while count == 0 && flow == Flow::Continue {
                 let Ok(received) = tokio::time::timeout_at(until, self.consumer.recv()).await
                 else {
                     break;
                 };
-                self.take(received, handler, &mut count, &mut failure)?;
+                flow = self.take(received, handler, &mut count, &mut failure)?;
             }
             if count > 0 {
                 // Then take what is already there, without waiting.
-                while count < max {
+                while count < max && flow == Flow::Continue {
                     tokio::select! {
                         biased;
                         received = self.consumer.recv() => {
-                            self.take(received, handler, &mut count, &mut failure)?;
+                            flow = self.take(received, handler, &mut count, &mut failure)?;
                         }
                         () = std::future::ready(()) => break,
                     }
@@ -560,11 +655,12 @@ impl Source for KafkaSource {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use dqstream_sdk::{Record, RecordHandler, Source};
+    use dqstream_sdk::{Flow, Record, RecordHandler, Source};
     use rdkafka::{
         ClientConfig, Offset, TopicPartitionList,
         consumer::{Consumer, ConsumerContext, Rebalance},
         error::KafkaError,
+        message::{Header, Message as _, OwnedHeaders, OwnedMessage, Timestamp},
         mocking::MockCluster,
         producer::{BaseProducer, BaseRecord, Producer},
         types::RDKafkaErrorCode,
@@ -576,9 +672,77 @@ mod tests {
     struct Ignore;
 
     impl RecordHandler for Ignore {
-        fn record(&mut self, _: Record<'_>) {}
+        fn record(&mut self, _: Record<'_>) -> Flow {
+            Flow::Continue
+        }
 
         fn revoked(&mut self, _: &[u32]) {}
+    }
+
+    /// Takes a record only when it is offered for the second time, and notes what it took: the
+    /// position, whether there was a payload, and the header `id`.
+    #[derive(Default)]
+    struct Reluctant {
+        refused: Option<u128>,
+        taken: Vec<(u128, bool, Option<Vec<u8>>)>,
+    }
+
+    impl RecordHandler for Reluctant {
+        fn record(&mut self, record: Record<'_>) -> Flow {
+            if self.refused.replace(record.position) != Some(record.position) {
+                return Flow::Stop;
+            }
+            let headers = record.headers.expect("Kafka has headers");
+            assert_eq!(headers.last("other"), None);
+            let id = headers.last("id").map(<[u8]>::to_vec);
+            self.taken
+                .push((record.position, record.payload.is_some(), id));
+            Flow::Continue
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refused_message_comes_again_with_its_headers_and_without_a_payload() {
+        let cluster = MockCluster::new(1).expect("a mock broker");
+        cluster.create_topic("t", 1, 1).expect("a topic");
+        let producer: BaseProducer = ClientConfig::new()
+            .set("bootstrap.servers", cluster.bootstrap_servers())
+            .create()
+            .expect("a producer");
+        let header = |value| Header {
+            key: "id",
+            value: Some(value),
+        };
+        let headers = OwnedHeaders::new()
+            .insert(header("first"))
+            .insert(header("last"));
+        producer
+            .send(BaseRecord::<(), str>::to("t").payload("v").headers(headers))
+            .expect("queued");
+        producer
+            .send(BaseRecord::<str, str>::to("t").key("deleted"))
+            .expect("queued");
+        producer.flush(Duration::from_secs(30)).expect("delivered");
+        let mut source = KafkaSource::new(KafkaSourceConfig {
+            connection: cluster.bootstrap_servers(),
+            topic: "t".into(),
+            group_id: "g".into(),
+            security: Security::default(),
+        })
+        .expect("a source");
+
+        let mut handler = Reluctant::default();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while handler.taken.len() < 2 {
+            assert!(Instant::now() < deadline, "{:?}", handler.taken);
+            let before = handler.taken.len();
+            let count = source.poll(10, &mut handler).await.expect("a poll");
+            assert_eq!(count, handler.taken.len() - before);
+        }
+        assert_eq!(
+            handler.taken,
+            [(0, true, Some(b"last".to_vec())), (1, false, None)]
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -756,6 +920,36 @@ mod tests {
             .map(rdkafka::topic_partition_list::TopicPartitionListElem::offset)
             .collect();
         assert_eq!(offsets, [Offset::Offset(1), Offset::Invalid]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refused_message_is_forgotten_with_its_partition_only() {
+        let cluster = MockCluster::new(1).expect("a mock broker");
+        filled_topic(&cluster, 1);
+        let mut source = source_that_has_read(&cluster, 1).await;
+        let message = |partition| {
+            OwnedMessage::new(
+                None,
+                None,
+                "t".into(),
+                Timestamp::NotAvailable,
+                partition,
+                7,
+                None,
+            )
+        };
+        for (lost, left) in [(1, Some(0)), (0, None)] {
+            source.keep(message(0));
+            let mut partitions = TopicPartitionList::new();
+            partitions.add_partition("t", lost);
+            source
+                .consumer
+                .context()
+                .pre_rebalance(&Rebalance::Revoke(&partitions));
+            source.report_revoked(|_| {});
+            let kept = source.kept.get_mut().expect("no poisoned lock").take();
+            assert_eq!(kept.map(|message| message.partition()), left);
+        }
     }
 
     #[tokio::test]

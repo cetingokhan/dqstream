@@ -18,7 +18,7 @@ use dqstream_provider_standard::{
     DuplicateRatio, DuplicateRatioSettings, NullRatio, NullRatioSettings,
 };
 use dqstream_sdk::{
-    CheckResult, CloseReason, Record, RecordHandler, Status, Violation, Violations, Window,
+    CheckResult, CloseReason, Flow, Record, RecordHandler, Status, Violation, Violations, Window,
 };
 use proptest::{collection::vec, prelude::*, sample::select};
 use serde_json::{Value as Json, json};
@@ -141,12 +141,9 @@ fn feed(processor: &mut Processor, read: Read) {
             format!("{{{}}}", held.join(","))
         },
     );
-    processor.record(Record {
-        lane: read.lane,
-        position: read.position,
-        timestamp_ms: read.second.map(|second| second * 1_000),
-        payload: text.as_bytes(),
-    });
+    let record = Record::new(read.lane, read.position, Some(text.as_bytes()))
+        .with_timestamp_ms(read.second.map(|second| second * 1_000));
+    assert_eq!(processor.record(record), Flow::Continue);
 }
 
 /// What the test says a result has to hold; the message is left out.
@@ -558,12 +555,7 @@ proptest! {
         let mut processor = setup.processor();
         let payload = json!({ "a": text }).to_string();
         for position in 0..2 {
-            processor.record(Record {
-                lane: 0,
-                position,
-                timestamp_ms: None,
-                payload: payload.as_bytes(),
-            });
+            prop_assert_eq!(processor.record(Record::new(0, position, Some(payload.as_bytes()))), Flow::Continue);
         }
         // The second result is the duplicate ratio of `a`, broken by the second record.
         let result = processor.take_closed().remove(0).results.remove(1);

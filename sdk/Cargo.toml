@@ -5,6 +5,16 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
+documentation = "https://docs.rs/dqstream_sdk"
+keywords = ["data-quality", "streaming", "kafka"]
+categories = ["development-tools::testing"]
+# The tests stay here: one reads a page of the repository.
+include = ["src/**", "README.md", "LICENSE", "NOTICE"]
+
+# The conformance kit is documented too.
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 # The test kit that every provider's sources, outputs and checks have to pass. Off by default, so

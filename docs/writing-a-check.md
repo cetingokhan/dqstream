@@ -29,8 +29,14 @@ When the window is complete it calls `finish`. Each partition has its own instan
 |---|---|
 | `Missing` | no such field |
 | `Null` | `null` |
-| `Bool`, `Number`, `Text` | a plain value; `Text` is lent for this call only |
+| `Bool`, `Text` | a plain value; `Text` is lent for this call only |
+| `Integer` | a whole number, exactly as written; JSON gives those that fit 64 bits |
+| `Number` | any other number, as a double |
 | `Composite` | an object or an array |
+
+A check that only needs the amount asks for `value.as_f64()`, which takes both kinds of number and
+rounds whole ones beyond 2^53. **Do not match on `Number` alone**: `5` is an `Integer`, and your
+check would ignore it. One that tells values apart, such as ids, compares `Integer` itself.
 
 Records that are not valid JSON never reach a check; the engine counts them.
 
@@ -228,7 +234,8 @@ DQStream never loads code at run time ([why](standards.md#extension-model)).
 `cargo xtask arch` checks the rules a provider has to follow, and `cargo test` its
 documentation.
 
-A provider outside this repository does the same in its own binary.
+A provider outside this repository does the same in its own binary: see
+[building your own DQStream](building.md).
 
 ### Sources and outputs
 
@@ -239,6 +246,12 @@ The smallest examples are the file [source](../providers/standard/src/file_sourc
   partition) and a `position` that only grows and can be read again. `commit` stores how far the
   results are published, for all the lanes of a round in one call. `poll` waits a while when there is nothing to read, and must not lose
   records if it is cancelled.
+- A record is built with `Record::new`. A record without a payload, such as a Kafka deletion, has
+  `None` there and not an empty slice. Headers are lent through the `Headers` trait, which the
+  engine asks only if it needs one, so do not copy them.
+- `RecordHandler::record` answers with a `Flow`. On `Flow::Stop` the record was **not taken**: keep
+  it, end the poll without counting it, and hand it over first in the next poll, unless its lane
+  is taken away until then. The engine will use this while it fetches a schema it does not know.
 - A source that has to stay in touch with its server implements `stand_by`, which runs while
   results cannot be published.
 - A source whose lanes can be taken away reports them with `RecordHandler::revoked`, or with the
@@ -264,6 +277,7 @@ Every source and output has to pass the kit in `dqstream_sdk::conformance`, and 
 | Source | every record comes exactly once, with positions that only grow in a lane, and `poll` returns `Ok(0)` when there is nothing more |
 | Source | without a `commit`, a source opened later hands over the same records again; after one, it continues after the committed position, losing nothing and repeating nothing older |
 | Source | `commit` of an empty slice succeeds and does nothing, and the same positions can be committed twice |
+| Source | a record that the handler does not take ends the `poll`, is not counted, and comes first and unchanged in the next one |
 | Output | `publish` returns `Ok` only when the results can be read back, and it takes an empty slice and the same results twice |
 | Both | a source or output that cannot work reports the kind of error you say it must: `Error::Config`, `Error::Transient` or `Error::Permanent` |
 | Check | windows of 1,000 and of 4,000 records make as many allocations, so that `observe` allocates nothing for each record |

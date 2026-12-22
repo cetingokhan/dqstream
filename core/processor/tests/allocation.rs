@@ -12,8 +12,8 @@ use std::alloc::System;
 
 use dqstream_processor::{CheckSpec, Processor, TargetSpec, ViolationSettings, WindowLimits};
 use dqstream_sdk::{
-    Check, Observation, Outcome, Record, RecordHandler, RecordVerdict, Severity, Status, Value,
-    conformance::windows_do_not_allocate_per_record,
+    Check, Flow, Observation, Outcome, Record, RecordHandler, RecordVerdict, Severity, Status,
+    Value, conformance::windows_do_not_allocate_per_record,
 };
 use stats_alloc::{INSTRUMENTED_SYSTEM, StatsAlloc};
 
@@ -191,12 +191,10 @@ fn the_processor_has_no_allocation_per_record_except_where_noted() {
                 let mut position = 0_u128;
                 move || {
                     for payload in &payloads {
-                        processor.record(Record {
-                            lane: 0,
-                            position,
-                            timestamp_ms: Some(START_MS + i64::try_from(position).expect("small")),
-                            payload: payload.as_bytes(),
-                        });
+                        let time = START_MS + i64::try_from(position).expect("small");
+                        let record = Record::new(0, position, Some(payload.as_bytes()))
+                            .with_timestamp_ms(Some(time));
+                        assert_eq!(processor.record(record), Flow::Continue, "{}", case.name);
                         position += 1;
                     }
                     // The window closed by itself, with every record in it and none refused.

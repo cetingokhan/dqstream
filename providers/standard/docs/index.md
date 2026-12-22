@@ -100,8 +100,9 @@ checks:
   limit on the missing and null ones.
 - Values of different types differ: the string `"1"` is not the number `1`. Strings are compared
   exactly, case and spaces included.
-- Numbers are compared as 64-bit floating point numbers, so `1` and `1.0` are the same, and so are
-  decimals that differ only beyond about 15 significant digits.
+- Whole numbers that fit 64 bits are compared exactly. Other numbers are compared as 64-bit
+  floating point numbers, so decimals that differ only beyond about 15 significant digits are the
+  same. `1` and `1.0` are the same, too.
 
 `details` also has the counts `duplicates`, `over_limit` and `inexact_numbers`.
 
@@ -149,9 +150,9 @@ be told apart from a repeat. Such values count in `over_limit`, and **the window
   is the least the share can be.
 - Otherwise it is `error`, and `observed` is null.
 
-The same applies to numbers of 2^53 (9,007,199,254,740,992) or more, positive or negative, which
-count in `inexact_numbers`: different integers of that size can arrive as the same number. Send
-such IDs as strings.
+The same applies to numbers of 2^53 (9,007,199,254,740,992) or more, positive or negative, that are
+written with a fraction or an exponent or do not fit 64 bits. They count in `inexact_numbers`:
+different numbers of that size can arrive as the same one. Send such IDs as strings.
 
 Two different values have the same hash, and count as a duplicate, with a probability that is
 negligible: below one in a billion for a window of 100,000 different values.

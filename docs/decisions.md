@@ -48,6 +48,51 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 - **Chosen:** (a), because with 3 to 12 lanes the gain is 2 ns or less, under 1% of the cheapest
   `core` record, and (b) needs a map of our own of about 130 lines.
 
+### Whole numbers in the SDK: `i128` vs `i64`
+
+- **Date and version:** 2026-12-22, `0.1.0-rc.1` at commit `e94a951` (issue [#43](https://github.com/cetingokhan/dqstream/issues/43))
+- **Goal:** choose the type of `Value::Integer` before the SDK is published, when it can still change.
+- **Options:** (a) `i128`, which holds every signed and unsigned 64-bit number; (b) `i64`, with larger
+  numbers as doubles. Both against the code before, where every number was a double.
+- **Metrics:** ns per record, and which numbers stay exact.
+- **Benchmark:** the first record shape of `core` in `dqstream_bench`, three rounds in alternating
+  order; Apple M2 Pro, one thread, not otherwise idle.
+- **Result:** with `null_ratio` alone, medians of 342 ns before, 346 ns with (a) and 347 ns with (b);
+  with all checks 504, 513 and 506 ns, where single rounds differ by up to 17 ns. The new
+  interface, of which this type is a part, costs about 1 to 3% per record; the width of the type makes
+  no difference that this measurement can show. (b) rounds unsigned ids and hashes above 2^63.
+- **Chosen:** (a): exact for every 64-bit number at no measurable cost over (b).
+
+### What goes to crates.io: the SDK alone vs every crate
+
+- **Date and version:** 2026-12-22, `0.1.0-rc.1` at commit `e94a951` (issue [#43](https://github.com/cetingokhan/dqstream/issues/43))
+- **Goal:** let people outside the repository write providers and build a binary with them.
+- **Options:** (a) publish `dqstream_sdk` only, and take the engine from the tag of a release;
+  (b) publish the SDK, the engine and the providers.
+- **Metrics:** what we promise to keep stable, and what a custom build has to write.
+- **Benchmark:** none; (a) was tried with a project outside the repository.
+- **Result:** (b) makes the inside of the engine a public interface that every refactoring may
+  break, and a version there can never be taken back. (a) keeps the promise to one small crate, but
+  a custom binary needs a `[patch.crates-io]` entry, or it has two different SDKs and does not build.
+- **Chosen:** (a): three lines in a manifest cost less than a promise about the whole engine.
+
+### Reading Avro and Protobuf: a plan per schema vs the libraries' value trees
+
+- **Date and version:** 2026-12-22, `0.1.0-rc.1` at commit `079d1a0`
+- **Goal:** how to read a few fields of binary records within the memory rules, before planning the
+  [message formats](design/message-formats.md).
+- **Options:** (a) compile the schema and the configured paths into a plan and walk the bytes;
+  (b) decode every record with `apache-avro` 0.23 and `prost-reflect` 0.16.
+- **Metrics:** ns and allocations per record, and whether shortened records are refused.
+- **Benchmark:** a throwaway microbenchmark, one record shape of about 700 bytes, 5 of 15 fields
+  read, median of 7 runs of 100,000; Apple M2 Pro, one thread, not otherwise idle.
+- **Result:** Avro took 407 ns with (a) and 2645 ns with (b), Protobuf 170 ns and 2928 ns; our JSON
+  extractor took 981 ns for the same content. (a) allocated nothing, (b) 74 and 34 times per record.
+  The prototype refused every shortened Avro record, but took 22 of 740 shortened Protobuf records
+  for valid ones, which the format allows. (a) means decoders of our own to test and fuzz.
+- **Chosen:** (a) as the direction to propose, with the libraries reading schemas and serving as the
+  reference in tests; nothing is built yet, and each decoder is measured again when it is.
+
 ### Sink `publish`: `failed` only vs a second `problems` value
 
 - **Date and version:** 2026-12-21, `0.1.0-rc.1` at commit `b042eab` (issue [#165](https://github.com/cetingokhan/dqstream/issues/165))

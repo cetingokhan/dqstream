@@ -43,8 +43,44 @@ One version for the whole workspace, following [Semantic Versioning](https://sem
 | Fixes only | patch | patch |
 | New features, compatible | minor | minor |
 | A configuration file or a result is no longer understood as before | minor | major |
+| A provider written for the SDK no longer compiles, or has to behave in another way | minor | major |
 
 A change of the configuration or result format also needs what [contracts](contracts.md) says.
+
+### The SDK
+
+`dqstream_sdk` has the version of DQStream, also when nothing in it changed, so a provider says with
+one number which DQStream it fits.
+
+- **Breaking**, so a new minor version before 1.0: a method without a default added to a trait; a
+  signature, field or variant removed or changed; a field or variant added to a type that is not
+  `#[non_exhaustive]`; or a promise in the documentation that a source, output or check now has to
+  keep in another way.
+- **Not breaking:** a method with a default, a new item, and a new field or variant of a type that
+  is `#[non_exhaustive]`: `Record`, `Observation` and `Value`. Give a `match` on `Value` a last
+  arm for the values it does not know.
+- A new test in the conformance kit is not breaking either: it shows a promise that was not kept.
+- The changelog says what a provider has to change.
+- `serde_json` is part of the interface, in `Outcome::details` and `Settings`. A new major version
+  of it is a breaking change.
+- A version on crates.io cannot be replaced or deleted. A bad one is *yanked*, so that no new
+  project takes it, and followed by a patch.
+
+The SDK is **not on crates.io yet** ([#43](https://github.com/cetingokhan/dqstream/issues/43)).
+The engine and the providers stay out of it: nobody is promised that their interfaces last.
+[Building your own DQStream](building.md) takes them from the tag of a release.
+
+**The first time**, a maintainer publishes it by hand from the tag of a release, because crates.io
+can trust a workflow only for a crate that exists:
+
+```bash
+cargo publish --package dqstream_sdk
+```
+
+Then, in the settings of the crate on crates.io, add this repository, the workflow `release.yml`
+and the environment `release` as a trusted publisher, and set the repository variable
+`PUBLISH_SDK` to `true`. From then on every release publishes the SDK too, with a token that is
+made for that run. Until then the workflow only tries the package.
 
 ### Release candidates
 
@@ -105,8 +141,9 @@ published. Merge the pull request once the dry run and CI have passed.
 | Version prepared, changelog entry, no tag | required | required |
 | CI passed on the commit | required | required on `main`, not elsewhere |
 | Builds both images and archives, tries the images | yes | yes |
+| Builds the SDK from its package | yes | yes |
 | Shows names, image tags, checksums and release notes | yes | yes, and keeps the archives, `SHA256SUMS` and the notes for 5 days as the artifact `release-X.Y.Z` |
-| Login to the registry, image push, attestations, tag, GitHub release | yes, after an approval | never |
+| Login to the registries, image push, SDK on crates.io (if switched on), attestations, tag, GitHub release | yes, after an approval | never |
 
 A dry run is how the release pull request is tried before it is merged, when CI may still be
 running, so it may start on a branch. On `main` it is held to the rules of a real run, which shows
@@ -118,7 +155,8 @@ one. The images are in the artifacts `package-amd64` and `package-arm64` of the 
 and `dry_run` switched off. It refuses unless the version is the one in `Cargo.toml`, has a
 changelog entry and no tag, and CI passed on that commit. Then it builds, tries the images and
 shows what it will publish. A maintainer approves the environment `release`; then it pushes the
-image, writes the checksums and the attestations, and creates the tag and the GitHub release. If a
+image, writes the checksums and the attestations, publishes the SDK if that is switched on, and
+creates the tag and the GitHub release. If a
 build fails, or the approval is refused, nothing is published and no tag exists; fix and start it
 again.
 

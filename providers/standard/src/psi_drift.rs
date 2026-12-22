@@ -10,7 +10,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use dqstream_sdk::{Check, Error, Observation, Outcome, RecordVerdict, Severity, Status, Value};
+use dqstream_sdk::{Check, Error, Observation, Outcome, RecordVerdict, Severity, Status};
 use serde::Deserialize;
 
 use crate::baseline::{Baselines, NumericBins};
@@ -124,8 +124,8 @@ impl PsiDrift {
 
 impl Check for PsiDrift {
     fn observe(&mut self, observation: Observation<'_>) -> RecordVerdict {
-        match observation.value {
-            Value::Number(value) if !value.is_nan() => {
+        match observation.value.as_f64() {
+            Some(value) if !value.is_nan() => {
                 self.counts[self.bins.bin(value)] += 1;
                 self.samples += 1;
             }

@@ -17,4 +17,5 @@ you can rely on, and the [project plan](projectplan.en.md) where it is going.
 | Use its results | [Result and configuration contracts](contracts.md) |
 | Know what a word means here, such as lane | [Terms](glossary.md) |
 | Add a check or a provider | [Writing a check or a provider](writing-a-check.md) |
+| Build a DQStream with a provider of my own | [Building your own DQStream](building.md) |
 | Contribute | [Contributing](../CONTRIBUTING.md) and the [development guide](development.md) |

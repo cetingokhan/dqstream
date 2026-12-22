@@ -9,7 +9,7 @@ use std::{
 };
 
 use dqstream_provider_kafka::{KafkaSource, KafkaSourceConfig, Security};
-use dqstream_sdk::{Error, Record, RecordHandler, Source};
+use dqstream_sdk::{Error, Flow, Record, RecordHandler, Source};
 use rdkafka::{
     ClientConfig,
     admin::{AdminClient, AdminOptions, NewTopic, TopicReplication},
@@ -50,9 +50,10 @@ fn produce(topic: &str, payloads: &[&str]) {
 struct Seen(Vec<(u32, u128, String)>, Vec<u32>);
 
 impl RecordHandler for Seen {
-    fn record(&mut self, record: Record<'_>) {
-        let text = String::from_utf8(record.payload.to_vec()).expect("UTF-8");
+    fn record(&mut self, record: Record<'_>) -> Flow {
+        let text = String::from_utf8(record.payload.unwrap_or_default().to_vec()).expect("UTF-8");
         self.0.push((record.lane, record.position, text));
+        Flow::Continue
     }
 
     fn revoked(&mut self, lanes: &[u32]) {

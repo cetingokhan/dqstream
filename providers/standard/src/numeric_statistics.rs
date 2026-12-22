@@ -3,7 +3,7 @@
 
 //! The minimum, maximum, mean, sum and population standard deviation of numeric window values.
 
-use dqstream_sdk::{Check, Error, Observation, Outcome, RecordVerdict, Severity, Status, Value};
+use dqstream_sdk::{Check, Error, Observation, Outcome, RecordVerdict, Severity, Status};
 use serde::Deserialize;
 
 /// Settings of a `kind: numeric_statistics` check.
@@ -167,7 +167,7 @@ impl Check for NumericStatistics {
         reason = "window sizes are far below 2^52"
     )]
     fn observe(&mut self, observation: Observation<'_>) -> RecordVerdict {
-        let Value::Number(value) = observation.value else {
+        let Some(value) = observation.value.as_f64() else {
             return RecordVerdict::Pass;
         };
 

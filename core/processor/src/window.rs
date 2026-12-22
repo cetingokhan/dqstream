@@ -14,7 +14,7 @@ use std::{
 };
 
 use dqstream_sdk::{
-    AlertState, Check, CheckId, CheckResult, CloseReason, Error, Observation,
+    AlertState, Check, CheckId, CheckResult, CloseReason, Error, Flow, Observation,
     RESULT_SCHEMA_VERSION, Record, RecordHandler, Records, Value, Window,
 };
 use sha2::{Digest, Sha256};
@@ -437,11 +437,14 @@ impl Processor {
             );
         }
 
-        if self.extractor.extract(record.payload) {
+        // A record without a payload has nothing to read, so it counts as malformed.
+        if let Some(payload) = record.payload
+            && self.extractor.extract(payload)
+        {
             let mut checks = lane.checks.iter_mut();
             let fields = self.targets.iter().zip(&mut lane.fields);
             for (index, (target, counts)) in fields.enumerate() {
-                let value = self.extractor.value(index, record.payload);
+                let value = self.extractor.value(index, payload);
                 counts.add(value);
                 let observation = Observation::new(record.position, value);
                 for check in checks.by_ref().take(target.checks.len()) {
@@ -470,13 +473,15 @@ impl Processor {
 }
 
 impl RecordHandler for Processor {
-    fn record(&mut self, record: Record<'_>) {
+    fn record(&mut self, record: Record<'_>) -> Flow {
         // After a failure nothing more is counted, so that nothing is committed past it.
-        if self.failure.is_none()
-            && let Err(error) = self.add(&record)
-        {
-            self.failure = Some(error);
+        if self.failure.is_none() {
+            match self.add(&record) {
+                Ok(()) => return Flow::Continue,
+                Err(error) => self.failure = Some(error),
+            }
         }
+        Flow::Stop
     }
 
     /// Drops the windows of the lanes, the completed ones that were not taken included, so that
@@ -686,8 +691,8 @@ mod tests {
     };
 
     use dqstream_sdk::{
-        Check, CheckResult, CloseReason, Observation, Outcome, Record, RecordHandler,
-        RecordVerdict, Severity, Status, Value, Violation, Violations,
+        Check, CheckResult, CloseReason, Flow, Observation, Outcome, Record, RecordHandler,
+        RecordVerdict, Severity, Status, Violation, Violations,
     };
 
     use super::{
@@ -707,7 +712,7 @@ mod tests {
 
     impl Check for Numbers {
         fn observe(&mut self, observation: Observation<'_>) -> RecordVerdict {
-            if matches!(observation.value, Value::Number(_)) {
+            if observation.value.as_f64().is_some() {
                 self.0 += 1;
                 RecordVerdict::Pass
             } else {
@@ -762,12 +767,12 @@ mod tests {
     }
 
     fn feed(processor: &mut Processor, lane: u32, position: u128, payload: &str) {
-        processor.record(Record {
-            lane,
-            position,
-            timestamp_ms: Some(1_000 * i64::try_from(position).expect("small")),
-            payload: payload.as_bytes(),
-        });
+        let time = 1_000 * i64::try_from(position).expect("small");
+        let record = Record::new(lane, position, Some(payload.as_bytes()));
+        assert_eq!(
+            processor.record(record.with_timestamp_ms(Some(time))),
+            Flow::Continue
+        );
     }
 
     fn only_result(processor: &mut Processor) -> CheckResult {
@@ -996,7 +1001,7 @@ mod tests {
     impl Check for Strict {
         fn observe(&mut self, observation: Observation<'_>) -> RecordVerdict {
             self.seen += 1;
-            self.broken |= !matches!(observation.value, Value::Number(_));
+            self.broken |= observation.value.as_f64().is_none();
             RecordVerdict::Pass
         }
 
@@ -1401,12 +1406,11 @@ mod tests {
             } else {
                 i64::from(position)
             };
-            processor.record(Record {
-                lane: 0,
-                position: position.into(),
-                timestamp_ms: Some(1_000 * seconds),
-                payload: b"{}",
-            });
+            let record = Record::new(0, position.into(), Some(b"{}"));
+            assert_eq!(
+                processor.record(record.with_timestamp_ms(Some(1_000 * seconds))),
+                Flow::Continue
+            );
         }
         let windows: Vec<_> = processor
             .take_closed()
@@ -1439,17 +1443,24 @@ mod tests {
             idle: None,
         });
         for position in 0..3 {
-            processor.record(Record {
-                lane: 0,
-                position,
-                timestamp_ms: None,
-                payload: b"{}",
-            });
+            assert_eq!(
+                processor.record(Record::new(0, position, Some(b"{}"))),
+                Flow::Continue
+            );
         }
         assert_eq!(
             only_result(&mut processor).window.close_reason,
             CloseReason::Count
         );
+    }
+
+    #[test]
+    fn a_record_without_a_payload_counts_as_malformed() {
+        let mut processor = processor(2);
+        feed(&mut processor, 0, 0, r#"{"amount":1}"#);
+        assert_eq!(processor.record(Record::new(0, 1, None)), Flow::Continue);
+        let records = only_result(&mut processor).records;
+        assert_eq!((records.evaluated, records.malformed), (1, 1));
     }
 
     #[test]

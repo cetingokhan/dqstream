@@ -1,0 +1,23 @@
+[package]
+name = "dqstream_example_custom_build"
+description = "An example: a check of your own, and a DQStream binary that contains it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Outside this repository these are written with a version and a git tag: see docs/building.md.
+[dependencies]
+dqstream_sdk = { workspace = true }
+dqstream_server = { workspace = true }
+dqstream_provider_standard = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+dqstream_sdk = { workspace = true, features = ["conformance"] }
+stats_alloc = { workspace = true }
+
+[lints]
+workspace = true

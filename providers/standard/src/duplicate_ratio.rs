@@ -26,7 +26,7 @@ const MOST_DISTINCT_VALUES: usize = 10_000_000;
 /// deciding whether `seen` gives memory back. The set itself can then shrink below it.
 const SHRINK_FLOOR: usize = 1024;
 
-/// 2 to the power of 53. From here on, different integers can arrive as the same `f64`.
+/// 2 to the power of 53. From here on, different whole numbers can be the same `f64`.
 const INEXACT_FROM: f64 = 9_007_199_254_740_992.0;
 
 /// Settings of a `kind: duplicate_ratio` check.
@@ -83,8 +83,11 @@ impl Hasher for PrehashedHasher {
 enum Key<'a> {
     /// A boolean.
     Bool(bool),
-    /// The bits of a number, with `-0` written as `0`.
+    /// The bits of a number, with `-0` written as `0`. Whole numbers below 2^53 are here too,
+    /// so that `5` repeats `5.0`.
     Number(u64),
+    /// A whole number of 2^53 or more, exactly.
+    Integer(i128),
     /// A string.
     Text(&'a str),
 }
@@ -98,7 +101,7 @@ struct Counts {
     duplicates: u64,
     /// Values that may be repeats or not, because no more values could be remembered.
     over_limit: u64,
-    /// Numbers too large to be told apart.
+    /// Numbers of 2^53 or more that did not arrive as exact whole numbers.
     inexact_numbers: u64,
 }
 
@@ -156,6 +159,10 @@ impl Check for DuplicateRatio {
     fn observe(&mut self, observation: Observation<'_>) -> RecordVerdict {
         let key = match observation.value {
             Value::Bool(b) => Key::Bool(b),
+            Value::Integer(n) => match observation.value.as_f64() {
+                Some(double) if double.abs() < INEXACT_FROM => Key::Number(double.to_bits()),
+                _ => Key::Integer(n),
+            },
             // Adding zero turns -0 into 0, which is the same number.
             Value::Number(n) if n.abs() < INEXACT_FROM => Key::Number((n + 0.0).to_bits()),
             Value::Number(_) => {
@@ -209,7 +216,7 @@ impl Check for DuplicateRatio {
         let why = || {
             format!(
                 "{unchecked} of {values} values could not be compared (over \
-                 max_distinct_values: {over_limit}, numbers of 2^53 or more: {inexact_numbers})"
+                 max_distinct_values: {over_limit}, inexact numbers of 2^53 or more: {inexact_numbers})"
             )
         };
         let (status, severity, observed, message) = match ratio {
@@ -324,6 +331,30 @@ mod tests {
         assert_eq!(check.finish().details["duplicates"], 3);
         // The next window knows nothing of this one.
         assert_eq!(reported(&mut check, &texts(&["a", "b"])), [] as [u128; 0]);
+    }
+
+    #[test]
+    fn tells_large_whole_numbers_apart_and_small_ones_from_no_double() {
+        let mut check = check(1.0, 10);
+        let large = 9_007_199_254_740_992_i128;
+        assert_eq!(
+            reported(
+                &mut check,
+                &[
+                    Value::Integer(large),
+                    // The same double as the one before.
+                    Value::Integer(large + 1),
+                    Value::Integer(large + 1),
+                    Value::Integer(-large),
+                    Value::Integer(5),
+                    Value::Number(5.0),
+                    Value::Integer(0),
+                    Value::Number(-0.0),
+                ]
+            ),
+            [2, 5, 7]
+        );
+        assert_eq!(check.finish().status, Status::Passed);
     }
 
     #[test]

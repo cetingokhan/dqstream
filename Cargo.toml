@@ -9,6 +9,7 @@ members = [
     "providers/kafka",
     "providers/standard",
     "bin/dqstream",
+    "examples/custom-build",
     "tools/bench",
     "tools/kafka_publisher",
     "tools/xtask",
