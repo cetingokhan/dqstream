@@ -1,0 +1,17 @@
+{{- if and .Values.pipelineFile .Values.existingConfigMap }}
+{{- fail "set pipelineFile or existingConfigMap, not both" }}
+{{- end }}
+{{- $pipelines := include "dqstream.pipelineFile" . }}
+{{- if not (or $pipelines .Values.existingConfigMap) }}
+{{- fail "no pipelines: use --set-file pipelineFile=pipelines.yaml, or set existingConfigMap" }}
+{{- end }}
+{{- if $pipelines }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "dqstream.fullname" . }}
+  labels:
+    {{- include "dqstream.labels" . | nindent 4 }}
+data:
+  pipelines.yaml: {{ $pipelines | quote }}
+{{- end }}

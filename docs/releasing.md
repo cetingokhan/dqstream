@@ -8,9 +8,10 @@ release in a pull request, tries it with a dry run, and then starts the publishi
 | Artifact | Name |
 |---|---|
 | Container image, `amd64` and `arm64` | `ghcr.io/cetingokhan/dqstream:X.Y.Z`, and for a final version also `:X.Y` |
+| [Helm chart](../deploy/helm/dqstream/README.md), with the version of the release | `oci://ghcr.io/cetingokhan/charts/dqstream` |
 | Archive per architecture: binary, example configuration, systemd unit, licenses | `dqstream-X.Y.Z-linux-<arch>.tar.gz` |
 | Checksums | `SHA256SUMS` |
-| Build provenance | GitHub attestations of the archives and the image |
+| Build provenance | GitHub attestations of the archives, the image and the chart |
 | Tag and GitHub release with the changelog entry | `vX.Y.Z` |
 
 `X.Y.Z` is the version as it is written in `Cargo.toml`, so `0.1.0-rc.1` for a
@@ -125,7 +126,7 @@ brought. The text of the GitHub release is the entry; `./dqdev release notes X.Y
 ```
 
 `patch`, `minor`, `major` or the version itself, such as `0.1.0-rc.1`. It sets the version in
-`Cargo.toml` and `Cargo.lock` and adds an entry to [CHANGELOG.md](../CHANGELOG.md).
+`Cargo.toml`, `Cargo.lock` and the chart's `Chart.yaml`, and adds an entry to [CHANGELOG.md](../CHANGELOG.md).
 
 **2. Review.** Edit the changelog entry for the people who upgrade: say what they have to do, if
 anything. Run `./dqdev all` and open a pull request named `chore: release X.Y.Z`.
@@ -180,6 +181,30 @@ gh attestation verify oci://ghcr.io/cetingokhan/dqstream:X.Y.Z --repo cetingokha
 
 For a candidate, also check that the GitHub release is marked as a pre-release and that `:X.Y`
 has not moved.
+
+## Hubs
+
+Where people look for what is published. None of this is part of the workflow.
+
+**Once, after the first release that publishes the chart:**
+
+1. In the package settings of `charts/dqstream` on GitHub, make it public. It is created private.
+2. On [Artifact Hub](https://artifacthub.io), sign in, and under *Control panel* add a repository
+   of kind *Helm charts* with the URL `oci://ghcr.io/cetingokhan/charts/dqstream`. New versions are
+   picked up by themselves.
+3. To be shown as a verified publisher, put the repository ID that Artifact Hub gives into a file
+   `artifacthub-repo.yml` and push it next to the chart, with [ORAS](https://oras.land):
+
+   ```yaml ignore
+   repositoryID: <the ID from Artifact Hub>
+   ```
+
+   ```bash
+   oras push ghcr.io/cetingokhan/charts/dqstream:artifacthub.io --config /dev/null:application/vnd.cncf.artifacthub.config.v1+yaml artifacthub-repo.yml:application/vnd.cncf.artifacthub.repository-metadata.layer.v1.yaml
+   ```
+
+The image is on GitHub's registry only. Docker Hub would be a second place to keep in step, and is
+added when users ask for it.
 
 ## Base images
 

@@ -1,0 +1,190 @@
+{{- if .Values.demo.enabled }}
+{{- $name := include "dqstream.demoName" . }}
+{{- $broker := include "dqstream.demoBroker" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-kafka
+  labels:
+    {{- include "dqstream.demoLabels" (dict "root" . "component" "kafka") | nindent 4 }}
+spec:
+  selector:
+    {{- include "dqstream.demoLabels" (dict "root" . "component" "kafka") | nindent 4 }}
+  ports:
+    - { name: kafka, port: 9092, targetPort: 9092 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-kafka
+  labels:
+    {{- include "dqstream.demoLabels" (dict "root" . "component" "kafka") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels:
+      {{- include "dqstream.demoLabels" (dict "root" . "component" "kafka") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "dqstream.demoLabels" (dict "root" . "component" "kafka") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      # A service named kafka would otherwise set KAFKA_* variables, which the image reads.
+      enableServiceLinks: false
+      containers:
+        - name: kafka
+          image: {{ .Values.demo.kafka.image | quote }}
+          ports:
+            - { containerPort: 9092 }
+          env:
+            - { name: KAFKA_NODE_ID, value: "1" }
+            - { name: KAFKA_PROCESS_ROLES, value: "broker,controller" }
+            - { name: KAFKA_CONTROLLER_QUORUM_VOTERS, value: "1@localhost:9093" }
+            - { name: KAFKA_LISTENERS, value: "PLAINTEXT://:9092,CONTROLLER://:9093" }
+            - { name: KAFKA_ADVERTISED_LISTENERS, value: "PLAINTEXT://{{ $broker }}" }
+            - { name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP, value: "PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT" }
+            - { name: KAFKA_INTER_BROKER_LISTENER_NAME, value: PLAINTEXT }
+            - { name: KAFKA_CONTROLLER_LISTENER_NAMES, value: CONTROLLER }
+            - { name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: "1" }
+            - { name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR, value: "1" }
+            - { name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR, value: "1" }
+            - { name: KAFKA_LOG_RETENTION_HOURS, value: "4" }
+            - { name: KAFKA_LOG_SEGMENT_BYTES, value: "10485760" }
+            - { name: KAFKA_LOG_RETENTION_BYTES, value: "104857600" }
+            - { name: KAFKA_HEAP_OPTS, value: -Xmx512m }
+          readinessProbe:
+            tcpSocket: { port: 9092 }
+          resources:
+            requests: { cpu: 200m, memory: 512Mi }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-publisher
+  labels:
+    {{- include "dqstream.demoLabels" (dict "root" . "component" "publisher") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "dqstream.demoLabels" (dict "root" . "component" "publisher") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "dqstream.demoLabels" (dict "root" . "component" "publisher") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 5
+      initContainers:
+        {{- include "dqstream.demoTopics" . | nindent 8 }}
+      containers:
+        - name: publisher
+          image: {{ .Values.demo.kafka.image | quote }}
+          env:
+            - { name: KAFKA_HEAP_OPTS, value: -Xmx128m }
+            - { name: PUBLISH_RATE, value: {{ .Values.demo.publisher.rate | quote }} }
+            - { name: PUBLISH_NULL_PERCENT, value: {{ .Values.demo.publisher.nullPercent | quote }} }
+          command:
+            - /bin/bash
+            - -c
+            - |
+              orders() {
+                id=0
+                while true; do
+                  for ((i = 0; i < PUBLISH_RATE; i++)); do
+                    id=$((id + 1))
+                    amount="$((RANDOM % 5000 + 1)).$((RANDOM % 90 + 10))"
+                    if ((RANDOM % 100 < PUBLISH_NULL_PERCENT)); then amount=null; fi
+                    printf 'order-%d|{"id":"order-%d","payload":{"amount":%s}}\n' "$id" "$id" "$amount"
+                  done
+                  echo "published $id orders" >&2
+                  sleep 1
+                done
+              }
+              orders | /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server {{ $broker }} \
+                --topic orders --property parse.key=true --property 'key.separator=|'
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-subscriber
+  labels:
+    {{- include "dqstream.demoLabels" (dict "root" . "component" "subscriber") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "dqstream.demoLabels" (dict "root" . "component" "subscriber") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "dqstream.demoLabels" (dict "root" . "component" "subscriber") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 5
+      initContainers:
+        {{- include "dqstream.demoTopics" . | nindent 8 }}
+      containers:
+        - name: subscriber
+          image: {{ .Values.demo.kafka.image | quote }}
+          env:
+            - { name: KAFKA_HEAP_OPTS, value: -Xmx128m }
+          command:
+            - /opt/kafka/bin/kafka-console-consumer.sh
+            - --bootstrap-server={{ $broker }}
+            - --topic=dqstream-orders-results
+            - --from-beginning
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+{{- if .Values.demo.kafkaUi.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-ui
+  labels:
+    {{- include "dqstream.demoLabels" (dict "root" . "component" "kafka-ui") | nindent 4 }}
+spec:
+  selector:
+    {{- include "dqstream.demoLabels" (dict "root" . "component" "kafka-ui") | nindent 4 }}
+  ports:
+    - { name: http, port: 8080, targetPort: 8080 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-ui
+  labels:
+    {{- include "dqstream.demoLabels" (dict "root" . "component" "kafka-ui") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "dqstream.demoLabels" (dict "root" . "component" "kafka-ui") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "dqstream.demoLabels" (dict "root" . "component" "kafka-ui") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: kafka-ui
+          image: {{ .Values.demo.kafkaUi.image | quote }}
+          ports:
+            - { containerPort: 8080 }
+          env:
+            - { name: KAFKA_CLUSTERS_0_NAME, value: dqstream-demo }
+            - { name: KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS, value: "{{ $broker }}" }
+          readinessProbe:
+            tcpSocket: { port: 8080 }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+{{- end }}
+{{- end }}
