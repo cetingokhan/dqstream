@@ -57,6 +57,25 @@ impl BuildHasher for Prehashed {
     }
 }
 
+/// The most bytes a set of `values` hashes takes, while it grows too.
+///
+/// The standard set holds a power of two of buckets, at most 7 of 8 of them used, each of 8 bytes
+/// and a control byte. While it grows, the old table, half the size, is held as well.
+///
+/// # Arguments
+///
+/// * `values` - most hashes in the set.
+fn set_bytes(values: usize) -> usize {
+    /// Bytes of a bucket, its control byte included.
+    const BUCKET: usize = std::mem::size_of::<u64>() + 1;
+    /// Control bytes after the last bucket, and padding.
+    const TAIL: usize = 32;
+    let buckets = (values.saturating_mul(8) / 7 + 1)
+        .next_power_of_two()
+        .max(4);
+    buckets.saturating_mul(BUCKET).saturating_mul(3) / 2 + 2 * TAIL
+}
+
 /// Uses the `u64` it is given as the hash, because a keyed hash needs no second hash.
 #[derive(Debug)]
 struct PrehashedHasher(u64);
@@ -189,6 +208,11 @@ impl Check for DuplicateRatio {
         } else {
             RecordVerdict::Pass
         }
+    }
+
+    fn memory_bound(&self, records: u64) -> Option<usize> {
+        let values = usize::try_from(records).map_or(self.limit, |records| records.min(self.limit));
+        Some(std::mem::size_of::<Self>() + set_bytes(values))
     }
 
     #[expect(

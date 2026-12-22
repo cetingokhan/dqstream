@@ -364,6 +364,11 @@ impl KafkaOutput {
 }
 
 impl Output for KafkaOutput {
+    fn memory_bound(&self) -> Option<usize> {
+        // The client holds a copy of the messages of one group until they are acknowledged.
+        Some(GROUP_BYTES)
+    }
+
     fn publish<'a>(&'a mut self, results: &'a [CheckResult]) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(async move {
             // Refusals from before say nothing about this publish, unless it is a retry.

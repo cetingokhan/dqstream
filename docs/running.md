@@ -44,6 +44,7 @@ Two files: the settings of the process, and the pipelines.
 |---|---|---|---|
 | `pipelines_path` | `DQSTREAM_PIPELINES_PATH` | `pipelines.yaml` | The [pipeline file](contracts.md#configuration-version) |
 | `health_address` | `DQSTREAM_HEALTH_ADDRESS` | not set | Where to answer [health probes](#health) |
+| `memory_budget_mib` | `DQSTREAM_MEMORY_BUDGET_MIB` | not set | The [memory budget](#memory-budget), in MiB |
 
 `config.toml` is read from the working directory if it is there; a file named with `--config` has
 to exist. Relative paths are relative to the working directory. A setting in the file that is not in the
@@ -99,6 +100,57 @@ pipelines:
 When the file cannot be read, the message says what is wrong, at which line and column, and,
 where it is known, the path, such as `pipelines[0].processing.window_size`. It repeats names of
 keys, and not the values, which may be secrets.
+
+## Memory budget
+
+```toml
+memory_budget_mib = 128
+```
+
+With a budget, DQStream estimates before it starts the most memory the settings of all pipelines
+can need, and refuses to start, and `dqstream check` fails, if that is more. The message says what
+needs how much. Without a budget, nothing is estimated.
+
+**The budget is a check of the settings, not a limit on the process.** DQStream does not watch its
+memory or hold itself to the figure. To enforce a limit, set one on the container or the service,
+with room above the estimate.
+
+How many partitions a topic has is not known at start. The start is refused if the budget does not
+hold one partition for each pipeline. If it does, the log says how many partitions for each
+pipeline it holds (`partitions_that_fit`), and a pipeline that reads more of them warns once.
+
+The estimate adds up:
+
+| Part | What is counted |
+|---|---|
+| The program | 16 MiB, once. An allowance, rounded up from the [measured](benchmarks.md) 12 to 19 MiB of one pipeline at a steady load |
+| Kafka source | 16 MiB of read-ahead, and 1 MiB of one fetch for each partition, for each pipeline |
+| File source | Its read buffer of 256 KiB |
+| Kafka sink | 4 MiB of messages on their way |
+| `duplicate_ratio` | For each partition and configured check, the set of hashes of at most `max_distinct_values` or `window_size` values, whichever is less: about 1.7 MiB for 100,000 |
+| `text_pattern` | For each partition and configured check, 4 MiB: what a compiled pattern and its cache may grow to. A simple pattern takes far less |
+| `psi_drift`, `null_ratio`, `numeric_statistics` | Under 40 KiB for each partition and check |
+| [Listed records](#records-that-break-a-rule) | `violations.max_records` of them, or `window_size` if less, for each partition and check |
+| [Alert counters](#alerts-after-several-failing-windows) | As many windows as they can remember, and the copy that is saved |
+| Results | Those of the windows that 10,000 records can complete, and one more window of each partition, at 4 KiB a result and its listed records; twice, for the copy a sink writes, and 9 times more for each optional sink and notifier, which may have that many batches waiting |
+
+Small windows cost the most in results: with `window_size: 1`, one batch gives 10,000 results for
+each check.
+
+It takes every part at its worst at the same time, so a process usually holds much less. It does
+not cover everything:
+
+- What the Kafka clients take beyond the read-ahead, the fetches and the queued messages: their
+  bookkeeping for each message, partition and broker. A run that worked off a backlog of 24
+  partitions [peaked at 69 MiB](decisions.md), above the 60 MiB that the program, the source and
+  the sink are counted with.
+- Records larger than usual: a fetch of one larger than 1 MiB, a line of a file, the text of an
+  escaped string while it is read.
+- Windows that `window_duration` closes before they are full, which can give more results in one
+  batch than counted.
+- Baseline files, and what the memory allocator keeps or rounds up.
+- A provider's source, check or sink that does not say what it holds. DQStream names each in a
+  warning.
 
 ## Records that break a rule
 

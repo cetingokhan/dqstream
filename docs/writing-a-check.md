@@ -18,6 +18,9 @@ pub trait Check: Send {
 
     /// Returns the verdict for the window and starts the next one.
     fn finish(&mut self) -> Outcome;
+
+    /// The most bytes the instance holds, if it says; `None` by default.
+    fn memory_bound(&self, records: u64) -> Option<usize> { None }
 }
 ```
 
@@ -203,6 +206,16 @@ fn observe_does_not_allocate_per_record() {
 Run it with the other tests, alone with `./dqdev test -- allocation`, or with
 `cargo test -p <crate> --test allocation`. It counts in a debug build, as CI does: an optimizer may
 remove an allocation that nothing uses.
+
+## The memory bound
+
+Give `memory_bound`, so that the [memory budget](running.md#memory-budget) counts your check:
+the most bytes one instance holds, itself included, while no window has more than `records`
+records. A check with a fixed state returns `std::mem::size_of::<Self>()`, plus what it allocated
+when it was built. One whose state grows with the values, up to a limit of its own, uses the
+smaller of that limit and `records`. The budget warns about a check that does not say.
+
+A source and an output have a `memory_bound` of the same kind, documented in the SDK.
 
 ## A provider of your own
 

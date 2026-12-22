@@ -100,8 +100,8 @@ Measured on 2026-12-19, see [benchmarks](benchmarks.md).
 | Peak resident memory under 100 MB | Confirmed: 15 MiB on Linux at the reference load, 41 MiB while catching up |
 | Resident memory flat when window size grows 100 times | Confirmed: 16 MiB with windows of 1,000 records, 16 MiB with 1,000,000 |
 | Results published with the hardware used | Done |
-| A configurable memory budget | Not done; moved to M2 |
-| A memory regression check in CI | Not done; moved to M2 |
+| A configurable memory budget | Done in M2: an [estimate from the settings](running.md#memory-budget), not an enforced limit |
+| A memory regression check in CI | Done in M2: the [smoke run](development.md#the-smoke-benchmark-in-ci) and the [memory test](development.md#memory-held) |
 
 ## 8. Milestones
 
@@ -156,7 +156,7 @@ Measured on 2026-12-19, see [benchmarks](benchmarks.md).
 - [x] Provider conformance tests ([#27](https://github.com/cetingokhan/dqstream/issues/27))
 - [x] Replace the deprecated `serde_yaml` with `yaml_serde` ([#25](https://github.com/cetingokhan/dqstream/issues/25))
 - [x] Read the pipeline file with `oneyaml`, so the YAML path has no `unsafe` code ([#135](https://github.com/cetingokhan/dqstream/issues/135))
-- [ ] A configurable memory budget, and a memory regression check in CI ([#41](https://github.com/cetingokhan/dqstream/issues/41))
+- [x] A configurable memory budget, and a memory regression check in CI ([#41](https://github.com/cetingokhan/dqstream/issues/41))
 
 ### M3 - Checks and drift
 - [x] Duplicate check (`duplicate_ratio`)

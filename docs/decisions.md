@@ -24,6 +24,25 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Memory budget: an estimate checked at start vs a warning only vs a limit enforced while running
+
+- **Date and version:** 2026-12-22, `0.1.0-rc.1` at commit `9022556` (issue [#41](https://github.com/cetingokhan/dqstream/issues/41))
+- **Goal:** what a configured memory budget does, when what is read and how many partitions there
+  are is not known at start.
+- **Options:** (a) add up the most the settings can need and refuse to start if one partition for
+  each pipeline does not fit, warning later if more partitions are read; (b) the same sum, only
+  warned about; (c) a shared counter that checks reserve from while running, degrading results
+  when it is used up.
+- **Metrics:** what can be promised, what a provider has to do, and the change to results.
+- **Benchmark:** none. The sum is compared with the bytes held by the built-in checks and the
+  processor in `bin/dqstream/tests/memory.rs`, not with the memory of a whole process.
+- **Result:** (c) is the only one that limits anything, but every provider would have to reserve,
+  and a check that is refused memory would give another verdict for the same records. (b) lets a
+  process start that the user said must not need that much. (a) and (b) need one optional method
+  of checks, sources and outputs, and nothing per record.
+- **Chosen:** (a): a budget that someone sets is meant to stop what cannot fit; the documentation
+  says that it is an estimate and limits nothing.
+
 ### HTTP client of the `http` sink and notifier: hyper vs reqwest vs ureq
 
 - **Date and version:** 2026-12-22, `0.1.0-rc.1` at commit `9022556` (issue [#29](https://github.com/cetingokhan/dqstream/issues/29))

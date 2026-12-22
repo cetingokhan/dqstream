@@ -163,6 +163,7 @@ checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 name = "dqstream"
 version = "0.1.0-rc.1"
 dependencies = [
+ "dqstream_processor",
  "dqstream_provider_kafka",
  "dqstream_provider_standard",
  "dqstream_sdk",
@@ -171,6 +172,7 @@ dependencies = [
  "proptest",
  "rdkafka",
  "serde_json",
+ "stats_alloc",
  "tokio",
  "tokio-util",
 ]

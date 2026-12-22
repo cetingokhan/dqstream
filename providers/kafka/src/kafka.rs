@@ -36,7 +36,11 @@ const POLL_TIMEOUT: Duration = Duration::from_secs(5);
 /// Kibibytes `librdkafka` is asked to read ahead; it may overshoot by one fetch. Its default of
 /// 64 MiB fills up whenever the engine is behind, and would be most of the memory the process
 /// uses.
-const PREFETCH_KIB: &str = "16384";
+const PREFETCH_KIB: usize = 16 * 1024;
+
+/// What one fetch brings of a partition at most, unless a record is larger: the default of
+/// `max.partition.fetch.bytes`, which is not set here.
+const FETCH_BYTES_PER_PARTITION: usize = 1024 * 1024;
 
 /// How long `librdkafka` waits before reading ahead again once that limit is reached. With its
 /// default of a second, a small limit would starve the engine.
@@ -153,7 +157,7 @@ impl KafkaSource {
             .set("enable.auto.commit", "false")
             // The engine tracks the positions; the client's own stored offsets are never used.
             .set("enable.auto.offset.store", "false")
-            .set("queued.max.messages.kbytes", PREFETCH_KIB)
+            .set("queued.max.messages.kbytes", PREFETCH_KIB.to_string())
             .set("fetch.queue.backoff.ms", PREFETCH_BACKOFF_MS)
             // Start from earliest unread offset on first run.
             .set("auto.offset.reset", "earliest")
@@ -502,6 +506,11 @@ async fn wait_serving<T>(
 impl Source for KafkaSource {
     fn stream(&self) -> &str {
         &self.topic
+    }
+
+    fn memory_bound(&self, lanes: usize) -> Option<usize> {
+        // A fetch lands on top of what was read ahead already.
+        Some((PREFETCH_KIB * 1024).saturating_add(lanes.saturating_mul(FETCH_BYTES_PER_PARTITION)))
     }
 
     fn poll<'a>(

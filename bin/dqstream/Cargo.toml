@@ -19,6 +19,8 @@ tokio-util = { workspace = true }
 serde_json = { workspace = true }
 rdkafka = { workspace = true }
 proptest = { workspace = true }
+stats_alloc = { workspace = true }
+dqstream_processor = { workspace = true }
 
 [lints]
 workspace = true

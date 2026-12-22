@@ -100,8 +100,8 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 | En yüksek bellek kullanımı (RSS) 100 MB'ın altında | Doğrulandı: Linux'ta referans yükte 15 MiB, birikmiş veriyi işlerken 41 MiB |
 | Pencere boyutu 100 kat büyüdüğünde bellek sabit kalır | Doğrulandı: 1.000 kayıtlık pencerede 16 MiB, 1.000.000'da 16 MiB |
 | Sonuçlar kullanılan donanımla birlikte yayınlanır | Yapıldı |
-| Ayarlanabilir bellek bütçesi | Yapılmadı; M2'ye taşındı |
-| CI'da bellek regresyon kontrolü | Yapılmadı; M2'ye taşındı |
+| Ayarlanabilir bellek bütçesi | M2'de yapıldı: [ayarlardan hesaplanan bir tahmin](running.md#memory-budget), zorlanan bir sınır değil |
+| CI'da bellek regresyon kontrolü | M2'de yapıldı: [smoke çalıştırması](development.md#the-smoke-benchmark-in-ci) ve [bellek testi](development.md#memory-held) |
 
 ## 8. Kilometre Taşları
 
@@ -156,7 +156,7 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 - [x] Provider uyumluluk testleri ([#27](https://github.com/cetingokhan/dqstream/issues/27))
 - [x] Kullanımdan kaldırılmış `serde_yaml` yerine `yaml_serde` ([#25](https://github.com/cetingokhan/dqstream/issues/25))
 - [x] Pipeline dosyasını `oneyaml` ile oku, YAML yolunda `unsafe` kod kalmasın ([#135](https://github.com/cetingokhan/dqstream/issues/135))
-- [ ] Ayarlanabilir bellek bütçesi ve CI'da bellek regresyon kontrolü ([#41](https://github.com/cetingokhan/dqstream/issues/41))
+- [x] Ayarlanabilir bellek bütçesi ve CI'da bellek regresyon kontrolü ([#41](https://github.com/cetingokhan/dqstream/issues/41))
 
 ### M3 - Kontroller ve drift
 - [x] Tekrar eden kayıt kontrolü (`duplicate_ratio`)

@@ -206,6 +206,10 @@ impl Check for NumericStatistics {
         RecordVerdict::Pass
     }
 
+    fn memory_bound(&self, _records: u64) -> Option<usize> {
+        Some(std::mem::size_of::<Self>())
+    }
+
     #[expect(
         clippy::cast_precision_loss,
         reason = "window sizes are far below 2^52"

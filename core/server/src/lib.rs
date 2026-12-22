@@ -15,6 +15,7 @@
 //! ```
 
 pub mod bootstrap;
+mod budget;
 mod cli;
 /// The configuration files.
 pub mod config;

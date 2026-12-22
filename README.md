@@ -94,6 +94,7 @@ override it.
 |---|---|
 | `DQSTREAM_PIPELINES_PATH` | Path of the pipeline definitions file (default `pipelines.yaml`) |
 | `DQSTREAM_HEALTH_ADDRESS` | Where to answer health probes, such as `0.0.0.0:9000` |
+| `DQSTREAM_MEMORY_BUDGET_MIB` | Refuse to start if the pipelines can need more memory by [estimate](docs/running.md#memory-budget) |
 | `RUST_LOG` | Log filter, for example `info` or `debug` |
 
 `pipelines.yaml` defines the pipelines:

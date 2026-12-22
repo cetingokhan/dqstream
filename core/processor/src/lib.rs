@@ -8,11 +8,13 @@
 
 mod alerts;
 mod extract;
+mod footprint;
 mod violations;
 mod window;
 
 pub use alerts::AlertCounter;
 pub use extract::Extractor;
+pub use footprint::Footprint;
 pub use violations::{MAX_VALUE_BYTES, MAX_VIOLATION_RECORDS, ViolationSettings};
 pub use window::{
     CheckBuilder, CheckSpec, ClosedWindow, Processor, TargetSpec, WindowLimits, parse_duration,

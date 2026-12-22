@@ -156,6 +156,11 @@ impl Output for FileOutput {
         vec![self.path.clone()]
     }
 
+    fn memory_bound(&self) -> Option<usize> {
+        // The lines are the one copy of the results that the engine counts for every output.
+        Some(0)
+    }
+
     fn publish<'a>(&'a mut self, results: &'a [CheckResult]) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(async move {
             let mut lines = Vec::new();

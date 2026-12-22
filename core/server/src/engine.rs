@@ -5,6 +5,7 @@
 
 use std::{
     collections::HashMap,
+    num::NonZeroU64,
     path::{Path, PathBuf},
     process::ExitCode,
     sync::Arc,
@@ -21,14 +22,14 @@ use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
 
 use crate::{
-    bootstrap,
+    bootstrap, budget,
     cli::{self, Arguments, Command},
     config::{AppConfig, ExtractMode, PipelineConfig, PipelinesFile, Publish},
     connections,
     extras::{Extra, Receiver},
     filter::Filtered,
     health::Health,
-    pipeline::PipelineRunner,
+    pipeline::{MAX_BATCH, PipelineRunner},
     state::{self, FileStateStore},
     variables::Variables,
 };
@@ -162,6 +163,37 @@ struct Parts {
     writes: Vec<(String, PathBuf)>,
 }
 
+/// Refuses pipelines that cannot be shown to fit in the memory budget, and says how many lanes
+/// each may read within it; `None` without a budget.
+///
+/// # Arguments
+///
+/// * `budget_mib` - the memory budget, if one is set.
+/// * `pipelines` - the pipelines that are about to run.
+fn within_budget(
+    budget_mib: Option<NonZeroU64>,
+    pipelines: &[Parts],
+) -> Result<Option<usize>, Error> {
+    let Some(budget_mib) = budget_mib else {
+        return Ok(None);
+    };
+    let mut planned = Vec::new();
+    for parts in pipelines {
+        let footprint = parts
+            .processor
+            .footprint(MAX_BATCH as u64)
+            .map_err(|e| within(&format!("Pipeline '{}'", parts.name), e))?;
+        planned.push(budget::Pipeline {
+            name: &parts.name,
+            source: parts.source.as_ref(),
+            outputs: &parts.outputs,
+            extras: &parts.extras,
+            footprint,
+        });
+    }
+    budget::check(budget_mib, &planned).map(Some)
+}
+
 /// Pairs each file a part writes with the name of the part.
 ///
 /// # Arguments
@@ -253,6 +285,24 @@ impl Engine {
         cancel: &CancellationToken,
         health: &Health,
     ) -> Result<Vec<Running>, Error> {
+        self.start_within(file, cancel, health, None)
+    }
+
+    /// Starts the pipelines, if their settings fit in the memory budget.
+    ///
+    /// # Arguments
+    ///
+    /// * `file` - the pipeline definitions.
+    /// * `cancel` - cancel it to stop the pipelines.
+    /// * `health` - where each pipeline reports how it is doing.
+    /// * `budget_mib` - the memory budget, if one is set.
+    fn start_within(
+        &self,
+        file: &PipelinesFile,
+        cancel: &CancellationToken,
+        health: &Health,
+        budget_mib: Option<NonZeroU64>,
+    ) -> Result<Vec<Running>, Error> {
         let mut pipelines = Vec::new();
         let mut written = Written::default();
         for config in &file.pipelines {
@@ -273,6 +323,8 @@ impl Engine {
             }
         }
 
+        let fits = within_budget(budget_mib, &pipelines)?;
+
         Ok(pipelines
             .into_iter()
             .map(|parts| {
@@ -286,7 +338,8 @@ impl Engine {
                     cancel.child_token(),
                 )
                 .also_feeding(parts.extras)
-                .reporting(health.reporter(&name));
+                .reporting(health.reporter(&name))
+                .within_budget(fits);
                 if let Some(state) = parts.state {
                     runner = runner.keeping(Box::new(state));
                 }
@@ -463,7 +516,7 @@ impl Engine {
         let file = bootstrap::load_pipelines(&config.pipelines_path)?;
 
         if arguments.command == Command::Check {
-            self.check(&file)?;
+            self.check_within(&file, config.memory_budget_mib)?;
             println!(
                 "configuration is valid: {} pipeline(s)",
                 file.pipelines.len()
@@ -483,14 +536,30 @@ impl Engine {
     ///
     /// Returns the first pipeline that cannot be built.
     pub fn check(&self, file: &PipelinesFile) -> Result<(), Error> {
+        self.check_within(file, None)
+    }
+
+    /// [`Engine::check`], with the memory budget.
+    ///
+    /// # Arguments
+    ///
+    /// * `file` - the pipeline definitions.
+    /// * `budget_mib` - the memory budget, if one is set.
+    fn check_within(
+        &self,
+        file: &PipelinesFile,
+        budget_mib: Option<NonZeroU64>,
+    ) -> Result<(), Error> {
         let mut written = Written::default();
+        let mut pipelines = Vec::new();
         for config in &file.pipelines {
             let parts = self
                 .assemble(config, &file.connections)
                 .map_err(|e| within(&format!("Pipeline '{}'", config.name), e))?;
             written.claim(&config.name, &parts.writes)?;
+            pipelines.push(parts);
         }
-        Ok(())
+        within_budget(budget_mib, &pipelines).map(|_| ())
     }
 
     /// Runs the pipelines until Ctrl+C or `SIGTERM`.
@@ -519,7 +588,7 @@ impl Engine {
 
         // Cancelling this token stops every pipeline.
         let cancel = CancellationToken::new();
-        let running = self.start_observed(file, &cancel, &health)?;
+        let running = self.start_within(file, &cancel, &health, config.memory_budget_mib)?;
 
         info!(pipelines = running.len(), "Pipelines started");
 

@@ -134,6 +134,13 @@ impl Check for PsiDrift {
         RecordVerdict::Pass
     }
 
+    fn memory_bound(&self, _records: u64) -> Option<usize> {
+        // The counts of this instance, and the edges and expected shares of the baseline, which
+        // instances share: counted for each, which is more than is held.
+        let bins = self.counts.len();
+        Some(std::mem::size_of::<Self>() + 4 * (bins + 1) * std::mem::size_of::<u64>())
+    }
+
     fn finish(&mut self) -> Outcome {
         let samples = std::mem::take(&mut self.samples);
         let ignored = std::mem::take(&mut self.ignored);

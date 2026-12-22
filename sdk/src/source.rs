@@ -140,6 +140,18 @@ pub trait Source: Send {
     /// Name of the topic or stream being read, as results report it.
     fn stream(&self) -> &str;
 
+    /// The most memory the source holds, in bytes, while it reads `lanes` lanes, as far as its
+    /// settings decide it: what it reads ahead, not what a single record takes. `None`, the
+    /// default, if it does not say. It is added up for the memory budget and enforces nothing.
+    ///
+    /// # Arguments
+    ///
+    /// * `lanes` - how many lanes are read, at least 1.
+    fn memory_bound(&self, lanes: usize) -> Option<usize> {
+        let _ = lanes;
+        None
+    }
+
     /// Hands up to `max` records to `handler` and returns how many there were.
     ///
     /// Waits a bounded time for the first record and returns `Ok(0)` if none arrives.

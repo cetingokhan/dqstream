@@ -1,7 +1,11 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
-use std::{net::SocketAddr, num::NonZeroU32, path::PathBuf};
+use std::{
+    net::SocketAddr,
+    num::{NonZeroU32, NonZeroU64},
+    path::PathBuf,
+};
 
 use dqstream_processor::ViolationSettings;
 use dqstream_sdk::Status;
@@ -19,6 +23,9 @@ pub struct AppConfig {
     pub pipelines_path: String,
     /// Where to answer health probes, such as `0.0.0.0:9000`; nowhere if not set.
     pub health_address: Option<SocketAddr>,
+    /// Memory in MiB that the settings of the pipelines have to fit in by estimate, or DQStream
+    /// does not start. Nothing is estimated if not set, and nothing is limited either way.
+    pub memory_budget_mib: Option<NonZeroU64>,
 }
 
 impl Default for AppConfig {
@@ -26,6 +33,7 @@ impl Default for AppConfig {
         Self {
             pipelines_path: "pipelines.yaml".to_string(),
             health_address: None,
+            memory_budget_mib: None,
         }
     }
 }
