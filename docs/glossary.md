@@ -26,14 +26,17 @@ Positions of different lanes cannot be compared with each other.
 
 | Term | Meaning |
 |---|---|
-| Target | A field that is checked, with the rule that finds it and its checks |
+| Target | What a list of checks looks at: a field with the rule that finds it, or several fields of a record under one name |
+| Record check | A check that looks at [several fields](running.md#checks-of-several-fields) of each record together, such as `rule` |
+| Expression | A condition over the fields of a record, written in the pipeline file for the [`rule` check](../providers/standard/docs/index.md#record-check-rule). It is a setting, not loaded code |
+| Undecided | What a part of an expression comes to if a value it needs is missing, `null` or of another type |
 | Extraction | Taking the field out of a record. `json_root` is a path from the root of a JSON record, such as `$.payload.amount` |
 | Missing, null, composite | The record has no such field; the field holds `null`; the field holds an object or a list where a value was expected |
 | Malformed record | A record that could not be read, such as one that is not valid JSON or has no payload. It is counted, not checked |
-| Check | A rule that looks at the values of one field in one window and decides. It keeps a summary, never the records |
+| Check | A rule that looks at the values of one field, or of several fields of each record, in one window and decides. It keeps a summary, never the records |
 | Duplicate | A value that appeared before in the same window, so in the same lane. A result written twice is something else, see [Result ID](contracts.md#result-id) |
 | Kind | The name a provider registers a component under, such as `kafka` or `null_ratio` |
-| Check name | What tells the checks of one field apart. It is the kind unless the configuration says otherwise |
+| Check name | What tells the checks of one field or record apart. It is the kind unless the configuration says otherwise |
 | Violation | A record that breaks the rule of a check that judges single records. A window can pass and still have violations |
 | Baseline | A file with the distribution a field is expected to have: counts in fixed bins. A check compares every window with it ([contract](contracts.md#baseline-file)) |
 | Bin | A range of values between two cut points (`edges`) of a baseline; the first and the last are open |
@@ -45,7 +48,7 @@ Positions of different lanes cannot be compared with each other.
 
 | Term | Meaning |
 |---|---|
-| Result | What one check decided about one field in one window; see the [contract](contracts.md#result-message) |
+| Result | What one check decided about one field or record in one window; see the [contract](contracts.md#result-message) |
 | Status | `passed`, `failed`, or `error` when the check could not decide |
 | Severity | How much the result matters: `info`, `warning` or `critical` |
 | Observed, threshold | The measured value, and the limit it was compared with |

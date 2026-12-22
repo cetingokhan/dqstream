@@ -6,7 +6,9 @@
 use std::{hint::black_box, sync::Arc, time::Instant};
 
 use anyhow::{Result, ensure};
-use dqstream_processor::{CheckSpec, Processor, TargetSpec, ViolationSettings, WindowLimits};
+use dqstream_processor::{
+    CheckSpec, Processor, RecordCheckSpec, RecordSpec, TargetSpec, ViolationSettings, WindowLimits,
+};
 use dqstream_provider_standard::StandardProvider;
 use dqstream_sdk::{Provider, Record, RecordHandler, Registry, Settings};
 use serde_json::{Value, json};
@@ -20,6 +22,12 @@ use crate::{
 /// Checked fields of each record.
 const FIELDS: usize = 5;
 
+/// What the report calls `null_ratio` on every field and [`RULE`] on the record.
+const WITH_RULE: &str = "null_ratio + rule";
+
+/// A rule over two numbers and a text of the record, as people would write one.
+const RULE: &str = "amount >= 0 && limit <= 1000 && currency != \"none\"";
+
 /// Records of each run.
 const RECORDS: u32 = 3_000_000;
 /// Records a lane delivers in a row in the other shapes.
@@ -28,32 +36,45 @@ const LANE_RUN: u32 = 500;
 const RUNS: usize = 5;
 
 /// Measures extraction and checks, and prints the time per record: with `null_ratio` alone,
-/// with each other check added to it, and with all of them.
+/// with each other check added to it, with all of them, and with a rule over three fields.
 pub(crate) fn run() -> Result<Value> {
     println!(
         "core: {RECORD_BYTES} B records, {FIELDS} fields, window 1000, one thread, median of {RUNS} runs"
     );
     let records = Records::new(FIELDS);
     let reference = |number: u32| (number % 3, records.payload(0, u64::from(number)));
-    let baseline = measure(Checks::NULL_RATIO, reference)?;
+    let baseline = measure(Checks::NULL_RATIO, false, reference)?;
     let mut with = serde_json::Map::new();
     for set in EXTRA
         .iter()
         .filter_map(|kind| Checks::with(kind))
         .chain([Checks::ALL])
     {
-        let nanos = measure(set, reference)?;
-        println!(
-            "    {:+.0} ns per record more than null_ratio alone",
-            nanos[RUNS / 2] - baseline[RUNS / 2]
-        );
+        let nanos = measure(set, false, reference)?;
+        println!("{}", more(&nanos, &baseline));
         with.insert(set.name(), figures(&nanos));
     }
+    let nanos = measure(Checks::NULL_RATIO, true, reference)?;
+    println!("{}", more(&nanos, &baseline));
+    with.insert(WITH_RULE.into(), figures(&nanos));
     Ok(json!({
         "nanoseconds_per_record": figures(&baseline),
         "with": with,
         "shapes": shapes()?,
     }))
+}
+
+/// How much more a record costs than with `null_ratio` alone.
+///
+/// # Arguments
+///
+/// * `nanos` - the times of the runs, sorted.
+/// * `baseline` - the same with `null_ratio` alone.
+fn more(nanos: &[f64], baseline: &[f64]) -> String {
+    format!(
+        "    {:+.0} ns per record more than null_ratio alone",
+        nanos[RUNS / 2] - baseline[RUNS / 2]
+    )
 }
 
 /// Measures the other record shapes with `null_ratio` alone and with all checks. Each lane
@@ -69,7 +90,7 @@ fn shapes() -> Result<Value> {
         };
         let mut sets = serde_json::Map::new();
         for set in [Checks::NULL_RATIO, Checks::ALL] {
-            sets.insert(set.name(), figures(&measure(set, source)?));
+            sets.insert(set.name(), figures(&measure(set, false, source)?));
         }
         report.insert(shape.name().into(), Value::Object(sets));
     }
@@ -90,15 +111,20 @@ fn figures(nanos: &[f64]) -> Value {
 /// # Arguments
 ///
 /// * `checks` - the checks of every field.
+/// * `rule` - adds [`RULE`].
 /// * `source` - the lane and the bytes of record `n`.
 ///
 /// # Returns
 ///
 /// The nanoseconds per record of each run, sorted.
-fn measure<'a>(checks: Checks, source: impl Fn(u32) -> (u32, &'a [u8])) -> Result<Vec<f64>> {
+fn measure<'a>(
+    checks: Checks,
+    rule: bool,
+    source: impl Fn(u32) -> (u32, &'a [u8]),
+) -> Result<Vec<f64>> {
     let mut nanos = Vec::with_capacity(RUNS);
     for _ in 0..RUNS {
-        let mut processor = processor(checks)?;
+        let mut processor = processor(checks, rule)?;
         let mut windows = 0;
         let start = Instant::now();
         for number in 0..RECORDS {
@@ -120,7 +146,11 @@ fn measure<'a>(checks: Checks, source: impl Fn(u32) -> (u32, &'a [u8])) -> Resul
     nanos.sort_by(f64::total_cmp);
     println!(
         "  {}: {:.0} ns per record, {:.0} records per second (runs: {:.0} to {:.0} ns)",
-        checks.name(),
+        if rule {
+            WITH_RULE.into()
+        } else {
+            checks.name()
+        },
         nanos[RUNS / 2],
         1e9 / nanos[RUNS / 2],
         nanos[0],
@@ -134,7 +164,8 @@ fn measure<'a>(checks: Checks, source: impl Fn(u32) -> (u32, &'a [u8])) -> Resul
 /// # Arguments
 ///
 /// * `checks` - the checks of every field.
-fn processor(checks: Checks) -> Result<Processor> {
+/// * `rule` - adds [`RULE`].
+fn processor(checks: Checks, rule: bool) -> Result<Processor> {
     let mut registry = Registry::default();
     StandardProvider.register(&mut registry)?;
     let registry = Arc::new(registry);
@@ -168,5 +199,36 @@ fn processor(checks: Checks) -> Result<Processor> {
         records: Some(1000),
         ..WindowLimits::default()
     };
-    Ok(Processor::new("bench", "bench", limits, targets)?)
+    let records = rule.then(|| rule_spec(&registry)).into_iter().collect();
+    Ok(Processor::with_records(
+        "bench", "bench", limits, targets, records,
+    )?)
+}
+
+/// The record with [`RULE`]: two of its fields hold numbers and one holds text.
+///
+/// # Arguments
+///
+/// * `registry` - offers the check.
+fn rule_spec(registry: &Arc<Registry>) -> RecordSpec {
+    let names = ["amount", "limit", "currency"];
+    let registry = Arc::clone(registry);
+    RecordSpec {
+        name: "record".into(),
+        fields: names
+            .iter()
+            .zip([0, 1, 2])
+            .map(|(name, field)| ((*name).into(), format!("$.payload.{}", field_name(field))))
+            .collect(),
+        checks: vec![RecordCheckSpec {
+            name: "rule".into(),
+            kind: "rule".into(),
+            violations: ViolationSettings::default(),
+            alert_after: None,
+            build: Box::new(move || {
+                let settings = json!({ "expect": RULE, "max_violation_ratio": 0.1 });
+                registry.create_record_check("rule", &Settings::new(settings), &names)
+            }),
+        }],
+    }
 }

@@ -6,6 +6,7 @@ for streams, and its providers. Implement one of these traits to add:
 | Trait | Adds |
 |---|---|
 | `Check` | a data quality rule over a window of records |
+| `RecordCheck` | the same over several fields of each record |
 | `Source` | a stream to read |
 | `Output` | a place for results |
 | `Notifier` | someone to tell about alerts |

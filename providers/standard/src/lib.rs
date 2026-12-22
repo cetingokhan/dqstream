@@ -8,6 +8,7 @@ pub mod baseline;
 #[cfg(test)]
 mod conformance;
 mod duplicate_ratio;
+mod expression;
 mod file_output;
 mod file_source;
 mod http;
@@ -16,6 +17,7 @@ mod http_server;
 mod null_ratio;
 mod numeric_statistics;
 mod psi_drift;
+mod rule;
 #[cfg(test)]
 mod test_dir;
 mod text_pattern;
@@ -30,6 +32,7 @@ pub use http::{Hidden, HttpConfig, HttpNotifier, HttpOutput};
 pub use null_ratio::{NullRatio, NullRatioSettings};
 pub use numeric_statistics::{NumericStatistics, NumericStatisticsSettings};
 pub use psi_drift::{PsiDrift, PsiDriftSettings};
+pub use rule::{Rule, RuleSettings};
 pub use text_pattern::{TextPattern, TextPatternSettings};
 
 /// Offers the built-in checks, the `file` source and output, and the `http` output and notifier.
@@ -71,6 +74,9 @@ impl Provider for StandardProvider {
         let baselines = Baselines::default();
         registry.add_check("psi_drift", move |settings| {
             Ok(Box::new(PsiDrift::new(&settings.parse()?, &baselines)?))
+        })?;
+        registry.add_record_check("rule", |settings, fields| {
+            Ok(Box::new(Rule::new(&settings.parse()?, fields)?))
         })
     }
 }

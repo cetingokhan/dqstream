@@ -12,7 +12,7 @@ use proptest::{collection::vec, prelude::*, sample::select};
 mod harness;
 
 /// What a damaged line can be given in place of what it had.
-const AWKWARD: [&str; 26] = [
+const AWKWARD: [&str; 30] = [
     "",
     "0",
     "-1",
@@ -37,6 +37,10 @@ const AWKWARD: [&str; 26] = [
     "<<: *broker",
     "plugin: x",
     "999999999999h",
+    "amount >",
+    "((((amount))))",
+    "amount in [1, 'a']",
+    "record: order",
     "connection_ref: brokers",
     "brokers",
 ];

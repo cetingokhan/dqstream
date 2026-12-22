@@ -40,7 +40,6 @@ Data and platform engineers whose messages are individually valid but drift over
 
 ### Not in v0.1
 - `regex` extraction (first candidate after v0.1)
-- Rules written as expressions
 - Avro, Protobuf, Schema Registry
 - Apache Iggy (see section 10), Redis Streams, Arrow Flight, Pub/Sub
 - Running several replicas or a multi-node cluster
@@ -85,7 +84,7 @@ Data and platform engineers whose messages are individually valid but drift over
 | Check API | `observe`, which judges each record, then `finish()` for the window | No check needs the whole window in memory |
 | Source API | Lend the payload without copying | No copy per message |
 | Apache Arrow | Not in the core path | Incremental accumulators do not need it |
-| Rules | Built-in checks in Rust first; rules written as expressions come later, in a provider of their own | Who does not use expressions pays nothing for them |
+| Rules | Built-in checks in Rust, one of which takes its rule as an expression (`rule`) | Who does not use expressions pays nothing for them |
 | Reference windows | The engine keeps the aggregates; after a restart they are built again by reading the data again | No state file or database for them |
 | State | `StateStore` trait, atomic file snapshot by default | Faster builds, easier contribution; RocksDB can be an optional feature later |
 | librdkafka | Set prefetch limits explicitly | Its defaults would dominate the memory footprint |
@@ -162,7 +161,7 @@ Measured on 2026-12-19, see [benchmarks](benchmarks.md).
 - [x] Duplicate check (`duplicate_ratio`)
 - [x] Groundwork for rules: records that break a rule are reported
 - [ ] Type/schema, range, set, volume and freshness checks ([#30](https://github.com/cetingokhan/dqstream/issues/30), [#31](https://github.com/cetingokhan/dqstream/issues/31), [#32](https://github.com/cetingokhan/dqstream/issues/32), [#33](https://github.com/cetingokhan/dqstream/issues/33), [#34](https://github.com/cetingokhan/dqstream/issues/34))
-- [ ] Rules across the fields of a record, with a built-in check for conditions and comparisons ([#81](https://github.com/cetingokhan/dqstream/issues/81), [#82](https://github.com/cetingokhan/dqstream/issues/82))
+- [x] Rules across the fields of a record, with a built-in check for conditions and comparisons ([#81](https://github.com/cetingokhan/dqstream/issues/81), [#82](https://github.com/cetingokhan/dqstream/issues/82))
 - [ ] Unreadable record check ([#84](https://github.com/cetingokhan/dqstream/issues/84))
 - [x] Text pattern and length check ([#85](https://github.com/cetingokhan/dqstream/issues/85))
 - [x] Numeric statistics of a window ([#86](https://github.com/cetingokhan/dqstream/issues/86))
@@ -187,7 +186,7 @@ Measured on 2026-12-19, see [benchmarks](benchmarks.md).
 ### After v0.1
 [Message formats](design/message-formats.md) other than JSON: the `format` setting ([#169](https://github.com/cetingokhan/dqstream/issues/169)), then plain and delimited text ([#170](https://github.com/cetingokhan/dqstream/issues/170), [#171](https://github.com/cetingokhan/dqstream/issues/171)), Avro ([#172](https://github.com/cetingokhan/dqstream/issues/172)), the schema registry ([#173](https://github.com/cetingokhan/dqstream/issues/173)) and Protobuf ([#174](https://github.com/cetingokhan/dqstream/issues/174)). MessagePack, CBOR and AWS Glue when someone needs them ([#175](https://github.com/cetingokhan/dqstream/issues/175), [#176](https://github.com/cetingokhan/dqstream/issues/176))
 
-Providers for Apache Iggy ([#45](https://github.com/cetingokhan/dqstream/issues/45), [#46](https://github.com/cetingokhan/dqstream/issues/46), [#47](https://github.com/cetingokhan/dqstream/issues/47), [#48](https://github.com/cetingokhan/dqstream/issues/48)), webhook alerts ([#49](https://github.com/cetingokhan/dqstream/issues/49)) and Prometheus ([#50](https://github.com/cetingokhan/dqstream/issues/50)), more sources, several replicas, checks for distinct values, sequence order and percentiles ([#87](https://github.com/cetingokhan/dqstream/issues/87), [#88](https://github.com/cetingokhan/dqstream/issues/88), [#89](https://github.com/cetingokhan/dqstream/issues/89)), and a provider for rules written as expressions ([#94](https://github.com/cetingokhan/dqstream/issues/94), [#95](https://github.com/cetingokhan/dqstream/issues/95)). An architecture for high-volume deployments is open as a suggestion ([#90](https://github.com/cetingokhan/dqstream/issues/90)), and benchmark adapters for Deequ and Stream DaQ ([#75](https://github.com/cetingokhan/dqstream/issues/75)).
+Providers for Apache Iggy ([#45](https://github.com/cetingokhan/dqstream/issues/45), [#46](https://github.com/cetingokhan/dqstream/issues/46), [#47](https://github.com/cetingokhan/dqstream/issues/47), [#48](https://github.com/cetingokhan/dqstream/issues/48)), webhook alerts ([#49](https://github.com/cetingokhan/dqstream/issues/49)) and Prometheus ([#50](https://github.com/cetingokhan/dqstream/issues/50)), more sources, several replicas, checks for distinct values, sequence order and percentiles ([#87](https://github.com/cetingokhan/dqstream/issues/87), [#88](https://github.com/cetingokhan/dqstream/issues/88), [#89](https://github.com/cetingokhan/dqstream/issues/89)), and values of the reference window in expressions ([#95](https://github.com/cetingokhan/dqstream/issues/95)). An architecture for high-volume deployments is open as a suggestion ([#90](https://github.com/cetingokhan/dqstream/issues/90)), and benchmark adapters for Deequ and Stream DaQ ([#75](https://github.com/cetingokhan/dqstream/issues/75)).
 
 Also kept for later quality rules: **sliding windows** ([#76](https://github.com/cetingokhan/dqstream/issues/76)), **joins between streams** ([#77](https://github.com/cetingokhan/dqstream/issues/77)) and running as a
 **multi-node cluster** ([#78](https://github.com/cetingokhan/dqstream/issues/78)). Each needs its own design first: a join has to hold keys or records, which

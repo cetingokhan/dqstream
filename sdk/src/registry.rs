@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, fmt};
 
 use serde::de::DeserializeOwned;
 
-use crate::{Check, Error, Notifier, Output, Source};
+use crate::{Check, Error, Notifier, Output, RecordCheck, Source};
 
 /// The settings of one configured component, as written by the user.
 #[derive(Clone, Default)]
@@ -46,6 +46,14 @@ impl Settings {
 /// Builds a component from its settings.
 pub type Factory<T> = Box<dyn Fn(&Settings) -> Result<Box<T>, Error> + Send + Sync>;
 
+/// Builds a record check from its settings and the names of the fields it is given, in the order
+/// in which it is given their values.
+pub type RecordCheckFactory =
+    Box<dyn Fn(&Settings, &[&str]) -> Result<Box<dyn RecordCheck>, Error> + Send + Sync>;
+
+/// What a record check is called in messages and in [`Registry::kinds`].
+const RECORD_CHECK: &str = "record check";
+
 /// A crate that adds sources, checks, outputs or notifiers.
 pub trait Provider {
     /// Name shown in logs and errors.
@@ -64,21 +72,21 @@ pub trait Provider {
 }
 
 /// The factories of one extension point, by kind.
-struct Kinds<T: ?Sized>(BTreeMap<&'static str, Factory<T>>);
+struct Kinds<F>(BTreeMap<&'static str, F>);
 
-impl<T: ?Sized> Default for Kinds<T> {
+impl<F> Default for Kinds<F> {
     fn default() -> Self {
         Self(BTreeMap::new())
     }
 }
 
-impl<T: ?Sized> fmt::Debug for Kinds<T> {
+impl<F> fmt::Debug for Kinds<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_set().entries(self.0.keys()).finish()
     }
 }
 
-impl<T: ?Sized> Kinds<T> {
+impl<F> Kinds<F> {
     /// Adds a factory, unless the kind is taken; `what` names the extension point in errors.
     ///
     /// # Arguments
@@ -86,7 +94,7 @@ impl<T: ?Sized> Kinds<T> {
     /// * `what` - the extension point, for messages.
     /// * `kind` - the name to offer.
     /// * `factory` - builds a component from its settings.
-    fn add(&mut self, what: &str, kind: &'static str, factory: Factory<T>) -> Result<(), Error> {
+    fn add(&mut self, what: &str, kind: &'static str, factory: F) -> Result<(), Error> {
         if self.0.contains_key(kind) {
             return Err(Error::Config(format!(
                 "{what} '{kind}' is registered twice"
@@ -96,22 +104,20 @@ impl<T: ?Sized> Kinds<T> {
         Ok(())
     }
 
-    /// Builds the component of `kind`, naming the supported kinds if there is no such one.
+    /// The factory of `kind`, or an error naming the supported kinds if there is no such one.
     ///
     /// # Arguments
     ///
     /// * `what` - the extension point, for messages.
     /// * `kind` - the configured name.
-    /// * `settings` - handed to the factory.
-    fn create(&self, what: &str, kind: &str, settings: &Settings) -> Result<Box<T>, Error> {
-        let factory = self.0.get(kind).ok_or_else(|| {
+    fn factory(&self, what: &str, kind: &str) -> Result<&F, Error> {
+        self.0.get(kind).ok_or_else(|| {
             let offered: Vec<&str> = self.0.keys().copied().collect();
             Error::Config(format!(
                 "unsupported {what} kind '{kind}'. Supported: [{}]",
                 offered.join(", ")
             ))
-        })?;
-        factory(settings)
+        })
     }
 }
 
@@ -121,7 +127,10 @@ macro_rules! extension_points {
         /// Everything the compiled-in providers offer, by kind.
         #[derive(Debug, Default)]
         pub struct Registry {
-            $($field: Kinds<dyn $trait>,)*
+            $($field: Kinds<Factory<dyn $trait>>,)*
+            /// The checks that look at several fields; made by hand, as they are built from the
+            /// names of the fields, too.
+            record_checks: Kinds<RecordCheckFactory>,
         }
 
         impl Registry {
@@ -131,7 +140,53 @@ macro_rules! extension_points {
             pub fn kinds(&self) -> Vec<(&'static str, &'static str)> {
                 let mut kinds = Vec::new();
                 $(kinds.extend(self.$field.0.keys().map(|kind| ($what, *kind)));)*
+                kinds.extend(self.record_checks.0.keys().map(|kind| (RECORD_CHECK, *kind)));
                 kinds
+            }
+
+            /// Offers a check of several fields of a record under the name `kind`.
+            ///
+            /// The names of the fields are chosen in the pipeline file, so the factory refuses
+            /// settings that name one it was not given.
+            ///
+            /// # Arguments
+            ///
+            /// * `kind` - the name used in the configuration.
+            /// * `factory` - builds a component from its settings and the names of the fields, in
+            ///   the order in which the check is given their values.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`Error::Config`] if the kind is already taken by another record check.
+            pub fn add_record_check(
+                &mut self,
+                kind: &'static str,
+                factory: impl Fn(&Settings, &[&str]) -> Result<Box<dyn RecordCheck>, Error>
+                + Send
+                + Sync
+                + 'static,
+            ) -> Result<(), Error> {
+                self.record_checks.add(RECORD_CHECK, kind, Box::new(factory))
+            }
+
+            /// Builds the record check configured as `kind`.
+            ///
+            /// # Arguments
+            ///
+            /// * `kind` - the name used in the configuration.
+            /// * `settings` - handed to the factory.
+            /// * `fields` - the names of the fields, in the order of their values.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`Error::Config`] if no provider offers the kind, or the factory's error.
+            pub fn create_record_check(
+                &self,
+                kind: &str,
+                settings: &Settings,
+                fields: &[&str],
+            ) -> Result<Box<dyn RecordCheck>, Error> {
+                self.record_checks.factory(RECORD_CHECK, kind)?(settings, fields)
             }
 
             $(
@@ -171,7 +226,7 @@ macro_rules! extension_points {
                     kind: &str,
                     settings: &Settings,
                 ) -> Result<Box<dyn $trait>, Error> {
-                    self.$field.create($what, kind, settings)
+                    self.$field.factory($what, kind)?(settings)
                 }
             )*
         }
@@ -261,5 +316,39 @@ mod tests {
     fn does_not_print_what_the_settings_hold() {
         let settings = Settings::new(serde_json::json!({ "password": "hunter2" }));
         assert!(!format!("{settings:?}").contains("hunter2"));
+    }
+
+    impl crate::RecordCheck for Nothing {
+        fn observe(&mut self, _: crate::RecordObservation<'_>) -> RecordVerdict {
+            RecordVerdict::Pass
+        }
+        fn finish(&mut self) -> Outcome {
+            Check::finish(self)
+        }
+    }
+
+    #[test]
+    fn builds_a_record_check_with_the_names_of_its_fields() {
+        let mut registry = registry();
+        // The names of checks and record checks do not get in each other's way.
+        registry
+            .add_record_check("nothing", |_, fields| match fields {
+                ["a", "b"] => Ok(Box::new(Nothing)),
+                other => Err(Error::Config(format!("{other:?}"))),
+            })
+            .expect("a free kind");
+        assert!(registry.kinds().contains(&("record check", "nothing")));
+        let create = |kind, fields: &[&str]| {
+            registry
+                .create_record_check(kind, &Settings::default(), fields)
+                .map(|_| ())
+        };
+        assert!(create("nothing", &["a", "b"]).is_ok());
+        assert!(create("nothing", &["a"]).is_err());
+        let error = create("magic", &[]).expect_err("unknown").to_string();
+        assert!(
+            error.contains("unsupported record check kind 'magic'"),
+            "{error}"
+        );
     }
 }

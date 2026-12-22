@@ -131,9 +131,10 @@ The estimate adds up:
 | `duplicate_ratio` | For each partition and configured check, the set of hashes of at most `max_distinct_values` or `window_size` values, whichever is less: about 1.7 MiB for 100,000 |
 | `text_pattern` | For each partition and configured check, 4 MiB, an allowance from the limits set on the pattern's program and cache. A simple pattern takes far less; a very large one may take more |
 | `psi_drift`, `null_ratio`, `numeric_statistics` | Under 40 KiB for each partition and check |
+| `rule` | For each partition and check, what its expressions take: usually under 1 KiB, at most about 128 KiB for two of the greatest length |
 | [Listed records](#records-that-break-a-rule) | `violations.max_records` of them, or `window_size` if less, for each partition and check |
 | [Alert counters](#alerts-after-several-failing-windows) | As many windows as they can remember, and the copy that is saved |
-| Results | Those of the windows that 10,000 records can complete, and one more window of each partition, at 4 KiB a result and its listed records; twice, for the copy a sink writes, and 9 times more for each optional sink and notifier, which may have that many batches waiting |
+| Results | Those of the windows that 10,000 records can complete, and one more window of each partition, at 4 KiB a result, 1 KiB more for each field if it is about a record, and its listed records; twice, for the copy a sink writes, and 9 times more for each optional sink and notifier, which may have that many batches waiting |
 
 Small windows cost the most in results: with `window_size: 1`, one batch gives 10,000 results for
 each check.
@@ -161,6 +162,33 @@ everything:
 - A provider's source, check or sink that does not say what it holds. DQStream names each in a
   warning.
 
+## Checks of several fields
+
+A target is either one field, with `field` and `extract`, or several fields of each record that are
+looked at together, with `record` and `fields`:
+
+```yaml
+targets:
+  - record: order
+    fields:
+      amount: { mode: json_root, rule: $.payload.amount }
+      limit: { mode: json_root, rule: $.payload.limit }
+    checks:
+      - kind: rule
+        config:
+          expect: amount <= limit
+          max_violation_ratio: 0
+```
+
+| Key | Meaning |
+|---|---|
+| `record` | A name of your choice, which results report as `target`. No field or other record of the pipeline has the same one |
+| `fields` | 1 to 16 fields, each with the name that the checks know it by and the rule that finds it. A name has letters, digits and underscores, does not start with a digit and is at most 100 characters long |
+| `checks` | As for a field, but of the kinds that look at several fields. Of the built-in ones that is [`rule`](../providers/standard/docs/index.md#record-check-rule) |
+
+`name`, `violations.max_records` and `alert_after` work as they do for a field. A field can be in
+several targets; each record is still read once.
+
 ## Records that break a rule
 
 Some checks judge single records: for [`null_ratio`](../providers/standard/docs/index.md#check-null_ratio),
@@ -168,7 +196,9 @@ a record whose field is missing or `null`, and for
 [`duplicate_ratio`](../providers/standard/docs/index.md#check-duplicate_ratio), one whose value
 repeats an earlier one of its window, and for
 [`text_pattern`](../providers/standard/docs/index.md#check-text_pattern), a text value that
-breaks the pattern or the length bounds. Their results count those records, as the
+breaks the pattern or the length bounds. For
+[`rule`](../providers/standard/docs/index.md#record-check-rule) it is a record that does not meet
+the condition. Their results count those records, as the
 [result contract](contracts.md#violations) describes. They name none of them unless the check is
 given a limit, which lists them by [position](glossary.md):
 
@@ -185,7 +215,7 @@ checks:
 | Key of `violations` | Default | Meaning |
 |---|---|---|
 | `max_records` | `0` | Most records a result lists, from 0 to 1000; further ones are only counted. `0` lists none |
-| `include_values` | `false` | Whether the result carries what the field held in each listed record; without effect while `max_records` is `0` |
+| `include_values` | `false` | Whether the result carries what the field held in each listed record; without effect while `max_records` is `0`. Refused for a check of [several fields](#checks-of-several-fields), since no single value broke the rule |
 
 With `include_values`, data of the records leaves the stream they are in: everyone who can read
 the results can read those values. Turn it on only if they may.

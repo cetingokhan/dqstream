@@ -137,7 +137,7 @@ pub struct AlertState {
     pub firing: bool,
 }
 
-/// The outcome of one check on one field over one window.
+/// The outcome of one check on one field or record over one window.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CheckResult {
     /// Version of the result contract.
