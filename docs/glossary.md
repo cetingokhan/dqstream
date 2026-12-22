@@ -68,7 +68,7 @@ Positions of different lanes cannot be compared with each other.
 | Provider | A crate that adds components. It is compiled into the binary, never loaded at run time ([why](standards.md#extension-model)) |
 | Component | Something a provider adds: a source, a check or an output |
 | Engine | The part that runs pipelines. It knows the interfaces, not the providers |
-| Stand by | What a source does while results cannot be published: stay connected without handing out records |
+| Stand by | What a source does while results cannot be published or the state cannot be saved: stay connected without handing out records |
 | Notifier | A way to send alerts to people: it is given the results of checks that alert, and is never waited for. Listed under `notifiers` in a pipeline |
 | Required sink | A sink the pipeline waits for. Listed under `sinks`; one that says `required: false` is optional and is fed from a queue, like a notifier. `publish: failed` or `publish: problems` gives it only the results that did not pass, see [running](running.md) |
 | Telemetry, engine event | Planned: a way to observe the engine with metrics. **Not in the SDK yet**; it arrives with a later issue |

@@ -198,7 +198,8 @@ pub trait Source: Send {
     /// Returns an [`Error`] if the positions cannot be stored.
     fn commit<'a>(&'a mut self, positions: &'a [(u32, u128)]) -> BoxFuture<'a, Result<(), Error>>;
 
-    /// Runs while the engine cannot take records, because results cannot be published.
+    /// Runs while the engine cannot take records, because results cannot be published or the
+    /// state cannot be saved.
     ///
     /// A source that has to stay in touch with its server does so here, without handing out or
     /// losing records. Lanes that are taken away meanwhile are passed to `revoked`, as
