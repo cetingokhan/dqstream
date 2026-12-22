@@ -21,7 +21,10 @@
 //! * keep a record that the handler does not take, end the poll, and hand it over first in the
 //!   next one ([`source_keeps_a_record_that_is_not_taken`]);
 //! * report a failure as the kind of [`Error`] its documentation promises
-//!   ([`source_reports_errors_by_class`]).
+//!   ([`source_reports_errors_by_class`]);
+//! * commit nothing of a lane that was taken away and that it has not reported yet, and report
+//!   it in [`Source::stand_by`] or the next [`Source::poll`]
+//!   ([`source_commits_nothing_of_a_lost_lane`]).
 //!
 //! What an output has to do:
 //!
@@ -83,6 +86,8 @@ use std::{
     alloc::System,
     collections::BTreeMap,
     fmt,
+    future::poll_fn,
+    task::Poll,
     time::{Duration, Instant},
 };
 
@@ -94,8 +99,9 @@ use crate::{
 };
 
 /// How long a check waits for something that has to happen, such as the records of a stream to
-/// arrive.
-const WAIT: Duration = Duration::from_secs(60);
+/// arrive. Generous, because a source that replays may first wait half a minute for its group to
+/// notice that the one before it is gone, and the machine may be loaded.
+const WAIT: Duration = Duration::from_secs(120);
 
 /// How many records the kit asks for in one poll; small, so that a stream takes several polls.
 const BATCH: usize = 3;
@@ -176,6 +182,19 @@ pub trait SourceFixture {
     /// lane has two records. A position that no record has, such as a line that is blank, is
     /// left out.
     fn lanes(&self) -> Vec<(u32, Vec<u128>)>;
+
+    /// Takes `lane` away from the source that was opened last, as when a partition moves to
+    /// another instance, without the source having reported it yet. Returns `false`, which is
+    /// the default, for a source that never loses a lane; [`source_commits_nothing_of_a_lost_lane`]
+    /// then does nothing.
+    ///
+    /// # Arguments
+    ///
+    /// * `lane` - one of the lanes of [`SourceFixture::lanes`].
+    fn take_away(&self, lane: u32) -> bool {
+        let _ = lane;
+        false
+    }
 
     /// Sources that cannot work, each with the kind of error it has to report. None by default,
     /// for a provider that cannot offer one cheaply; its documentation page then says which
@@ -575,6 +594,88 @@ pub async fn source_reports_errors_by_class(fixture: &impl SourceFixture) {
     }
 }
 
+/// A source commits nothing of a lane that was taken away and that it has not reported yet, and
+/// reports it, through `stand_by` or the next `poll`. A source opened later reads that lane from
+/// where it was last committed, here from its start, and the others after what was committed.
+/// Does nothing if the fixture cannot take a lane away.
+///
+/// # Arguments
+///
+/// * `fixture` - the stream, which nothing was committed to.
+///
+/// # Panics
+///
+/// Panics if a source fails, stores a position of the lost lane, does not report the lane, or
+/// reports another.
+pub async fn source_commits_nothing_of_a_lost_lane(fixture: &impl SourceFixture) {
+    let step = "losing a lane";
+    let lanes = expected(fixture);
+    let lost = lanes[0].0;
+    let mut first = open(fixture, step);
+    read(&mut *first, &lanes, step).await;
+    if !fixture.take_away(lost) {
+        return;
+    }
+    first
+        .commit(&commit_point(&lanes))
+        .await
+        .unwrap_or_else(|error| panic!("{step}: the commit failed: {error}"));
+
+    let mut reported = Vec::new();
+    stand_by_once(&mut *first, &mut reported, step).await;
+    let mut handler = Losses::default();
+    first
+        .poll(BATCH, &mut handler)
+        .await
+        .unwrap_or_else(|error| panic!("{step}: poll failed: {error}"));
+    reported.append(&mut handler.lanes);
+    assert_eq!(reported, [lost], "{step}: the lanes reported as taken away");
+    drop(first);
+
+    let mut left = after_commit(&lanes);
+    left.retain(|(lane, _)| *lane != lost);
+    left.push(lanes[0].clone());
+    left.sort_by_key(|(lane, _)| *lane);
+    let mut second = open(fixture, "second source");
+    read_to_the_end(&mut *second, &left, "after the loss of a lane").await;
+}
+
+/// Lets `stand_by` run up to the first thing it waits for, and drops it there.
+///
+/// # Arguments
+///
+/// * `source` - what stands by.
+/// * `reported` - gets the lanes it reports until then.
+/// * `step` - what the check is doing, for the message.
+async fn stand_by_once(source: &mut dyn Source, reported: &mut Vec<u32>, step: &str) {
+    let mut note = |lanes: &[u32]| reported.extend_from_slice(lanes);
+    let mut standing = source.stand_by(&mut note);
+    poll_fn(|context| {
+        if let Poll::Ready(error) = standing.as_mut().poll(context) {
+            panic!("{step}: standing by failed: {error}");
+        }
+        Poll::Ready(())
+    })
+    .await;
+}
+
+/// Keeps the lanes a source says it lost.
+#[derive(Default)]
+struct Losses {
+    /// In the order they were reported.
+    lanes: Vec<u32>,
+}
+
+impl RecordHandler for Losses {
+    fn record(&mut self, _: Record<'_>) -> Flow {
+        Flow::Continue
+    }
+
+    fn revoked(&mut self, lanes: &[u32]) {
+        self.lanes.extend_from_slice(lanes);
+    }
+}
+
 /// Runs every check on sources, each on a fixture of its own.
 ///
 /// # Arguments
@@ -591,6 +692,7 @@ pub async fn check_source<F: SourceFixture>(new_fixture: impl Fn() -> F) {
     source_continues_after_a_commit(&new_fixture()).await;
     source_keeps_a_record_that_is_not_taken(&new_fixture()).await;
     source_reports_errors_by_class(&new_fixture()).await;
+    source_commits_nothing_of_a_lost_lane(&new_fixture()).await;
 }
 
 /// The smallest valid results, in the order of their positions: all of one lane, each with an
@@ -977,7 +1079,10 @@ mod tests {
         task::{Context, Poll, Waker},
     };
 
-    use super::{ErrorClass, OutputFixture, SourceFixture, Unusable, check_output, check_source};
+    use super::{
+        ErrorClass, OutputFixture, SourceFixture, Unusable, check_output, check_source,
+        source_commits_nothing_of_a_lost_lane,
+    };
     use crate::{BoxFuture, CheckResult, Error, Flow, Output, Record, RecordHandler, Source};
 
     /// Drives a future that never has to wait.
@@ -1004,12 +1109,17 @@ mod tests {
         GoesOn,
         /// A record that is not taken is counted.
         Counts,
+        /// A position of a lane that was lost and not reported yet is stored. It also hands over
+        /// its last record again and again, so that the failure shows without waiting.
+        CommitsLost,
     }
 
     /// One lane of five records, and what was committed to it.
     #[derive(Clone)]
     struct Memory {
         committed: Arc<Mutex<Option<u128>>>,
+        /// The lane was taken away and the source has not reported it yet.
+        lost: Arc<Mutex<bool>>,
         fault: Fault,
     }
 
@@ -1029,11 +1139,19 @@ mod tests {
             handler: &'a mut dyn RecordHandler,
         ) -> BoxFuture<'a, Result<usize, Error>> {
             Box::pin(async move {
+                if std::mem::take(&mut *self.memory.lost.lock().expect("a lock")) {
+                    handler.revoked(&[0]);
+                }
                 let mut count = 0;
                 while count < max {
                     let position = match self.next {
                         0..5 => self.next,
                         5 if self.memory.fault == Fault::Repeats => 0,
+                        5.. if self.memory.fault == Fault::CommitsLost
+                            && self.memory.committed.lock().expect("a lock").is_some() =>
+                        {
+                            4
+                        }
                         _ => break,
                     };
                     let flow = handler.record(Record::new(0, position, Some(b"{}")));
@@ -1059,9 +1177,12 @@ mod tests {
             positions: &'a [(u32, u128)],
         ) -> BoxFuture<'a, Result<(), Error>> {
             Box::pin(async move {
-                if let (Some((_, position)), false) =
-                    (positions.last(), self.memory.fault == Fault::ForgetsCommits)
-                {
+                let left_out = *self.memory.lost.lock().expect("a lock")
+                    && self.memory.fault != Fault::CommitsLost;
+                if let (Some((_, position)), false) = (
+                    positions.last(),
+                    left_out || self.memory.fault == Fault::ForgetsCommits,
+                ) {
                     *self.memory.committed.lock().expect("a lock") = Some(*position);
                 }
                 Ok(())
@@ -1076,6 +1197,7 @@ mod tests {
                 .lock()
                 .expect("a lock")
                 .map_or(0, |position| position + 1);
+            *self.lost.lock().expect("a lock") = false;
             Ok(Box::new(MemorySource {
                 memory: self.clone(),
                 next,
@@ -1084,6 +1206,11 @@ mod tests {
 
         fn lanes(&self) -> Vec<(u32, Vec<u128>)> {
             vec![(0, (0..5).collect())]
+        }
+
+        fn take_away(&self, _: u32) -> bool {
+            *self.lost.lock().expect("a lock") = true;
+            true
         }
 
         fn unusable(&self) -> Vec<Unusable<Box<dyn Source>>> {
@@ -1097,6 +1224,7 @@ mod tests {
     fn memory(fault: Fault) -> Memory {
         Memory {
             committed: Arc::default(),
+            lost: Arc::default(),
             fault,
         }
     }
@@ -1134,6 +1262,14 @@ mod tests {
     #[should_panic(expected = "how many records were taken")]
     fn a_source_that_counts_a_refused_record_fails() {
         block_on(check_source(|| memory(Fault::Counts)));
+    }
+
+    #[test]
+    #[should_panic(expected = "after the loss of a lane")]
+    fn a_source_that_commits_a_lost_lane_fails() {
+        block_on(source_commits_nothing_of_a_lost_lane(&memory(
+            Fault::CommitsLost,
+        )));
     }
 
     #[test]

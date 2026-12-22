@@ -160,7 +160,7 @@ fn parse_pipelines(content: &str) -> Result<PipelinesFile, Error> {
 /// # Arguments
 ///
 /// * `path` - relative to the working directory or absolute.
-fn resolved(path: &Path) -> PathBuf {
+pub(crate) fn resolved(path: &Path) -> PathBuf {
     if let Ok(file) = path.canonicalize() {
         return file;
     }

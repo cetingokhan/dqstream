@@ -280,3 +280,90 @@ pipelines:
 
     fs::remove_dir_all(&directory).expect("cleanup");
 }
+
+#[tokio::test]
+async fn refuses_two_parts_that_write_the_same_file() {
+    let directory = std::env::temp_dir().join(format!("dqstream-writes-{}", std::process::id()));
+    fs::create_dir_all(&directory).expect("a temporary directory");
+    let path = |name: &str| directory.join(name).display().to_string();
+    fs::write(directory.join("in.ndjson"), "").expect("written");
+    let pipeline = |name: &str, position: &str, output: &str| {
+        format!(
+            r"
+  - name: {name}
+    source: {{ kind: file, path: '{input}', position_file: '{position}' }}
+    sinks: [{{ kind: file, path: '{output}', publish: failed }}, {{ kind: file, path: '{output}.all' }}]
+    processing: {{ window_size: 10 }}
+    targets:
+      - field: amount
+        extract: {{ mode: json_root, rule: $.amount }}
+        checks: [{{ kind: null_ratio, config: {{ max_null_ratio: 0.1 }} }}]",
+            input = path("in.ndjson"),
+            position = path(position),
+            output = path(output),
+        )
+    };
+    let engine = Engine::builder()
+        .provider(&StandardProvider)
+        .build()
+        .expect("an engine");
+    let check = |pipelines: [String; 2]| {
+        let yaml = format!("version: 1\npipelines:{}", pipelines.concat());
+        let file: PipelinesFile = yaml_serde::from_str(&yaml).expect("a pipeline file");
+        engine.check(&file).map_err(|e| e.to_string())
+    };
+
+    let separate = check([pipeline("a", "p1", "o1"), pipeline("b", "p2", "o2")]);
+    assert_eq!(separate, Ok(()));
+    let spelled_otherwise = format!("{}/./o1", directory.display());
+    for (second, expected) in [
+        (pipeline("b", "p2", "o1"), "sinks[0]"),
+        (pipeline("b", "p1", "o2"), "source"),
+        // The temporary file of another position file.
+        (pipeline("b", "p2", "p1.tmp"), "sinks[0]"),
+        (
+            pipeline("b", "p2", "o2").replace(&path("o2"), &spelled_otherwise),
+            "sinks[0]",
+        ),
+    ] {
+        let error = check([pipeline("a", "p1", "o1"), second]).expect_err("refused");
+        assert!(
+            error.contains("Pipeline 'b'") && error.contains(expected),
+            "{error}"
+        );
+        assert!(error.contains("pipeline 'a'"), "{error}");
+    }
+    // A state file counts only if a check needs one.
+    let kept = |alert_after: &str| {
+        let second = pipeline("b", "p2", "o2").replace(
+            "kind: null_ratio,",
+            &format!("kind: null_ratio,{alert_after}"),
+        );
+        check([
+            pipeline("a", "p1", "o1"),
+            format!("{second}\n    state_file: '{}'", path("p1")),
+        ])
+    };
+    assert_eq!(kept(""), Ok(()));
+    let error = kept(" alert_after: 2,").expect_err("refused");
+    assert!(error.contains("state_file"), "{error}");
+
+    let input = path("in.ndjson");
+    let error =
+        check([pipeline("a", "in.ndjson", "o1"), pipeline("b", "p2", "o2")]).expect_err("refused");
+    assert!(error.contains("is the input"), "{input}: {error}");
+
+    let started = engine
+        .start(
+            &yaml_serde::from_str(&format!(
+                "version: 1\npipelines:{}{}",
+                pipeline("a", "p1", "o1"),
+                pipeline("b", "p2", "o1")
+            ))
+            .expect("a pipeline file"),
+            &CancellationToken::new(),
+        )
+        .map(|running| running.len());
+    assert!(started.is_err(), "nothing is started: {started:?}");
+    let _ = fs::remove_dir_all(&directory);
+}

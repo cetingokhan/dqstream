@@ -129,6 +129,14 @@ pub trait RecordHandler: Send {
 
 /// Reads records from a stream.
 pub trait Source: Send {
+    /// Files this writes to. The engine refuses to start two pipelines, or two parts of one,
+    /// that would write the same file. It compares resolved paths: it does not see hard links, and on
+    /// a file system that ignores case, not two spellings of a file that does not exist yet. Include files written on
+    /// the way, such as a temporary one that is renamed over the target. None by default.
+    fn writes(&self) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+
     /// Name of the topic or stream being read, as results report it.
     fn stream(&self) -> &str;
 

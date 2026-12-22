@@ -66,6 +66,7 @@ impl Health {
             pipeline: pipeline.to_string(),
             reading_fails: false,
             publishing_fails: false,
+            committing_fails: false,
         }
     }
 
@@ -80,6 +81,20 @@ impl Health {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(pipeline.to_string(), state);
+    }
+
+    /// What a pipeline was last reported as, if it was added.
+    ///
+    /// # Arguments
+    ///
+    /// * `pipeline` - its name.
+    #[cfg(test)]
+    pub(crate) fn state(&self, pipeline: &str) -> Option<State> {
+        self.pipelines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(pipeline)
+            .copied()
     }
 
     /// The status line and body that answer a request.
@@ -178,6 +193,8 @@ pub struct Reporter {
     reading_fails: bool,
     /// The last publish failed.
     publishing_fails: bool,
+    /// The last commits of positions failed.
+    committing_fails: bool,
 }
 
 impl Reporter {
@@ -205,9 +222,21 @@ impl Reporter {
         }
     }
 
+    /// Says whether committing the positions is failing.
+    ///
+    /// # Arguments
+    ///
+    /// * `fails` - `true` after several errors in a row that may pass.
+    pub(crate) fn committing(&mut self, fails: bool) {
+        if self.committing_fails != fails {
+            self.committing_fails = fails;
+            self.record();
+        }
+    }
+
     /// Records the state that follows from the last reports.
     fn record(&self) {
-        let state = if self.reading_fails || self.publishing_fails {
+        let state = if self.reading_fails || self.publishing_fails || self.committing_fails {
             State::Retrying
         } else {
             State::Running
@@ -247,6 +276,11 @@ mod tests {
         first.publishing(false);
         assert!(status().starts_with("503"), "reading still fails");
         first.reading(false);
+        assert!(status().starts_with("200"));
+
+        first.committing(true);
+        assert!(status().starts_with("503"));
+        first.committing(false);
         assert!(status().starts_with("200"));
 
         drop(second);

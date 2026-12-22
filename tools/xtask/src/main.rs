@@ -92,7 +92,16 @@ impl Step {
             Self::Test => &["test", "--workspace", "--locked"],
             Self::Doc => &["doc", "--workspace", "--no-deps", "--locked"],
             // Integration tests are marked `#[ignore]`, so `cargo test` works without Kafka.
-            Self::Integration => &["test", "--workspace", "--locked", "--", "--ignored"],
+            Self::Integration => &[
+                "test",
+                "--workspace",
+                "--locked",
+                "--",
+                "--ignored",
+                // A measurement, not a test; run it by name with `./dqdev test`.
+                "--skip",
+                "commit_round_trips",
+            ],
             Self::Deny => &["deny", "check"],
             Self::Bench => &[
                 "run",

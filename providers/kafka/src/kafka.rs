@@ -185,6 +185,12 @@ impl KafkaSource {
         })
     }
 
+    /// The consumer, for the conformance tests to take a partition away from it.
+    #[cfg(test)]
+    pub(crate) fn consumer(&self) -> Arc<StreamConsumer<Rebalances>> {
+        Arc::clone(&self.consumer)
+    }
+
     /// An error of the consumer, saying whether it may pass. One about an unknown topic is
     /// also noted, for [`KafkaSource::check_topic`].
     ///

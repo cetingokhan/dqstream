@@ -103,7 +103,7 @@ targets:
 | Key | Where | Meaning |
 |---|---|---|
 | `alert_after` | a check | Failing windows in a row, at least 1, from which its results are alerts |
-| `state_file` | a pipeline | Where the count is kept across restarts. Needed if a check has `alert_after`, and not used otherwise |
+| `state_file` | a pipeline | Where the count is kept across restarts. Needed if a check has `alert_after`, and not used otherwise. No other pipeline, sink or position file may write it |
 
 Every window still gives a result. DQStream sends nothing anywhere else: whoever reads the results
 acts on [`alert.firing`](contracts.md#alerts).
@@ -148,6 +148,10 @@ waits and commits nothing, as when results cannot be published.
   partitions it reads.
 
 ## Several sinks and notifiers
+
+No two parts may write the same file: DQStream refuses to start when file sinks, position files,
+state files or their `.tmp` files of one or several pipelines resolve to one path. It does not see
+hard links.
 
 `sinks` is a list, and a pipeline writes every result to each of its sinks. A sink is
 **required** unless it says `required: false`:
@@ -267,7 +271,8 @@ With `health_address` set, for example `0.0.0.0:9000`, DQStream answers over HTT
 | `/readyz` | while every pipeline is running | 503 |
 
 The body of `/readyz` names each pipeline and its state: `running`, `retrying` (a read, a publish
-or writing the state file failed and is tried again) or `stopped`.
+or writing the state file failed and is tried again, or three commits of positions in a row
+failed) or `stopped`.
 
 ```json
 {"pipelines":{"orders-quality":"running","payments-quality":"retrying"}}

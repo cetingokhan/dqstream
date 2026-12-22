@@ -21,7 +21,7 @@ minutes. Later runs reuse the cached layers and build output.
 | `./dqdev all` | Every check, including integration tests. Run it before a pull request. |
 | `./dqdev check` | Architecture, format, clippy, unit tests, API docs, licenses, advisories and website |
 | `./dqdev test` | Unit tests; `./dqdev test -- NAME` runs the matching ones |
-| `./dqdev it` | Integration tests against a throwaway Kafka |
+| `./dqdev it` | Integration tests against a throwaway Kafka; the `commit_round_trips` measurement is left out |
 | `./dqdev bench` | [Benchmarks](benchmarks.md) against a throwaway Kafka |
 | `./dqdev arch`, `fmt`, `clippy`, `doc`, `deny` | One check; `arch` enforces the [extension model](standards.md#extension-model) |
 | `./dqdev site` | Build the [website](https://cetingokhan.github.io/dqstream/) into `target/site` and check its links |
