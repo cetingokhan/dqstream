@@ -7,6 +7,10 @@ A memory-efficient **data quality and drift monitor for data streams**, written 
 > compares a numeric field with a baseline. Records are read from
 > Kafka or from files, and results are written to Kafka, to files or over HTTP. The
 > [plan](docs/projectplan.en.md) ([Türkçe](docs/projectplan.tr.md)) describes where it is going.
+>
+> This page describes the `main` branch. The newest release is a release candidate,
+> [`0.1.0-rc.1`](CHANGELOG.md), which is older: it has no `psi_drift`, no HTTP output or
+> notifier, no `publish` setting, no memory budget and no Helm chart.
 
 [Website](https://cetingokhan.github.io/dqstream/) ·
 [Documentation](https://cetingokhan.github.io/dqstream/docs/)
@@ -56,11 +60,20 @@ and the [conformance tests](sdk/src/conformance.rs) every source and output must
 | [Records that break a rule](docs/running.md#records-that-break-a-rule): counted in the results, and listed by position, with values if asked for | Works |
 | [Health probes](docs/running.md#health), and `dqstream check` for a configuration | Works |
 | [Alerts only after N failing windows in a row](docs/running.md#alerts-after-several-failing-windows), counted across restarts | Works |
-| Your own sources, checks and outputs, compiled in | Works, interfaces may change |
+| [Optional sinks and notifiers](docs/running.md#several-sinks-and-notifiers), never waited for, and sinks that take only the results that did not pass | Works |
+| [Named connections](docs/running.md#named-connections), and [secrets from environment variables](docs/running.md#secrets-and-variables) | Works |
+| [A memory budget](docs/running.md#memory-budget): refuse to start if the pipelines can need more, by estimate | Works; it limits nothing while running |
+| [Your own sources, checks, outputs and notifiers](docs/building.md), compiled into your own build | Works, interfaces may change |
+| [Container image and Linux archives](docs/running.md#installing) | Release candidate |
+| [Helm chart](deploy/helm/dqstream/README.md) for Kubernetes | From the first release after `0.1.0-rc.1` |
 | YAML configuration, refused with a message when it cannot work | Works |
 | Other checks, categorical baselines, the `profile` command, sending alerts to people, metrics | Not implemented |
 
 ## Getting started
+
+To run a release, without building anything, see [installing](docs/running.md#installing): a
+container image, or an archive with a systemd unit for a Linux server. To try `main`, build it
+from the sources as below.
 
 ### Prerequisites
 
@@ -229,6 +242,9 @@ The `kafka-publisher` service is configured in `docker-compose.yml`.
 | `tools/kafka_publisher` | Test data generator |
 | `tools/bench` | [Benchmarks](docs/benchmarks.md) |
 | `tools/xtask` | Checks run by contributors and CI |
+| [`examples/custom-build`](examples/custom-build) | A build of your own, with one check added |
+| `deploy` | The Helm chart, the systemd unit and what a release package is made of |
+| `fuzz` | Fuzz targets |
 | `site` | The landing page of the website |
 | [`docs/contracts.md`](docs/contracts.md) | Result message and configuration contracts |
 
@@ -237,7 +253,8 @@ The `kafka-publisher` service is configured in `docker-compose.yml`.
 Only Docker is needed: `./dqdev all` builds the environment and runs every check. To add a check,
 follow [writing a check](docs/writing-a-check.md). To add a stream system, write a provider crate
 as the [provider design](docs/design/providers.md) describes; the Kafka provider is the example to
-follow.
+follow. To build DQStream with providers of your own, outside this repository, follow
+[building your own](docs/building.md).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), the [development guide](docs/development.md),
 [project standards](docs/standards.md), [Code of Conduct](CODE_OF_CONDUCT.md) and
