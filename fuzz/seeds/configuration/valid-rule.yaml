@@ -16,3 +16,10 @@ pipelines:
               when: has(currency) && !(currency in ["USD", 'TRY'])
               expect: abs(amount - 1.5e2) * 2 / 3 <= 100 || size(currency) == 3
               max_violation_ratio: 0.01
+          - kind: rule
+            name: quoted
+            config:
+              when: '!has(currency)'
+              expect: >-
+                "EUR" != currency
+              max_violation_ratio: 1

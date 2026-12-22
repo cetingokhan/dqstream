@@ -4,7 +4,7 @@
 //! The language that the conditions of a `rule` check are written in.
 //!
 //! An expression is read once, when the check is built, into a tree that refers to the fields by
-//! index. Evaluating the tree takes a time that its size bounds, borrows text from the record and
+//! index. Evaluating the tree takes a time that its size and that of the texts in the record bound, borrows text from the record and
 //! allocates nothing. The language has no loops, no variables and no functions of the user, so an
 //! expression is a setting and not loaded code. What it looks like is taken from the Common
 //! Expression Language where the two have the same thing.

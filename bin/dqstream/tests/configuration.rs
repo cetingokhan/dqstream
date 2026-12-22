@@ -151,6 +151,14 @@ fn says_what_is_wrong_with_a_record() {
             "record 'order', check 'rule': expect: 'amount > 0', character 1: 'amount' is not",
         ),
         (
+            record(one, &rule.replace("amount > 0", "'!(total > 0)'")),
+            "record 'order', check 'rule': expect: '!(total > 0)', character 3: 'total' is not",
+        ),
+        (
+            record(&one.replace("amount", &"a".repeat(101)), rule),
+            "longer than 100 characters",
+        ),
+        (
             record(one, "{ kind: null_ratio, config: { max_null_ratio: 0 } }"),
             "unsupported record check kind 'null_ratio'",
         ),

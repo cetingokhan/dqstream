@@ -53,8 +53,8 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 - **Benchmark:** none.
 - **Result:** With (b) every check of a single field would have to take its value out of a list and
   say what it does with more than one, and its registration would get names it has no use for.
-  With (a) the code that checks single fields stays as it is, at the price of a second trait with
-  the same three methods.
+  With (a) the code that checks single fields stays as it is, at the price of a second trait
+  that looks much the same.
 - **Chosen:** (a): what most checks are written against stays the simpler of the two.
 
 ### Memory budget: an estimate checked at start vs a warning only vs a limit enforced while running

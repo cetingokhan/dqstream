@@ -687,6 +687,12 @@ fn usable_record(record: &RecordSpec) -> Result<(), Error> {
     for (i, (field, path)) in record.fields.iter().enumerate() {
         // So that a rule can use the name as it is.
         let plain = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        if field.len() > MAX_NAME_BYTES {
+            // Not repeated: every result would carry it, which the memory estimate relies on.
+            return refuse(format!(
+                "has a field whose name is longer than {MAX_NAME_BYTES} characters"
+            ));
+        }
         if !field.chars().all(plain) || !field.starts_with(|c: char| !c.is_ascii_digit()) {
             return refuse(format!(
                 "has a field named {field:?}; use letters, digits and underscores, and no digit \
@@ -708,6 +714,9 @@ fn usable_record(record: &RecordSpec) -> Result<(), Error> {
     }
     usable_checks(&format!("record '{name}'"), &record.checks)
 }
+
+/// Longest name of a field of a record.
+const MAX_NAME_BYTES: usize = 100;
 
 /// Hands one record to the checks that look at several of its fields.
 ///

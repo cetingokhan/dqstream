@@ -529,6 +529,9 @@ targets:
 | `size(x)` | How many characters a text has, in Unicode scalar values |
 | `has(field)` | Whether the record has the field and it is not `null` |
 
+- YAML gives a meaning of its own to a value that starts with `!` or a quote, or has ` #` or `: `
+  in it. Put such an expression in quotes as a whole, `expect: '!(a > b)'`, or on the lines below
+  `expect: >-`, where quotes need no care.
 - An expression is read when the pipeline starts. One that cannot be read, uses a name that is not
   among `fields`, uses no field at all, or combines values that never fit, such as a number and
   a text, stops the start, with the place in the message.
@@ -573,7 +576,8 @@ The records that break the rule are counted, and named if
 are never in a result: `violations.include_values` is for checks of a single field.
 
 An expression has at most 4,096 bytes and 64 levels of brackets, signs and computations. It has no
-loops, so the time for a record is bounded by its length, and it allocates nothing.
+loops, so the time for a record is bounded by its length and by the texts of the record that it
+compares or measures, and it allocates nothing.
 
 ## Guarantees and limits
 
