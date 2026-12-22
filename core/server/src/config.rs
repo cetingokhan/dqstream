@@ -248,10 +248,10 @@ impl TargetConfig {
             (Some(field), Some(extract), None, None) => Ok(Reads::Field(field, extract)),
             (None, None, Some(record), fields) => Ok(Reads::Record(record, fields.as_ref())),
             (Some(name), ..) | (None, _, Some(name), _) => Err(Error::Config(format!(
-                "target '{name}' needs either field and extract, or record and fields"
+                "target '{name}' needs either field and extract, or record, with or without fields"
             ))),
             _ => Err(Error::Config(
-                "a target needs either field and extract, or record and fields".into(),
+                "a target needs either field and extract, or record, with or without fields".into(),
             )),
         }
     }

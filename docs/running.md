@@ -130,7 +130,7 @@ The estimate adds up:
 | `http` sink or notifier | 2 MiB for its connection and certificates, an allowance that was not measured |
 | `duplicate_ratio` | For each partition and configured check, the set of hashes of at most `max_distinct_values` or `window_size` values, whichever is less: about 1.7 MiB for 100,000 |
 | `text_pattern` | For each partition and configured check, 4 MiB, an allowance from the limits set on the pattern's program and cache. A simple pattern takes far less; a very large one may take more |
-| `psi_drift`, `null_ratio`, `numeric_statistics` | Under 40 KiB for each partition and check |
+| `psi_drift`, `null_ratio`, `numeric_statistics`, `unreadable_ratio` | Under 40 KiB for each partition and check |
 | `rule` | For each partition and check, what its expressions take: usually under 1 KiB, at most about 128 KiB for two of the greatest length |
 | [Listed records](#records-that-break-a-rule) | `violations.max_records` of them, or `window_size` if less, for each partition and check |
 | [Alert counters](#alerts-after-several-failing-windows) | As many windows as they can remember, and the copy that is saved |
@@ -198,7 +198,9 @@ repeats an earlier one of its window, and for
 [`text_pattern`](../providers/standard/docs/index.md#check-text_pattern), a text value that
 breaks the pattern or the length bounds. For
 [`rule`](../providers/standard/docs/index.md#record-check-rule) it is a record that does not meet
-the condition. Their results count those records, as the
+the condition, and for
+[`unreadable_ratio`](../providers/standard/docs/index.md#record-check-unreadable_ratio) one that
+could not be read. Their results count those records, as the
 [result contract](contracts.md#violations) describes. They name none of them unless the check is
 given a limit, which lists them by [position](glossary.md):
 
