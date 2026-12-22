@@ -215,7 +215,7 @@ records. A check with a fixed state returns `std::mem::size_of::<Self>()`, plus 
 when it was built. One whose state grows with the values, up to a limit of its own, uses the
 smaller of that limit and `records`. The budget warns about a check that does not say.
 
-A source and an output have a `memory_bound` of the same kind, documented in the SDK.
+A source, an output and a notifier have a `memory_bound` of the same kind, documented in the SDK.
 
 ## A provider of your own
 

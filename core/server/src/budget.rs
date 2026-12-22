@@ -62,6 +62,18 @@ impl Needs {
     }
 }
 
+/// What an optional sink or a notifier says it holds.
+///
+/// # Arguments
+///
+/// * `receiver` - the sink or notifier.
+fn held(receiver: &Receiver) -> Option<usize> {
+    match receiver {
+        Receiver::Output(output) => output.memory_bound(),
+        Receiver::Notifier(notifier) => notifier.memory_bound(),
+    }
+}
+
 impl Pipeline<'_> {
     /// What the pipeline can need while it reads `lanes` partitions.
     ///
@@ -69,13 +81,7 @@ impl Pipeline<'_> {
     ///
     /// * `lanes` - how many partitions it reads.
     fn needs(&self, lanes: usize) -> Needs {
-        let optional = self
-            .extras
-            .iter()
-            .filter_map(|extra| match &extra.receiver {
-                Receiver::Output(output) => output.memory_bound(),
-                Receiver::Notifier(_) => None,
-            });
+        let optional = self.extras.iter().filter_map(|extra| held(&extra.receiver));
         let sinks: usize = self
             .outputs
             .iter()
@@ -110,9 +116,7 @@ impl Pipeline<'_> {
             }
         }
         for extra in self.extras {
-            let known = matches!(&extra.receiver,
-                Receiver::Output(output) if output.memory_bound().is_some());
-            if !known {
+            if held(&extra.receiver).is_none() {
                 unknown.push(extra.label.clone());
             }
         }

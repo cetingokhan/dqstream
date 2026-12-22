@@ -127,6 +127,7 @@ The estimate adds up:
 | Kafka source | 16 MiB of read-ahead for each pipeline; for each partition 1 MiB of one fetch and 0.5 MiB of what the client keeps, an allowance from the measurement below |
 | File source | Its read buffer of 256 KiB |
 | Kafka sink | 4 MiB of messages on their way |
+| `http` sink or notifier | 2 MiB for its connection and certificates, an allowance that was not measured |
 | `duplicate_ratio` | For each partition and configured check, the set of hashes of at most `max_distinct_values` or `window_size` values, whichever is less: about 1.7 MiB for 100,000 |
 | `text_pattern` | For each partition and configured check, 4 MiB: what a compiled pattern and its cache may grow to. A simple pattern takes far less |
 | `psi_drift`, `null_ratio`, `numeric_statistics` | Under 40 KiB for each partition and check |

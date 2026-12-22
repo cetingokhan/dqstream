@@ -10,6 +10,13 @@ use crate::{BoxFuture, CheckResult, Error};
 /// A notifier is optional: the pipeline never waits for it. If it is slow, the alerts that do
 /// not fit in its queue are dropped and logged; if it fails, the alerts of that call are lost.
 pub trait Notifier: Send {
+    /// The most memory the notifier holds, in bytes, as far as its settings decide it, not
+    /// counting the alerts it is given and one copy of them as they are written. `None`, the
+    /// default, if it does not say. It is added up for the memory budget and enforces nothing.
+    fn memory_bound(&self) -> Option<usize> {
+        None
+    }
+
     /// Tells the world about the alerts.
     ///
     /// # Arguments
