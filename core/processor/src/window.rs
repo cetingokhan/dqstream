@@ -740,6 +740,9 @@ const MAX_NAME_BYTES: usize = 100;
 /// * `lane` - the open window.
 /// * `position` - position of the record.
 /// * `payload` - the bytes that were read.
+// Within `Processor::add` it slowed down every record by a tenth on Linux, also where no record is
+// looked at as a whole, see `docs/decisions.md`.
+#[inline(never)]
 fn observe_records(
     records: &[RecordSpec],
     extractor: &Extractor,

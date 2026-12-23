@@ -24,6 +24,25 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Checks of several fields in the path of a record: inlined vs a function of their own
+
+- **Date and version:** 2026-12-23, `0.1.0-rc.1` at commit `5aee30a`, compared with `3c45ca6` (before
+  the checks of several fields, [#193](https://github.com/cetingokhan/dqstream/pull/193))
+- **Goal:** to find why each record took longer in the container after #193, also without such a check.
+- **Options:** (a) `observe_records` as the compiler places it, inside `Processor::add`; (b) the same
+  function with `#[inline(never)]`; (c) as (b), and the paths of unreadable and rewound records in
+  functions of their own as well.
+- **Metrics:** ns per record.
+- **Benchmark:** `dqstream_bench core` in the development container on an Apple M2 Pro. `null_ratio`
+  alone: 12 starts of each version in alternation, (c) 2. The other rows: 1 or 2 starts, without
+  one start of (b) in which every row was a tenth slower and which did not repeat.
+- **Result:** `null_ratio` alone took 344 to 346 ns before #193, 380 to 384 ns with (a), 346 to 351
+  ns with (b), and 348 ns with (c). Four checks took 656, 715 and 657 ns, and a rule over three
+  fields 447 ns with (a) and 418 ns with (b). Records with many small numbers stay 4% slower than
+  before with (b), 1,905 against 1,834 ns. The same comparison on macOS, without a container, showed
+  1% to 2%, so it is the container that has to be measured.
+- **Chosen:** (b).
+
 ### Values handed to a rule: an array of 16 vs one of 4 where that is enough
 
 - **Date and version:** 2026-12-23, `0.1.0-rc.1` at commit `0f6550b`
