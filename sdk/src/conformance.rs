@@ -79,8 +79,10 @@
 //! ```
 //!
 //! The file is a test of its own (`tests/allocation.rs`), because a test binary has one global
-//! allocator and its tests run in parallel threads. The kit fails if the allocator it is given
-//! is not the one that counts.
+//! allocator and its tests run in parallel threads. Even then the test is not alone: the thread of
+//! the test harness allocates a few times while the test starts. So the kit measures several times
+//! and keeps the smallest count, because another thread can only add to it. The kit fails if the
+//! allocator it is given is not the one that counts.
 
 use std::{
     alloc::System,
@@ -114,6 +116,10 @@ const LARGE_WINDOW: usize = 4_000;
 
 /// How many windows of each size the allocation test counts, after the one that warms up.
 const COUNTED_WINDOWS: usize = 5;
+
+/// How many times the allocation test measures each size. The smallest count is the one that has
+/// nothing, or the least, of what other threads allocated meanwhile.
+const MEASUREMENTS: usize = 5;
 
 /// The records of a stream: for each lane, the positions of its records, oldest first.
 type Lanes = Vec<(u32, Vec<u128>)>;
@@ -894,6 +900,8 @@ pub trait CheckFixture {
 /// not count; what a record costs shows as the difference. The first window of each size is not
 /// counted, because a check makes what it keeps between windows then, such as the cache of a
 /// regular expression or the room of a set. Then five more windows of each size are counted.
+/// All of this is done five times, each time with a new check, and the smallest count of each size
+/// is compared: other threads, such as that of the test harness, can only add to a count.
 ///
 /// The counters are those of the whole process, so the file of the test has this one test only,
 /// and installs `allocator` as the global allocator ([the module](self) shows how).
@@ -960,11 +968,11 @@ pub fn check_does_not_allocate_per_record<F: CheckFixture>(
 ///   none. It is an exception to the rule, so explain it where the test names it. The number is
 ///   exact: handling that comes to allocate less or more than it says fails the test.
 /// * `prepare` - gets the number of records of a window, and returns what handles one whole
-///   window of that many records, and completes it. It is called once for each size, outside
-///   the count, and its result once to warm up and then for each window that is counted. Make
-///   what a window needs in `prepare`, so that it costs nothing in the count: the records, the
-///   code that handles them, and their positions, which go on growing from one window to the
-///   next.
+///   window of that many records, and completes it. It is called once for each measurement of a
+///   size, outside the count, and has to return the same work each time; its result is called
+///   once to warm up and then for each window that is counted. Make what a window needs in
+///   `prepare`, so that it costs nothing in the count: the records, the code that handles them,
+///   and their positions, which go on growing from one window to the next.
 ///
 /// # Panics
 ///
@@ -1002,8 +1010,13 @@ fn assert_allocations_do_not_grow<W: FnMut()>(
          with `#[global_allocator] static GLOBAL: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;` \
          and pass `GLOBAL`"
     );
-    let small = allocations_of_windows(allocator, SMALL_WINDOW, &prepare);
-    let large = allocations_of_windows(allocator, LARGE_WINDOW, &prepare);
+    // The counters are those of the whole process, so another thread that allocates meanwhile adds
+    // to a count, and never takes from it: the smallest count is the closest to the truth.
+    let (mut small, mut large) = (usize::MAX, usize::MAX);
+    for _ in 0..MEASUREMENTS {
+        small = small.min(allocations_of_windows(allocator, SMALL_WINDOW, &prepare));
+        large = large.min(allocations_of_windows(allocator, LARGE_WINDOW, &prepare));
+    }
     let additional = COUNTED_WINDOWS * (LARGE_WINDOW - SMALL_WINDOW);
     let expected = small + allowed_per_record * additional;
     if large != expected {
@@ -1035,7 +1048,7 @@ fn counts(allocator: &StatsAlloc<System>) -> bool {
 }
 
 /// How many times the allocator was asked for memory while the windows of `records` records were
-/// handled, not counting the first one.
+/// handled, not counting the first one. What other threads allocate meanwhile is in the count.
 ///
 /// # Arguments
 ///

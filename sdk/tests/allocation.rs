@@ -4,11 +4,14 @@
 //! The allocation test of the conformance kit finds what it is meant to find, and nothing else.
 //!
 //! This file has one test and no other: the counters of the allocator are those of the whole
-//! process, so a test running at the same time would add its allocations to the count.
+//! process, so a test running at the same time would add its allocations to the count. What the
+//! thread of the test harness adds while the test starts, the kit has to leave out.
 
 use std::{
     alloc::System,
+    cell::Cell,
     panic::{AssertUnwindSafe, catch_unwind},
+    thread,
 };
 
 use dqstream_sdk::{
@@ -43,6 +46,30 @@ fn windows(per_record: usize, allowed: usize) {
                 }
             }
             drop(std::hint::black_box(Vec::<u8>::with_capacity(64)));
+        }
+    });
+}
+
+/// The windows of [`windows`], while another thread allocates during the first measurement of the
+/// sizes that `disturbed` picks, as the thread of the test harness may.
+fn disturbed_windows(per_record: usize, allowed: usize, disturbed: fn(usize) -> bool) {
+    let (small, large) = (Cell::new(false), Cell::new(false));
+    windows_do_not_allocate_per_record(GLOBAL, "disturbed windows", allowed, |records| {
+        let measured = if records == 1_000 { &small } else { &large };
+        let disturb = !measured.replace(true) && disturbed(records);
+        move || {
+            for _ in 0..records * per_record {
+                drop(std::hint::black_box(Box::new(1_u64)));
+            }
+            if disturb {
+                thread::scope(|scope| {
+                    scope.spawn(|| {
+                        for _ in 0..4 {
+                            drop(std::hint::black_box(Box::new(1_u64)));
+                        }
+                    });
+                });
+            }
         }
     });
 }
@@ -119,6 +146,21 @@ fn the_kit_finds_the_allocations_that_grow_with_the_records() {
     windows(2, 2);
     assert!(failure(|| windows(2, 1)).contains("the allowance is 1"));
     assert!(failure(|| windows(2, 3)).contains("lower the allowance"));
+
+    // What another thread allocates meanwhile is left out, whichever count it is added to, and
+    // hides nothing that a record costs.
+    let sizes: [fn(usize) -> bool; 3] = [|n| n == 1_000, |n| n == 4_000, |_| true];
+    for disturbed in sizes {
+        disturbed_windows(0, 0, disturbed);
+        disturbed_windows(2, 2, disturbed);
+        let message = failure(|| disturbed_windows(1, 0, disturbed));
+        assert!(
+            message.contains("made 5000 allocations") && message.contains("made 20000,"),
+            "{message}"
+        );
+        assert!(failure(|| disturbed_windows(2, 1, disturbed)).contains("the allowance is 1"));
+        assert!(failure(|| disturbed_windows(2, 3, disturbed)).contains("lower the allowance"));
+    }
 
     // An allocator that is not the global one counts nothing.
     let idle = StatsAlloc::system();

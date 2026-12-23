@@ -152,7 +152,8 @@ Step 5 is tested, not left to review. `check_does_not_allocate_per_record`, in t
 as the message that `finish` builds, is the same for both, and a record that costs an allocation
 shows as the difference. The first window of each size is not counted, so that what a check keeps
 between windows, such as the room of a set or the cache of a regular expression, is not held
-against it.
+against it. All of this is done five times, each time with a new check, and the smallest count of
+each size is compared: other threads, such as that of the test harness, can only add to a count.
 
 The test is a file of its own, `tests/allocation.rs`, with one test in it. The counters are those
 of the whole process, and the tests of a file run in parallel, so a second test would add its

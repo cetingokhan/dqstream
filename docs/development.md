@@ -125,6 +125,8 @@ difference. The kit is `dqstream_sdk::conformance`, see
 
 - A file has one test only. The counters are those of the whole process, and the tests of a file
   run in parallel, so a second test would add its allocations to the count.
+- The thread of the test harness still allocates a few times while the test starts. The kit
+  measures each size five times and compares the smallest counts, which leaves that out.
 - Run them all with `./dqdev test -- allocation`, or one with
   `cargo test -p dqstream_processor --test allocation`.
 - A listed exception is exact: a change that makes the code allocate more fails the test, and so
