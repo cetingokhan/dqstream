@@ -1,11 +1,10 @@
 # Design: benchmarking
 
-Status: 2026-12-20. The driver, the scenarios up to `scaling`, `core`, the `--checks` option and
-the `--max-rss-mib` limit are implemented, and CI runs `smoke` with that limit. Every scenario but
-`scaling` was published on 2026-12-19, with `null_ratio` alone and with four checks on each field
-(`dense` with four checks only). **Not yet:** direct mode, `replay`, injected errors, adapters for
-other tools and, with their features, the join, sliding window and cluster experiments. How to run
-the benchmarks, and what they measured, is in [benchmarks](../benchmarks.md).
+How to run the benchmarks, and what they measured, is in [benchmarks](../benchmarks.md). What this
+page describes is built, except where it says otherwise: direct mode
+([#73](https://github.com/cetingokhan/dqstream/issues/73)), `replay` and injected errors
+([#74](https://github.com/cetingokhan/dqstream/issues/74)), and adapters for other tools
+([#75](https://github.com/cetingokhan/dqstream/issues/75)).
 
 ## Goal
 
@@ -197,42 +196,21 @@ Keys and joins across lanes need more design.
 
 ## Injected errors
 
-Stream DaQ measures speed, not whether errors are found. The generator therefore injects errors
-whose place it knows, modelled on the paper's motivating example. Errors that come in bursts over
-time matter most; the paper points to the Icewafl stream polluter for this, which we have not
-studied yet.
+Not built yet ([#74](https://github.com/cetingokhan/dqstream/issues/74)). Stream DaQ measures speed,
+not whether errors are found. The generator will therefore inject errors whose place it knows,
+modelled on the paper's motivating example. Errors that come in bursts over time matter most; the
+paper points to the Icewafl stream polluter for this, which we have not studied yet.
 
-| Injected | Found by | Available |
+| Injected | Found by | Check exists |
 |---|---|---|
-| Burst of null or missing values | `null_ratio` | Now |
-| Broken records | `records.malformed` | Now |
-| Changed type or missing column | type/schema check | M3 |
-| Values such as 0 or 999 outside the range | range and set check | M3 |
-| Silence, lost records, a sudden rate change | volume and freshness check | M3 |
-| Shifted distribution | PSI | M3 |
-| Placeholder values, duplicates, out-of-order records | no planned check | — |
-
-## Coverage of the Stream DaQ checks
-
-Table 1 of the paper lists 6 checks on single records and 17 on windows.
-
-| Stream DaQ check | DQStream |
-|---|---|
-| Missing stream elements | `null_ratio`, works |
-| Schema validation, data type validation | Planned, M3 |
-| Valid range, accepted value sets | Planned, M3 |
-| Volume monitoring, stream freshness, dead stream | Planned, M3 |
-| Distribution analysis | Planned as PSI, M3 |
-| Pattern matching, row-wise conformance, value ordering, cross-interval validation | Not planned |
-| Frozen stream, out-of-order arrival, element length, window statistics, placeholder consistency | Not planned; a fixed-size summary is enough |
-| Distinct count, uniqueness, heavy hitters | Not planned; bounded memory needs approximate algorithms |
-| Correlation analysis | Not planned; needs two fields in one check |
-| Matching between streams | After v0.1, with joins |
-
-The paper also describes checks against reference data, against a context that moves with the
-stream, and per key. PSI baselines are a form of the first. The other two are not planned.
-"Not planned" means outside the [v0.1 scope](../projectplan.en.md#4-scope) and not yet named for
-later.
+| Burst of null or missing values | `null_ratio` | Yes |
+| Broken records | `records.malformed` | Yes |
+| Changed type or missing column | type/schema check | Planned |
+| Values such as 0 or 999 outside the range | range and set check | Planned |
+| Silence, lost records, a sudden rate change | volume and freshness check | Planned |
+| Shifted distribution | `psi_drift` | Yes, for numeric fields |
+| Duplicates | `duplicate_ratio` | Yes |
+| Placeholder values, out-of-order records | no planned check | — |
 
 ## Comparing with other tools
 
@@ -250,11 +228,9 @@ differ.
 | Every run checks its results against the generator | Done |
 | Sustainable throughput, by Karimov's definition | Done |
 | Event-time latency at 100% and 90% of it | Done |
-| Processing-time latency in direct mode | Not done |
 | Sustains the reference load of 100,000 records/s | See [benchmarks](../benchmarks.md) |
 | Peak memory under 100 MB at the reference load | See [benchmarks](../benchmarks.md) |
 | `smoke` in CI fails on a wrong result or more memory | Done, [below](#the-smoke-gate-in-ci) |
-| Join, sliding window and cluster experiments | After v0.1 |
 
 Latency has no numeric target until it has been measured once. CI judges correctness and memory
 only; shared runners are too noisy for rates and latency.
@@ -276,15 +252,3 @@ Nothing else fails it: rate, latency and CPU are only reported. The limit is set
 [ci.yml](../../.github/workflows/ci.yml), and the reason for its value is in
 [decisions](../decisions.md). The report is kept for five days as the `smoke-report` artifact of
 the run. How to repeat it is in the [development guide](../development.md#the-smoke-benchmark-in-ci).
-
-## Order of work
-
-Each step is one pull request, after an issue. Steps 1 to 3 are done except direct mode.
-
-1. Driver: schedule, expected results, event-time latency, CPU, JSON report; `smoke` and
-   `reference`.
-2. Search for the sustainable rate; `sustainable` and `scaling`.
-3. `windows`, `skew`, `fluctuating`, `overload`, `dense` and direct mode.
-4. `replay` and injected errors, growing with the M3 checks.
-5. Adapters for other tools.
-6. Join, sliding window and cluster scenarios, each with the feature it measures.

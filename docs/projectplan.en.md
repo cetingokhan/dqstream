@@ -39,9 +39,11 @@ Data and platform engineers whose messages are individually valid but drift over
 - YAML configuration, multiple isolated pipelines
 
 ### Not in v0.1
+Anything that is not listed above waits until after v0.1, among it:
+
 - `regex` extraction (first candidate after v0.1)
 - Avro, Protobuf, Schema Registry
-- Apache Iggy (see section 10), Redis Streams, Arrow Flight, Pub/Sub
+- Apache Iggy, Redis Streams, Arrow Flight, Pub/Sub
 - Running several replicas or a multi-node cluster
 - Sliding windows, and joins between streams
 - SASL GSSAPI and OAUTHBEARER
@@ -99,63 +101,14 @@ Measured on 2026-12-19, see [benchmarks](benchmarks.md).
 | Peak resident memory under 100 MB | Confirmed: 15 MiB on Linux at the reference load, 41 MiB while catching up |
 | Resident memory flat when window size grows 100 times | Confirmed: 16 MiB with windows of 1,000 records, 16 MiB with 1,000,000 |
 | Results published with the hardware used | Done |
-| A configurable memory budget | Done in M2: an [estimate from the settings](running.md#memory-budget), not an enforced limit |
-| A memory regression check in CI | Done in M2: the [smoke run](development.md#the-smoke-benchmark-in-ci) and the [memory test](development.md#memory-held) |
+| A configurable memory budget | Done: an [estimate from the settings](running.md#memory-budget), not an enforced limit |
+| A memory regression check in CI | Done: the [smoke run](development.md#the-smoke-benchmark-in-ci) and the [memory test](development.md#memory-held) |
 
 ## 8. Milestones
 
-### M0 - Ready for contributors
-- [x] Stop ignoring `.github` in `.gitignore`
-- [x] CI: format, clippy, tests, dependency license check
-- [x] Make `cargo fmt --check` and `cargo clippy -D warnings` pass
-- [x] Fix `DQSTREAM_PIPELINES_PATH` being ignored
-- [x] Stop logging message payloads
-- [x] README describes only what exists; fix the placeholder repository URL
-- [x] `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `NOTICE`, issue and PR templates
-- [x] Containerized development and test environment (`./dqdev`)
-- [x] Extension model written down and enforced (`cargo xtask arch`, dependency bans, start-up refusal)
-- [x] Project standards in one place, with Apache Magpie configuration
-- [x] Adopt Apache Magpie (maintainer runs its setup)
-
-### M1 - Thin end-to-end slice
-- [x] Define the public contracts: result message schema, configuration version ([contracts](contracts.md))
-- [x] Provider SDK and registry
-- [x] Core library boundary with no broker dependency
-- [x] Move Kafka into its provider
-- [x] Standard provider with file source and output
-- [x] Incremental check API
-- [x] `json_root` extraction
-- [x] `null_ratio` with per-partition windows
-- [x] Kafka sink and results topic
-- [x] Commit offsets after publish
-- [x] Integration test against a real Kafka broker
-- [x] Benchmarks and a first memory and throughput measurement
-
-### M2 - Trust
-- [x] Reject empty `targets` or `checks`, unknown sink kinds and invalid rules, with actionable messages
-- [x] Time-bounded windows and idle close
-- [x] Rebalance handling
-- [x] Retry with backoff, pause while publishing fails, stop on permanent errors, non-zero exit when no pipeline is left
-- [x] TLS and SASL (PLAIN, SCRAM) for Kafka
-- [x] Named connections
-- [x] Property tests for the statistics, fuzzing for the parsers
-- [x] `StateStore` and consecutive-window alerting
-- [x] Restart and replay tests
-- [x] A Kafka sink that cannot authenticate, and a deleted topic, stop the pipeline instead of being retried ([#102](https://github.com/cetingokhan/dqstream/issues/102), [#104](https://github.com/cetingokhan/dqstream/issues/104))
-- [x] Harden the Kafka absence check ([#117](https://github.com/cetingokhan/dqstream/issues/117))
-- [x] Refuse unknown top-level settings in the pipeline file ([#106](https://github.com/cetingokhan/dqstream/issues/106))
-- [x] File source: report a shortened input and sync the position file ([#107](https://github.com/cetingokhan/dqstream/issues/107))
-- [x] Kafka sink: shutdown and lost partitions between groups of a large batch, documented as a limit ([#109](https://github.com/cetingokhan/dqstream/issues/109))
-- [x] Report repeated commit failures in the health state ([#120](https://github.com/cetingokhan/dqstream/issues/120))
-- [x] Refuse two parts that write the same file ([#124](https://github.com/cetingokhan/dqstream/issues/124))
-- [x] Conformance kit: lost lanes, and the repeat read back from Kafka ([#131](https://github.com/cetingokhan/dqstream/issues/131))
-- [x] Settle the SDK before it is published: commit all partitions at once, and use or remove the notifier and telemetry extension points ([#103](https://github.com/cetingokhan/dqstream/issues/103), [#110](https://github.com/cetingokhan/dqstream/issues/110))
-- [x] Several outputs per pipeline, notifier interface ([#28](https://github.com/cetingokhan/dqstream/issues/28))
-- [x] HTTP output and notifier, so a separate container can receive results and alerts ([#29](https://github.com/cetingokhan/dqstream/issues/29))
-- [x] Provider conformance tests ([#27](https://github.com/cetingokhan/dqstream/issues/27))
-- [x] Replace the deprecated `serde_yaml` with `yaml_serde` ([#25](https://github.com/cetingokhan/dqstream/issues/25))
-- [x] Read the pipeline file with `oneyaml`, so the YAML path has no `unsafe` code ([#135](https://github.com/cetingokhan/dqstream/issues/135))
-- [x] A configurable memory budget, and a memory regression check in CI ([#41](https://github.com/cetingokhan/dqstream/issues/41))
+### M0 to M2 - Foundation, first slice, trust
+Done. What works is in the [README](../README.md#what-works-today), what changed in the
+[changelog](../CHANGELOG.md).
 
 ### M3 - Checks and drift
 - [x] Duplicate check (`duplicate_ratio`)
@@ -195,42 +148,12 @@ will be measured is in the [benchmarking design](design/benchmarking.md#later-jo
 
 ## 9. Community
 
-1. **Open the project up:** M0, a public roadmap, `good first issue` labels, a guide for writing a check, design decisions discussed in issues.
+1. **Open the project up:** a public roadmap, `good first issue` labels, a guide for writing a check, design decisions discussed in issues.
 2. **Earn users and contributors:** regular releases, timely review, new committers invited on merit.
 
-## 10. Apache Iggy
-
-Checked on 2026-12-16; the APIs are moving, so check again before designing the adapter.
-
-- [Apache Iggy connectors](https://github.com/apache/iggy-connectors) are source and sink plugins:
-  Rust shared libraries loaded into the connector runtime. Transforms are built into the runtime.
-- A sink receives owned message batches, serialized across the plugin boundary, so it cannot
-  show zero-copy consumption.
-- The code has an at-least-once mode that stores offsets after a successful flush. Part of the
-  documentation still describes only commit-on-read.
-- The documented sink API has no way to write results back to a stream or to persist state;
-  a plugin would have to do both itself.
-- The connectors repository has no release yet. New features need an approved issue first, and
-  delivery guarantees need a design discussion.
-
-**Decided (2026-12-17):** DQStream is an independent project with a broker-independent core.
-Kafka ships first; an Iggy sink built on the same core follows after v0.1.
-`iggy_connector_sdk` was not published on crates.io on 2026-12-17.
-
-## 11. Success Criteria for v0.1
+## 10. Success Criteria for v0.1
 
 - A new user gets a first result from their own topic within 10 minutes.
 - Restarting the process neither loses nor changes a window result.
 - Memory targets are met and reproducible by others.
 - A new check can be added without touching ingestion or output code.
-
-## 12. Risks
-
-| Risk | Mitigation |
-|---|---|
-| Too little demand | Talk to 4-5 potential users before M3 |
-| Scope creep | Anything outside section 4 waits for after v0.1 |
-| False alarms drive users away | Explicit baselines, consecutive-window rule, replay tests |
-| Single maintainer | Contributor-friendly design, documented decisions |
-| Existing tools cover the need | Stay focused on lightweight drift monitoring; review alternatives before each release |
-| Name confusion with similar projects | Check the name before v0.1.0 |

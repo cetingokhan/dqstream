@@ -18,6 +18,15 @@ release in a pull request, tries it with a dry run, and then starts the publishi
 `X.Y.Z` is the version as it is written in `Cargo.toml`, so `0.1.0-rc.1` for a
 [release candidate](#release-candidates).
 
+- The binary links to glibc and needs 2.34 or newer. There is no `musl` build, which Vector
+  [advises against](https://vector.dev/docs/setup/installation/) for multi-threaded use.
+- The chart lives in this repository, so a change of the configuration and of the chart is one
+  pull request. Having the version of the release leaves one number to choose, at the price that a
+  fix of the chart alone needs a patch release.
+- The artifacts hold the official providers. Whoever adds their own
+  [builds an image](building.md) and points the chart at it.
+- There are no macOS binaries, and no deb or rpm packages until users ask for them.
+
 ### Image tags
 
 | Version | Image tags |

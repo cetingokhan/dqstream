@@ -1,12 +1,11 @@
 # Design: providers
 
-Status: 2026-12-17. The extension model (compiled in) is **accepted** and
-[enforced](../standards.md#extension-model). The interfaces now live in [`sdk/`](../../sdk/src/lib.rs),
-which replaces the sketch below wherever they differ.
+The extension model, providers compiled in, is [enforced](../standards.md#extension-model). The
+interfaces are in [`sdk/`](../../sdk/src/lib.rs), and how to implement them is in
+[writing a check or a provider](../writing-a-check.md). This page explains why they are as they are.
 
 **Telemetry is planned and is not part of the SDK yet.** The engine does not create or call it,
-so providers cannot register it until it does; the sketches below show what is intended. The
-notifier is in the SDK, the engine feeds it, and the standard provider has one over HTTP.
+so providers cannot register it until it does.
 
 ## Goal
 
@@ -103,61 +102,7 @@ In order of effect:
 Columnar (Arrow) batches stay out of the core path: these checks read one value at a time, so
 there is nothing to gain yet. This is a judgment, not a measurement.
 
-## Interfaces (sketch)
-
-The sketch from the design phase, kept to explain the choices. The interfaces as they are now are in
-[`sdk/src`](../../sdk/src): among others, `Record` also has headers and an optional payload,
-`RecordHandler::record` says whether the record was taken, and `Value` has exact whole numbers.
-
-```rust
-pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-
-/// A record lent by a source: the payload is not copied.
-pub struct Record<'a> {
-    pub lane: u32,
-    pub position: u128,
-    pub timestamp_ms: Option<i64>,
-    pub payload: &'a [u8],
-}
-
-pub trait RecordHandler: Send {
-    fn record(&mut self, record: Record<'_>);
-}
-
-pub trait Source: Send {
-    /// Files it writes, none by default; no two parts may write the same one.
-    fn writes(&self) -> Vec<PathBuf>;
-    /// Hands up to `max` records to `handler`: one boxed future per batch, none per record.
-    fn poll<'a>(&'a mut self, max: usize, handler: &'a mut dyn RecordHandler)
-        -> BoxFuture<'a, Result<usize, Error>>;
-    /// All the positions of a round at once: one request to the broker.
-    fn commit<'a>(&'a mut self, positions: &'a [(u32, u128)]) -> BoxFuture<'a, Result<(), Error>>;
-}
-
-pub enum Value<'a> { Missing, Null, Bool(bool), Number(f64), Text(&'a str) }
-
-pub trait Check: Send {
-    fn observe(&mut self, value: Value<'_>);
-    /// Returns the result for the window and resets the accumulator.
-    fn finish(&mut self) -> CheckResult;
-}
-
-pub trait Output: Send {
-    /// As for a source.
-    fn writes(&self) -> Vec<PathBuf>;
-    fn publish<'a>(&'a mut self, results: &'a [CheckResult]) -> BoxFuture<'a, Result<(), Error>>;
-}
-
-pub trait Provider: Send + Sync {
-    fn name(&self) -> &'static str;
-    fn register(&self, registry: &mut Registry);
-}
-```
-
-`Notifier` receives the results of the checks that alert through
-`notify(&mut self, alerts: &[CheckResult]) -> BoxFuture<Result<(), Error>>`; the list is never
-empty, and a failure is not tried again. Planned, not in the SDK yet: `Telemetry`, which takes note
-of an engine event through `record(&self, event)`. Its exact shape is for the issue that adds it.
+## Interfaces
 
 Performance rules built into the interfaces:
 
@@ -168,31 +113,9 @@ Performance rules built into the interfaces:
 
 ## Configuration
 
-Each `kind` is looked up in the registry, and each provider validates its own `config`.
-Connections are declared once and reused; secrets come from the environment. Both work today, in
-a plainer form than sketched here: see [named connections](../running.md#named-connections).
-
-```yaml ignore
-version: 1
-connections:
-  main:
-    provider: kafka
-    config: { brokers: "kafka:9092", sasl: { username: dq, password_env: KAFKA_PASSWORD } }
-pipelines:
-  - name: orders
-    source: { kind: kafka, connection: main, config: { topic: orders, group_id: dqstream } }
-    processing: { window_size: 1000 }
-    targets:
-      - field: amount
-        extract: { mode: json_root, rule: "$.payload.amount" }
-        checks:
-          - { kind: null_ratio, config: { max_null_ratio: 0.05 } }
-    sinks:   # the key is `sinks`, and each entry is flat like a source
-      - { kind: kafka, connection: main, topic: dq-results }                 # required by default
-      - { kind: s3, bucket: dq-archive, required: false, publish: failed }   # a third-party provider; only failures
-    notifiers:
-      - { kind: webhook, url: "${ALERT_URL}" }
-```
+Each `kind` is looked up in the registry, and each provider validates its own settings.
+Connections are declared once and reused, and secrets come from the environment: see
+[named connections](../running.md#named-connections).
 
 ## Failure semantics
 
@@ -204,17 +127,6 @@ pipelines:
 | Notifier | The same, and it is given only the results of checks that alert |
 | Telemetry (planned) | Bounded queue; drop and log; never blocks the pipeline |
 | Check | Report the error as that check's result; continue |
-
-## Layout
-
-| Today | Becomes |
-|---|---|
-| `core/common` | `sdk/`: the traits, types and a conformance test kit |
-| `core/processor`, `core/server` | the engine in `core/` and the `dqstream` binary in `bin/` |
-| `core/ingestion`, `core/output` | `providers/kafka/` |
-| `core/checks` | `providers/standard/`: built-in checks, file source and file output, HTTP output and notifier |
-
-The project ships no S3 output; it is an example of what a third-party provider can add.
 
 `providers/standard` needs no external system. It serves tests, and as a second implementation of
 the source and output interfaces it shows early whether they are really broker independent.
@@ -228,7 +140,3 @@ the source and output interfaces it shows early whether they are really broker i
   [allocation test](../writing-a-check.md#the-allocation-test): a record costs it no allocation,
   or the test lists the exception.
 - The SDK follows semantic versioning; third-party providers need it published on crates.io.
-
-## Open questions
-
-1. Do providers stay in this repository, or move out once the SDK is stable?
