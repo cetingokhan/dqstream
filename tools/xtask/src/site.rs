@@ -159,6 +159,8 @@ fn stage(root: &Path, book: &Path) -> Result<(), String> {
     for name in BOOK_FILES {
         copy(&docs.join(name), &book.join(name))?;
     }
+    // mdBook takes the icon of the documentation from here.
+    copy(&root.join("site/icon.svg"), &book.join("theme/favicon.svg"))?;
 
     let summary = docs.join("SUMMARY.md");
     let listed: BTreeSet<PathBuf> = markdown_targets(&read(&summary)?)
