@@ -73,11 +73,6 @@ single runs. A run lasts 160 s, the first 25% is warm-up and is left out; `smoke
 driver, not `dqstream`, and is repeated; this did not happen. The raw reports of both sets are in
 [results-2026-12-23.json](benchmarks/results-2026-12-23.json).
 
-**Do not compare these figures with the earlier ones** of 2026-12-19
-([results-2026-12-19.json](benchmarks/results-2026-12-19.json)), which come from a laptop with an
-Apple M2 Pro. One core of that laptop is faster: extracting and checking a record with the commit
-measured here takes 348 ns there and 572 ns on this server.
-
 ## Steady load
 
 Set 1, `null_ratio` on each field.
