@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/logo-dark.svg">
+  <img src="site/logo.svg" alt="DQStream logo: a kingfisher" width="128" height="128">
+</picture>
+
 # DQStream
 
 A memory-efficient **data quality and drift monitor for data streams**, written in Rust.

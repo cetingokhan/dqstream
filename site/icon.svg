@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="6 6 92 92" role="img" aria-label="DQStream">
+  <style>
+    .ring { stroke: #1f5bd8; }
+    @media (prefers-color-scheme: dark) { .ring { stroke: #4f8bf5; } }
+  </style>
+  <path fill="#ef9f27" d="M70 52L96 96L52 70Z"/>
+  <path fill="#e5383b" d="M85.6 78.4L96 96L78.4 85.6Z"/>
+  <circle class="ring" cx="42" cy="42" r="27" fill="#fff" stroke-width="13"/>
+  <circle cx="48" cy="48" r="9" fill="#12284c"/>
+</svg>

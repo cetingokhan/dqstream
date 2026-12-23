@@ -99,9 +99,7 @@ h3 { font-size: 1.05rem; margin-bottom: 8px; }
   font-size: 1.1rem;
   text-decoration: none;
 }
-.brand svg { width: 28px; height: 28px; }
-.brand rect { fill: var(--accent); }
-.brand path { stroke: var(--on-accent); stroke-width: 3; stroke-linecap: round; }
+.brand img { display: block; width: 36px; height: 36px; }
 
 .hero { padding-block: 48px 64px; }
 .lead { font-size: 1.15rem; color: var(--muted); max-width: 34em; margin: 20px 0 0; }

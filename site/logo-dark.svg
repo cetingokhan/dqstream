@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="11 8 92 92" role="img" aria-label="DQStream">
+  <path fill="#ef9f27" d="M44 40H63C74 60 58 83 30 85Z"/>
+  <path fill="#fff" d="M45 36H66C68 45 60 52 46 50Z"/>
+  <path fill="#4f8bf5" d="M24 40C22 22 32 11 46 11C58 11 66 19 67 30V37C60 42 52 42 46 45C48 61 42 74 32 84L20 97C15 78 17 56 24 40Z"/>
+  <path fill="#ccd8ee" d="M66 25L99 36L66 38Z"/>
+  <path fill="#e5383b" d="M84 31L99 36L84 36.9Z"/>
+  <circle cx="54" cy="27" r="4.5" fill="#fff"/>
+  <circle cx="55" cy="27" r="2.4" fill="#12284c"/>
+</svg>
