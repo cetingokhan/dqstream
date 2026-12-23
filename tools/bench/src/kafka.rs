@@ -62,13 +62,14 @@ impl Broker {
     ) -> Result<()> {
         let (admin, runtime) = self.admin()?;
         let keep = keep_bytes.map_or_else(|| "-1".to_string(), |bytes| bytes.to_string());
+        let segment = segment_bytes(keep_bytes).to_string();
         let new = NewTopic::new(
             topic,
             i32::try_from(partitions)?,
             TopicReplication::Fixed(1),
         )
         .set("retention.bytes", &keep)
-        .set("segment.bytes", "134217728")
+        .set("segment.bytes", &segment)
         .set("file.delete.delay.ms", "1000");
         for result in runtime.block_on(admin.create_topics([&new], &admin_options()))? {
             if let Err((name, code)) = result {
@@ -106,6 +107,20 @@ impl Broker {
         consumer.subscribe(&names)?;
         Ok(consumer)
     }
+}
+
+/// Largest segment of a partition: 128 MiB, or half of what is kept if that is less. The broker
+/// drops whole segments and never the one it writes to, so with many partitions large segments
+/// would keep much more than was asked for.
+///
+/// # Arguments
+///
+/// * `keep_bytes` - how much of the partition is kept; `None` keeps everything.
+fn segment_bytes(keep_bytes: Option<u64>) -> u64 {
+    /// Smallest segment that Kafka 4 accepts.
+    const LEAST: u64 = 1 << 20;
+    const MOST: u64 = 128 << 20;
+    keep_bytes.map_or(MOST, |keep| (keep / 2).clamp(LEAST, MOST))
 }
 
 /// Options of a request to create or delete topics.
@@ -258,4 +273,17 @@ pub(crate) fn ceiling(feed: &Feed<'_>) -> Result<f64> {
         Ok(())
     })?;
     Ok(crate::stats::float(total) / start.elapsed().as_secs_f64())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::segment_bytes;
+
+    #[test]
+    fn segments_are_at_most_half_of_what_a_partition_keeps() {
+        assert_eq!(segment_bytes(None), 128 << 20);
+        assert_eq!(segment_bytes(Some(4 << 30)), 128 << 20);
+        assert_eq!(segment_bytes(Some(64 << 20)), 32 << 20);
+        assert_eq!(segment_bytes(Some(1)), 1 << 20);
+    }
 }

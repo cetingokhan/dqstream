@@ -27,7 +27,12 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
-use crate::{checks::Checks, kafka::Broker, run::Setup, scenario::Options};
+use crate::{
+    checks::Checks,
+    kafka::Broker,
+    run::{KEPT_GIB, Setup},
+    scenario::Options,
+};
 
 /// Printed for arguments that are not understood.
 const USAGE: &str = "usage: cargo xtask bench [-- <command>]
@@ -36,7 +41,7 @@ const USAGE: &str = "usage: cargo xtask bench [-- <command>]
   core       time per record of extraction and checks, without Kafka: null_ratio alone, with
              each other check added to it, and with all of them
   scenario <name>... [--runs <n>] [--rate <records/s>] [--checks <set>] [--report <file>]
-             [--max-rss-mib <n>] [--commit <hash>]
+             [--max-rss-mib <n>] [--keep-gib <n>] [--commit <hash>]
              measure the dqstream binary against the Kafka at KAFKA_BOOTSTRAP_SERVERS
              (default localhost:9092); names: core, all, smoke, reference, soak, catch-up,
              sustainable, windows, skew, fluctuating, overload, dense, scaling
@@ -44,7 +49,10 @@ const USAGE: &str = "usage: cargo xtask bench [-- <command>]
              one of duplicate_ratio, text_pattern, numeric_statistics, psi_drift, on every field
              the check reads
              --max-rss-mib: fail a scenario in which dqstream reaches more than n MiB of resident
-             memory in a run (core has no engine to measure)";
+             memory in a run (core has no engine to measure)
+             --keep-gib: the broker keeps about n GiB of the input topics in a paced run
+             (default 12); lower it for a broker whose data is in memory. Records that are
+             dropped before they are read make the run fail";
 
 /// What the command line asks for.
 #[derive(Debug, Default)]
@@ -59,6 +67,8 @@ struct Request {
     report: Option<PathBuf>,
     /// Most peak memory of `dqstream` in a run, in MiB; a run above it fails.
     max_rss_mib: Option<u64>,
+    /// Input data the broker keeps in a paced run, in GiB.
+    kept_gib: Option<u64>,
     /// Commit that is measured, noted in the report.
     commit: Option<String>,
 }
@@ -88,6 +98,9 @@ fn parse(args: &[String]) -> Option<Request> {
             "--checks" => request.checks = Checks::parse(args.next()?)?,
             "--report" => request.report = Some(args.next()?.into()),
             "--max-rss-mib" => request.max_rss_mib = Some(args.next()?.parse().ok()?),
+            "--keep-gib" => {
+                request.kept_gib = Some(args.next()?.parse().ok().filter(|gib| *gib > 0)?);
+            }
             "--commit" => request.commit = Some(args.next()?.clone()),
             "all" => {
                 request.scenarios.push("core".into());
@@ -140,7 +153,8 @@ fn machine() -> Value {
 ///
 /// * `checks` - the checks of every field.
 /// * `max_rss_mib` - most peak memory of the engine that a run may reach, in MiB.
-fn setup(checks: Checks, max_rss_mib: Option<u64>) -> Result<Setup> {
+/// * `kept_gib` - input data the broker keeps in a paced run, in GiB.
+fn setup(checks: Checks, max_rss_mib: Option<u64>, kept_gib: u64) -> Result<Setup> {
     let address =
         std::env::var("KAFKA_BOOTSTRAP_SERVERS").unwrap_or_else(|_| "localhost:9092".into());
     let engine = std::env::current_exe()?.with_file_name("dqstream");
@@ -160,6 +174,7 @@ fn setup(checks: Checks, max_rss_mib: Option<u64>) -> Result<Setup> {
         runs: Cell::new(0),
         checks,
         max_rss_mib,
+        kept_gib,
     })
 }
 
@@ -176,8 +191,10 @@ fn measure(request: Request) -> Result<()> {
         checks,
         report,
         max_rss_mib,
+        kept_gib,
         commit,
     } = request;
+    let kept_gib = kept_gib.unwrap_or(KEPT_GIB);
     let mut document = json!({
         "date": jiff::Timestamp::now().to_string(),
         "commit": commit,
@@ -185,6 +202,7 @@ fn measure(request: Request) -> Result<()> {
         "runs_per_headline_figure": options.runs,
         "checks": checks.name(),
         "max_rss_mib": max_rss_mib,
+        "kept_gib": kept_gib,
         "scenarios": {},
     });
     let mut started = None;
@@ -195,7 +213,7 @@ fn measure(request: Request) -> Result<()> {
             core_speed::run()
         } else {
             if started.is_none() {
-                started = Some(setup(checks, max_rss_mib)?);
+                started = Some(setup(checks, max_rss_mib, kept_gib)?);
             }
             let setup = started.as_ref().context("no setup")?;
             scenario::run(setup, &name, &mut options)
@@ -283,6 +301,16 @@ mod tests {
         ] {
             assert!(parse(&line(text)).is_none(), "{text}");
         }
+    }
+
+    #[test]
+    fn takes_the_data_the_broker_keeps() {
+        let request = parse(&line("scenario overload --keep-gib 6")).expect("valid");
+        assert_eq!(request.kept_gib, Some(6));
+        let request = parse(&line("scenario overload")).expect("valid");
+        assert_eq!(request.kept_gib, None);
+        assert!(parse(&line("scenario overload --keep-gib 0")).is_none());
+        assert!(parse(&line("scenario overload --keep-gib")).is_none());
     }
 
     #[test]

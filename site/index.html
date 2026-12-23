@@ -306,9 +306,9 @@ pipelines:
   <p>With one <code>null_ratio</code> check on each of 5 fields of 1 KiB records, 3 partitions and
   windows of 1,000 records:</p>
   <ul class="figures">
-    <li><strong>673,000</strong><span>records per second sustained by one pipeline, using 0.76 of a
-    core and 45 MiB</span></li>
-    <li><strong>13 ms</strong><span>median latency at 100,000 records per second; 18 ms at the 99th
+    <li><strong>543,000</strong><span>records per second sustained by one pipeline, using 1.38 cores
+    and 46 MiB</span></li>
+    <li><strong>4 ms</strong><span>median latency at 100,000 records per second; 7 ms at the 99th
     percentile</span></li>
     <li><strong>15 MiB</strong><span>peak memory at 100,000 records per second</span></li>
   </ul>
@@ -325,13 +325,13 @@ pipelines:
       </tr>
     </thead>
     <tbody>
-      <tr><th scope="row">Latency at 100,000 records/s</th><td>median 13 ms, 99th percentile 18 ms</td><td>median 14 ms, 99th percentile 19 ms</td></tr>
+      <tr><th scope="row">Latency at 100,000 records/s</th><td>median 4 ms, 99th percentile 7 ms</td><td>median 4 ms, 99th percentile 8 ms</td></tr>
       <tr><th scope="row">Memory at 100,000 records/s</th><td>15 MiB peak</td><td>17 MiB peak</td></tr>
-      <tr><th scope="row">CPU at 100,000 records/s</th><td>0.18 of one core</td><td>0.24 of one core</td></tr>
-      <tr><th scope="row">Highest rate one pipeline sustains</th><td>673,000 records/s, 45 MiB, 0.76 cores</td><td>541,000 records/s, 47 MiB, 0.81 cores</td></tr>
-      <tr><th scope="row">Working off a backlog, windows of 1,000</th><td>688,000 records/s, 41 MiB</td><td>545,000 records/s, 46 MiB</td></tr>
-      <tr><th scope="row">Working off a backlog, windows of 100,000</th><td>1,104,000 records/s, 39 MiB</td><td>873,000 records/s, 41 MiB</td></tr>
-      <tr><th scope="row">Extraction and checks alone</th><td>331 ns per record, one thread</td><td>632 ns per record, one thread</td></tr>
+      <tr><th scope="row">CPU at 100,000 records/s</th><td>0.26 of one core</td><td>0.33 of one core</td></tr>
+      <tr><th scope="row">Highest rate one pipeline sustains</th><td>543,000 records/s, 46 MiB, 1.38 cores</td><td>462,000 records/s, 56 MiB, 1.39 cores</td></tr>
+      <tr><th scope="row">Working off a backlog, windows of 1,000</th><td>561,000 records/s, 45 MiB</td><td>455,000 records/s, 46 MiB</td></tr>
+      <tr><th scope="row">Working off a backlog, windows of 100,000</th><td>587,000 records/s, 44 MiB</td><td>503,000 records/s, 45 MiB</td></tr>
+      <tr><th scope="row">Extraction and checks alone</th><td>572 ns per record, one thread</td><td>1,031 ns per record, one thread</td></tr>
     </tbody>
   </table>
   </div>
@@ -341,20 +341,21 @@ pipelines:
   <h3>What to expect</h3>
   <ul class="facts">
     <li>Memory does not grow with the window: records are counted and dropped, not kept.</li>
-    <li>At 150% of the sustained rate (1,010,000 records per second for 20 s), latency grew to 13 s.
-    24 s after the load dropped to 50% the backlog was gone. Every window arrived and was right,
-    and memory peaked at 44 MiB.</li>
-    <li>8 pipelines of 12 partitions with 20 fields and four checks on each reached 783,000 records
-    per second. The broker is the limit: generator and broker alone carried 809,000. Memory
-    peaked at 439 MiB.</li>
+    <li>At 150% of the sustained rate (815,000 records per second for 20 s), latency grew to 7.3 s.
+    12 s after the load dropped to 50% the backlog was gone. Every window arrived and was right,
+    and memory peaked at 49 MiB.</li>
+    <li>8 pipelines of 12 partitions with 20 fields and four checks on each reached 427,000 records
+    per second. The test setup is the limit: generator and broker alone carried 441,000. Memory
+    peaked at 93 MiB.</li>
   </ul>
 
   <h3>How it was measured</h3>
   <ul class="facts">
-    <li>Machine: Apple M2 Pro, 12 cores, 32 GB. One Kafka 3.9.0 broker, on the same machine, with
-    no TLS and no SASL.</li>
-    <li>Measured on 2026-12-19, at commit
-    <a href="https://github.com/cetingokhan/dqstream/commit/5a174ee"><code>5a174ee</code></a>.</li>
+    <li>Machine: a virtual machine with 16 CPUs of an Intel Xeon Platinum 8452Y and 31 GiB; 6 CPUs
+    for the engine and the load generator together. One Kafka 3.9.0 broker with 6 CPUs, on the same
+    machine, with its data in memory, no TLS and no SASL.</li>
+    <li>Measured on 2026-12-23, at commit
+    <a href="https://github.com/cetingokhan/dqstream/commit/a306474"><code>a306474</code></a>.</li>
     <li>Reference load: 1 pipeline, 3 partitions, 5 fields, 1 KiB records and a window of 1,000
     records. Every window of every run was checked: its result had to arrive once, with the
     <code>null_ratio</code> that the generator sent.</li>
@@ -371,7 +372,7 @@ pipelines:
 
   <p class="actions">
     <a class="button primary" href="docs/benchmarks.html">Full results and how to repeat them</a>
-    <a class="button" href="docs/benchmarks/results-2026-12-19.json">Raw report (JSON)</a>
+    <a class="button" href="docs/benchmarks/results-2026-12-23.json">Raw report (JSON)</a>
   </p>
 </section>
 
