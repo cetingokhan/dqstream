@@ -42,7 +42,6 @@ Mesajları tek tek geçerli olduğu halde zamanla bozulan (null oranı artan, da
 Yukarıda olmayan her şey v0.1 sonrasını bekler, örneğin:
 
 - `regex` ile çıkarma (v0.1 sonrasının ilk adayı)
-- İfade olarak yazılan kurallar
 - Avro, Protobuf, Schema Registry
 - Apache Iggy, Redis Streams, Arrow Flight, Pub/Sub
 - Birden fazla kopya ya da çok düğümlü küme çalıştırma
@@ -87,7 +86,7 @@ Yukarıda olmayan her şey v0.1 sonrasını bekler, örneğin:
 | Kontrol API'si | Her kaydı yargılayan `observe`, pencere için sonra `finish()` | Hiçbir kontrol tüm pencereyi bellekte tutmayı gerektirmez |
 | Kaynak API'si | Mesaj içeriği kopyalanmadan ödünç verilir | Mesaj başına kopya yok |
 | Apache Arrow | Ana işleme yolunda yok | Artımlı toplayıcılar Arrow gerektirmiyor |
-| Kurallar | Önce Rust ile yazılmış hazır kontroller; ifade olarak yazılan kurallar sonra, kendi provider'ında | İfade kullanmayan bunun bedelini ödemez |
+| Kurallar | Rust ile yazılmış hazır kontroller; biri kuralı ifade olarak alır (`rule`) | İfade kullanmayan bunun bedelini ödemez |
 | Referans pencereleri | Toplamları motor tutar; yeniden başlatmada veri tekrar okunarak kurulur | Bunlar için durum dosyası ya da veritabanı gerekmez |
 | Durum | `StateStore` trait'i, varsayılan olarak atomik dosya snapshot'ı | Daha hızlı derleme, daha kolay katkı; RocksDB sonradan opsiyonel özellik olabilir |
 | librdkafka | Ön getirme (prefetch) sınırları açıkça ayarlanır | Varsayılanları bellek kullanımında baskın olur |
@@ -115,24 +114,24 @@ Tamamlandı. Çalışanlar [README](../README.md#what-works-today) dosyasında, 
 - [x] Tekrar eden kayıt kontrolü (`duplicate_ratio`)
 - [x] Kurallar için temel: kurala uymayan kayıtlar raporlanır
 - [ ] Tip/şema, aralık, küme, hacim ve tazelik kontrolleri ([#30](https://github.com/cetingokhan/dqstream/issues/30), [#31](https://github.com/cetingokhan/dqstream/issues/31), [#32](https://github.com/cetingokhan/dqstream/issues/32), [#33](https://github.com/cetingokhan/dqstream/issues/33), [#34](https://github.com/cetingokhan/dqstream/issues/34))
-- [ ] Bir kaydın alanları arasındaki kurallar; koşul ve karşılaştırma için yerleşik kontrol ([#81](https://github.com/cetingokhan/dqstream/issues/81), [#82](https://github.com/cetingokhan/dqstream/issues/82))
-- [ ] Okunamayan kayıt kontrolü ([#84](https://github.com/cetingokhan/dqstream/issues/84))
+- [x] Bir kaydın alanları arasındaki kurallar; koşul ve karşılaştırma için yerleşik kontrol ([#81](https://github.com/cetingokhan/dqstream/issues/81), [#82](https://github.com/cetingokhan/dqstream/issues/82))
+- [x] Okunamayan kayıt kontrolü ([#84](https://github.com/cetingokhan/dqstream/issues/84))
 - [x] Metin deseni ve uzunluk kontrolü ([#85](https://github.com/cetingokhan/dqstream/issues/85))
 - [x] Pencere sayısal istatistik kontrolü ([#86](https://github.com/cetingokhan/dqstream/issues/86))
 - [ ] Kurallar için temel: motor referans penceresi üzerinden toplamları tutar ([#93](https://github.com/cetingokhan/dqstream/issues/93))
 - [ ] Referans penceresinin ortalamasından sapma kontrolü ([#91](https://github.com/cetingokhan/dqstream/issues/91))
 - [x] Sayısal alanlar için baseline formatı ve PSI ([#35](https://github.com/cetingokhan/dqstream/issues/35), [#37](https://github.com/cetingokhan/dqstream/issues/37))
 - [ ] Kategorik alanlar için PSI ([#38](https://github.com/cetingokhan/dqstream/issues/38))
-- [ ] `profile` komutu ([#36](https://github.com/cetingokhan/dqstream/issues/36))
+- [x] `profile` komutu ([#36](https://github.com/cetingokhan/dqstream/issues/36))
 
 ### M4 - v0.1.0 sürümü
 - [x] Yayınlanmış benchmark sonuçları
 - [x] Yazılı sürüm çıkarma süreci
-- [ ] Sürüm süreci: isim kontrolü ([#42](https://github.com/cetingokhan/dqstream/issues/42))
+- [x] Sürüm süreci: isim kontrolü ([#42](https://github.com/cetingokhan/dqstream/issues/42))
 - [ ] SDK'yı yayınla ve özel derlemeyi belgele ([#43](https://github.com/cetingokhan/dqstream/issues/43))
 - [ ] Builder imajı: provider listesi girer, onları içeren imaj çıkar ([#44](https://github.com/cetingokhan/dqstream/issues/44))
 - [x] Temel imajlar digest ile sabitlenir ve Dependabot PR'larıyla güncellenir ([#108](https://github.com/cetingokhan/dqstream/issues/108))
-- [ ] Yayınlanmış container imajı ve binary'ler ([#39](https://github.com/cetingokhan/dqstream/issues/39))
+- [x] Yayınlanmış container imajı ve binary'ler ([#39](https://github.com/cetingokhan/dqstream/issues/39))
 - [ ] 10 dakikalık başlangıç rehberi ([#40](https://github.com/cetingokhan/dqstream/issues/40))
 - [ ] Dokümantasyon sitesi ve uçtan uca doküman yönetimi ([#60](https://github.com/cetingokhan/dqstream/issues/60))
 - [ ] Benchmark'lar: doğrudan mod, sonlu akışların yeniden oynatılması ve enjekte edilen hatalar ([#73](https://github.com/cetingokhan/dqstream/issues/73), [#74](https://github.com/cetingokhan/dqstream/issues/74))
@@ -140,7 +139,7 @@ Tamamlandı. Çalışanlar [README](../README.md#what-works-today) dosyasında, 
 ### v0.1 sonrası
 JSON dışındaki [mesaj formatları](design/message-formats.md): `format` ayarı ([#169](https://github.com/cetingokhan/dqstream/issues/169)), ardından düz ve ayraçlı metin ([#170](https://github.com/cetingokhan/dqstream/issues/170), [#171](https://github.com/cetingokhan/dqstream/issues/171)), Avro ([#172](https://github.com/cetingokhan/dqstream/issues/172)), schema registry ([#173](https://github.com/cetingokhan/dqstream/issues/173)) ve Protobuf ([#174](https://github.com/cetingokhan/dqstream/issues/174)). MessagePack, CBOR ve AWS Glue ihtiyaç doğunca ([#175](https://github.com/cetingokhan/dqstream/issues/175), [#176](https://github.com/cetingokhan/dqstream/issues/176))
 
-Apache Iggy ([#45](https://github.com/cetingokhan/dqstream/issues/45), [#46](https://github.com/cetingokhan/dqstream/issues/46), [#47](https://github.com/cetingokhan/dqstream/issues/47), [#48](https://github.com/cetingokhan/dqstream/issues/48)), webhook bildirimi ([#49](https://github.com/cetingokhan/dqstream/issues/49)) ve Prometheus ([#50](https://github.com/cetingokhan/dqstream/issues/50)) provider'ları, diğer kaynaklar, birden fazla kopya; farklı değer sayısı, sıra ve yüzdelik kontrolleri ([#87](https://github.com/cetingokhan/dqstream/issues/87), [#88](https://github.com/cetingokhan/dqstream/issues/88), [#89](https://github.com/cetingokhan/dqstream/issues/89)), ifade olarak yazılan kurallar için bir provider ([#94](https://github.com/cetingokhan/dqstream/issues/94), [#95](https://github.com/cetingokhan/dqstream/issues/95)). Yüksek hacimli kurulumlar için mimari bir öneri olarak açık ([#90](https://github.com/cetingokhan/dqstream/issues/90)); Deequ ve Stream DaQ için benchmark adaptörleri de bu listede ([#75](https://github.com/cetingokhan/dqstream/issues/75)).
+Apache Iggy ([#45](https://github.com/cetingokhan/dqstream/issues/45), [#46](https://github.com/cetingokhan/dqstream/issues/46), [#47](https://github.com/cetingokhan/dqstream/issues/47), [#48](https://github.com/cetingokhan/dqstream/issues/48)), webhook bildirimi ([#49](https://github.com/cetingokhan/dqstream/issues/49)) ve Prometheus ([#50](https://github.com/cetingokhan/dqstream/issues/50)) provider'ları, diğer kaynaklar, birden fazla kopya; farklı değer sayısı, sıra ve yüzdelik kontrolleri ([#87](https://github.com/cetingokhan/dqstream/issues/87), [#88](https://github.com/cetingokhan/dqstream/issues/88), [#89](https://github.com/cetingokhan/dqstream/issues/89)), ifadelerde referans penceresinin değerleri ([#95](https://github.com/cetingokhan/dqstream/issues/95)). Yüksek hacimli kurulumlar için mimari bir öneri olarak açık ([#90](https://github.com/cetingokhan/dqstream/issues/90)); Deequ ve Stream DaQ için benchmark adaptörleri de bu listede ([#75](https://github.com/cetingokhan/dqstream/issues/75)).
 
 İleride ekleyeceğimiz kalite kuralları için planda tutulanlar: **kayan pencereler** ([#76](https://github.com/cetingokhan/dqstream/issues/76)), **akışlar
 arası join** ([#77](https://github.com/cetingokhan/dqstream/issues/77)) ve **çok düğümlü küme** ([#78](https://github.com/cetingokhan/dqstream/issues/78)) olarak çalışma. Her biri önce kendi tasarımını gerektirir:

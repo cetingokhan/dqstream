@@ -17,11 +17,14 @@ mod registry;
 mod result;
 mod source;
 
-pub use check::{Check, Observation, Outcome, RecordVerdict, Value};
+pub use check::{
+    Check, MAX_RECORD_FIELDS, Observation, Outcome, RecordCheck, RecordObservation, RecordVerdict,
+    Value,
+};
 pub use error::Error;
 pub use notifier::Notifier;
 pub use output::Output;
-pub use registry::{Factory, Provider, Registry, Settings};
+pub use registry::{Factory, Provider, RecordCheckFactory, Registry, Settings};
 pub use result::{
     AlertState, CheckId, CheckResult, CloseReason, RESULT_SCHEMA_VERSION, Records, Severity,
     Status, Violation, Violations, Window,

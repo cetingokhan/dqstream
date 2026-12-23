@@ -24,6 +24,86 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Checks of several fields in the path of a record: inlined vs a function of their own
+
+- **Date and version:** 2026-12-23, `0.1.0-rc.1` at commit `5aee30a`, compared with `3c45ca6` (before
+  the checks of several fields, [#193](https://github.com/cetingokhan/dqstream/pull/193))
+- **Goal:** to find why each record took longer in the container after #193, also without such a check.
+- **Options:** (a) `observe_records` as the compiler places it, inside `Processor::add`; (b) the same
+  function with `#[inline(never)]`; (c) as (b), and the paths of unreadable and rewound records in
+  functions of their own as well.
+- **Metrics:** ns per record.
+- **Benchmark:** `dqstream_bench core` in the development container on an Apple M2 Pro. `null_ratio`
+  alone: 12 starts of each version in alternation, (c) 2. The other rows: 1 or 2 starts, without
+  one start of (b) in which every row was a tenth slower and which did not repeat.
+- **Result:** `null_ratio` alone took 344 to 346 ns before #193, 380 to 384 ns with (a), 346 to 351
+  ns with (b), and 348 ns with (c). Four checks took 656, 715 and 657 ns, and a rule over three
+  fields 447 ns with (a) and 418 ns with (b). Records with many small numbers stay 4% slower than
+  before with (b), 1,905 against 1,834 ns. The same comparison on macOS, without a container, showed
+  1% to 2%, so it is the container that has to be measured.
+- **Chosen:** (b).
+
+### Values handed to a rule: an array of 16 vs one of 4 where that is enough
+
+- **Date and version:** 2026-12-23, `0.1.0-rc.1` at commit `0f6550b`
+- **Goal:** to find out whether clearing 16 values of 32 bytes for every record slows rules down.
+- **Options:** (a) one array of 16 values, the most a record can have; (b) an array of 4 for records
+  of up to 4 fields, and of 16 for others.
+- **Metrics:** ns per record.
+- **Benchmark:** the `null_ratio + rule` row of `core` in `dqstream_bench`, a rule over three fields;
+  Apple M2 Pro, without a container, two rounds in alternation of 5 runs each.
+- **Result:** 405 and 408 ns per record with (a), 408 and 408 ns with (b).
+- **Chosen:** (a): (b) is more code for no gain.
+
+### Where `dqstream profile` gets its proposals: the engine vs the checks themselves vs a tool of its own
+
+- **Date and version:** 2026-12-23, `0.1.0-rc.1` at commit `2677766` (issue [#36](https://github.com/cetingokhan/dqstream/issues/36))
+- **Goal:** proposing checks for a stream, without the engine depending on a provider.
+- **Options:** (a) the engine samples the stream, names the kinds it knows of as text, leaves out
+  those that are not compiled in, and builds the proposal as `dqstream check` would before
+  writing it; (b) an interface in the SDK by which every check proposes settings from a sample;
+  (c) a program of its own that depends on the providers.
+- **Metrics:** what an author of a check has to do, whether a custom build has the command, and
+  whether a proposal can be refused later.
+- **Benchmark:** none; the command is not on the path of a record.
+- **Result:** (b) would add to the public interface for three built-in checks, before anyone else has asked
+  for it. (c) does not know the providers of a custom build. With (a), a renamed setting
+  of a check shows only when the proposal is built, which a test does.
+- **Chosen:** (a). (b) can follow when a provider needs it.
+
+### Rules over several fields: CEL vs a small language of our own vs comparisons as YAML keys
+
+- **Date and version:** 2026-12-23, `0.1.0-rc.1` at commit `2677766` (issues [#81](https://github.com/cetingokhan/dqstream/issues/81), [#82](https://github.com/cetingokhan/dqstream/issues/82) and [#94](https://github.com/cetingokhan/dqstream/issues/94))
+- **Goal:** how a user writes a condition over several fields of a record in the pipeline file.
+- **Options:** (a) the Common Expression Language through the `cel` crate 0.16.1; (b) expressions in
+  a small language of our own, with the syntax of CEL where both have the same thing; (c) no
+  expressions, but keys such as `left`, `operator` and `right`, with expressions later.
+- **Metrics:** cost and allocations per record, size of the binary, numbers in JSON, and how many
+  ways to write a rule there will be.
+- **Benchmark:** a throwaway program, release build on an Apple M2 Pro, best of 5 runs of 2,000,000
+  records, with a prototype of (b): `currency == "EUR" && amount > 0`, and a margin around an average.
+- **Result:** The condition took 289 ns and 9 allocations with (a), and 17 ns and none with (b); the
+  margin 507 ns and 15 against 24 ns and none. (a) made the program 4.9 MB instead of 0.4 MB. It
+  refuses to subtract a whole number from one with a fraction, while a JSON producer writes `5`
+  and `5.0` for the same field. (c) costs as little as (b), but would leave two ways to write
+  the same rule once expressions come.
+- **Chosen:** (b), in the standard provider since it adds no dependency: (a) breaks the rule that a
+  record allocates nothing, and (c) would be replaced.
+
+### Checks of several fields: a trait of their own vs more fields in `Check`
+
+- **Date and version:** 2026-12-23, `0.1.0-rc.1` at commit `2677766` (issue [#81](https://github.com/cetingokhan/dqstream/issues/81))
+- **Goal:** how a check gets several fields of a record.
+- **Options:** (a) a trait `RecordCheck`, registered with the names of the fields; (b) `Check` gets a
+  list of values, with one entry for the checks of a single field.
+- **Metrics:** effect on existing checks and on the path every record takes, and what an author sees.
+- **Benchmark:** none.
+- **Result:** With (b) every check of a single field would have to take its value out of a list and
+  say what it does with more than one, and its registration would get names it has no use for.
+  With (a) the code that checks single fields stays as it is, at the price of a second trait
+  that looks much the same.
+- **Chosen:** (a): what most checks are written against stays the simpler of the two.
+
 ### Memory budget: an estimate checked at start vs a warning only vs a limit enforced while running
 
 - **Date and version:** 2026-12-22, `0.1.0-rc.1` at commit `9022556` (issue [#41](https://github.com/cetingokhan/dqstream/issues/41))

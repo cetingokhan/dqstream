@@ -11,9 +11,14 @@
 
 use std::{alloc::System, env, fs, path::Path};
 
-use dqstream_processor::{CheckSpec, Processor, TargetSpec, ViolationSettings, WindowLimits};
+use dqstream_processor::{
+    CheckSpec, Processor, RecordCheckSpec, RecordSpec, TargetSpec, ViolationSettings, WindowLimits,
+};
 use dqstream_provider_standard::StandardProvider;
-use dqstream_sdk::{Observation, Provider, Record, RecordHandler, Registry, Settings, Value};
+use dqstream_sdk::{
+    MAX_RECORD_FIELDS, Observation, Provider, Record, RecordHandler, RecordObservation, Registry,
+    Settings, Value,
+};
 use serde_json::{Value as Json, json};
 use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
 
@@ -88,6 +93,102 @@ fn checks_hold_no_more_than_they_say(registry: &Registry, baseline: &Path) {
                 "{kind} holds {held} bytes after {records} records, more than the {bound} it says"
             );
         }
+    }
+}
+
+/// Rules with small and with large expressions.
+fn rules_hold_no_more_than_they_say(registry: &Registry) {
+    let short = "amount > 0".to_string();
+    let long = format!(
+        "{short}{} && currency in ['EUR', 'USD', \"TRY\", '{}'] && !(abs(-amount) + 1 < 0)",
+        " && (has(currency) || amount == 1.5)".repeat(80),
+        "x".repeat(200)
+    );
+    for expect in [short, long] {
+        for when in [None, Some(expect.clone())] {
+            let settings = json!({ "when": when, "expect": expect, "max_violation_ratio": 0.5 });
+            let settings = Settings::new(settings);
+            let region = Region::new(GLOBAL);
+            let mut check = registry
+                .create_record_check("rule", &settings, &["amount", "currency"])
+                .expect("a rule");
+            for position in 0..1000 {
+                let values = [Value::Integer(1), Value::Text("EUR")];
+                check.observe(RecordObservation::new(position, &values));
+            }
+            let held = held(&region);
+            let bound = check.memory_bound(1000).expect("a bound");
+            assert!(held > 0 && held <= bound, "a rule holds {held} of {bound}");
+        }
+    }
+}
+
+/// The check of unreadable records, which keeps nothing but two numbers.
+fn the_share_of_unreadable_records_takes_no_more_than_it_says(registry: &Registry) {
+    let settings = Settings::new(json!({ "max_unreadable_ratio": 0.5 }));
+    let region = Region::new(GLOBAL);
+    let mut check = registry
+        .create_record_check("unreadable_ratio", &settings, &[])
+        .expect("the check");
+    for position in 0..1000 {
+        check.unreadable(position);
+    }
+    let held = held(&region);
+    let bound = check.memory_bound(1000).expect("a bound");
+    assert!(held > 0 && held <= bound, "it holds {held} of {bound}");
+}
+
+/// Rules over as many fields as a record can have, whose results say something about each.
+fn records_stay_within_the_estimate(registry: &'static Registry) {
+    let fields: Vec<_> = (0..MAX_RECORD_FIELDS)
+        .map(|n| (format!("field_{n}"), format!("$.field_{n}")))
+        .collect();
+    let names: Vec<String> = fields.iter().map(|(name, _)| name.clone()).collect();
+    let checks = || {
+        ["one", "two"].map(|name| {
+            let names = names.clone();
+            RecordCheckSpec {
+                name: name.into(),
+                kind: "rule".into(),
+                violations: ViolationSettings {
+                    max_records: 100,
+                    include_values: false,
+                },
+                alert_after: None,
+                build: Box::new(move || {
+                    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                    let settings = json!({ "expect": "field_1 > 0", "max_violation_ratio": 0 });
+                    registry.create_record_check("rule", &Settings::new(settings), &names)
+                }),
+            }
+        })
+    };
+    let payloads: Vec<String> = (0..1000).map(payload).collect();
+    for window in [1, 1000] {
+        let limits = WindowLimits {
+            records: Some(window),
+            ..WindowLimits::default()
+        };
+        let record = RecordSpec {
+            name: "all".into(),
+            fields: fields.clone(),
+            checks: checks().into(),
+        };
+        let mut processor =
+            Processor::with_records("memory", "orders", limits, vec![], vec![record])
+                .expect("valid");
+        let footprint = processor.footprint(1000).expect("the checks build");
+
+        let region = Region::new(GLOBAL);
+        feed(&mut processor, 0, 0, &payloads);
+        let closed = processor.take_closed();
+
+        assert_eq!(closed.len() as u64, 1000 / window);
+        assert_within(
+            "records with many fields",
+            held(&region),
+            footprint.open_windows(1) + footprint.results(1),
+        );
     }
 }
 
@@ -298,6 +399,9 @@ fn memory_held_stays_within_what_the_budget_counts() {
     checks_hold_no_more_than_they_say(registry, &baseline);
     open_windows_and_results_stay_within_the_estimate(registry);
     small_windows_stay_within_the_estimate(registry);
+    rules_hold_no_more_than_they_say(registry);
+    the_share_of_unreadable_records_takes_no_more_than_it_says(registry);
+    records_stay_within_the_estimate(registry);
     large_results_stay_within_the_estimate(registry, &baseline);
     alert_counters_stay_within_the_estimate(registry);
 

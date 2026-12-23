@@ -1,0 +1,13 @@
+version: 1
+pipelines:
+  - name: rules
+    source: { kind: file, path: orders.ndjson }
+    sinks: [{ kind: file, path: results.ndjson }]
+    processing: { window_size: 100 }
+    targets:
+      - record: order
+        fields:
+          amount: { mode: json_root, rule: $.payload.amount }
+          currency: { mode: json_root, rule: $.payload.currency }
+        checks:
+          - { kind: rule, config: { expect: total > 0, max_violation_ratio: 0.01 } }

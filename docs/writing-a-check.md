@@ -1,6 +1,6 @@
 # Writing a check, or a provider
 
-A check looks at one field over a window of records and says whether the data is as expected, and,
+A check looks at one field, or at [several fields](#a-check-of-several-fields), over a window of records and says whether the data is as expected, and,
 if it can, which records are not. You can write one without reading any ingestion or output code.
 
 Read these two files next to this guide:
@@ -41,7 +41,7 @@ A check that only needs the amount asks for `value.as_f64()`, which takes both k
 rounds whole ones beyond 2^53. **Do not match on `Number` alone**: `5` is an `Integer`, and your
 check would ignore it. One that tells values apart, such as ids, compares `Integer` itself.
 
-Records that are not valid JSON never reach a check; the engine counts them.
+Records that are not valid JSON never reach such a check; the engine counts them.
 
 ### Records that break the rule
 
@@ -60,6 +60,27 @@ violations.
 
 A check can only report the record it is being given. One that learns later that an earlier record
 was wrong cannot name it.
+
+### A check of several fields
+
+A check that needs more than one field of a record implements `RecordCheck` instead. It is the same
+interface, except that `observe` gets a `RecordObservation`, whose `values` are the fields that the
+pipeline file lists for the record. The user chooses their names, so the factory gets the names, in
+the order of the values, next to the settings:
+
+```rust,ignore
+registry.add_record_check("ordered", |settings, fields| {
+    Ok(Box::new(Ordered::new(&settings.parse()?, fields)?))
+})?;
+```
+
+Look the names up once, when the check is built, and refuse a setting that names a field which is
+not there. The built-in example is [`rule.rs`](../providers/standard/src/rule.rs), whose
+conditions are written in the pipeline file; look there first whether it already does what you
+need. A record has at most `MAX_RECORD_FIELDS` fields, 16. Records that could not be read
+are given to `unreadable`, which ignores them unless you implement it. The engine counts and lists
+violations as for other checks, without values. The [allocation test](#the-allocation-test) of such a check
+uses `windows_do_not_allocate_per_record`.
 
 ## A check, step by step
 
@@ -229,8 +250,8 @@ DQStream never loads code at run time ([why](standards.md#extension-model)).
    workspace = true
    ```
 
-2. Implement `Provider`: `name`, and `register` with one `add_check`, `add_source` or
-   `add_output` call per `kind`.
+2. Implement `Provider`: `name`, and `register` with one `add_check`, `add_record_check`,
+   `add_source` or `add_output` call per `kind`.
 3. Add the crate to the workspace `members`, and to the binary in
    [`bin/dqstream/src/main.rs`](../bin/dqstream/src/main.rs):
 

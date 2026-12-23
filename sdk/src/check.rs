@@ -74,6 +74,36 @@ impl<'a> Observation<'a> {
     }
 }
 
+/// Most fields of a record that a [`RecordCheck`] can be given.
+pub const MAX_RECORD_FIELDS: usize = 16;
+
+/// What a [`RecordCheck`] is given of one record.
+///
+/// It is lent for one call of [`RecordCheck::observe`]. Outside this crate it is built with
+/// [`RecordObservation::new`], so that it can gain fields without breaking a check.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct RecordObservation<'a> {
+    /// Position of the record within its lane, as [`Record::position`](crate::Record) has it.
+    pub position: u128,
+    /// The configured fields of the record, in the order of the names that the check was made
+    /// with, see [`Registry::add_record_check`](crate::Registry::add_record_check).
+    pub values: &'a [Value<'a>],
+}
+
+impl<'a> RecordObservation<'a> {
+    /// What the engine hands to a check; for the tests of a check.
+    ///
+    /// # Arguments
+    ///
+    /// * `position` - position of the record within its lane.
+    /// * `values` - the configured fields of the record, in the order of their names.
+    #[must_use]
+    pub fn new(position: u128, values: &'a [Value<'a>]) -> Self {
+        Self { position, values }
+    }
+}
+
 /// Whether one record keeps the rule of a check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecordVerdict {
@@ -119,6 +149,44 @@ pub trait Check: Send {
     /// The most memory the instance holds, in bytes, itself included, as long as no window has
     /// more than `records` records; `None`, the default, if the check does not say. It is added
     /// up for the memory budget and enforces nothing.
+    ///
+    /// # Arguments
+    ///
+    /// * `records` - most records of a window, at least 1.
+    fn memory_bound(&self, records: u64) -> Option<usize> {
+        let _ = records;
+        None
+    }
+}
+
+/// A data quality check that looks at several fields of a record together. Like a [`Check`], it
+/// keeps a bounded summary of a window, never the records.
+pub trait RecordCheck: Send {
+    /// Adds one record to the current window and says whether it breaks the rule.
+    ///
+    /// The engine keeps what is reported, as for [`Check::observe`], without any value.
+    ///
+    /// # Arguments
+    ///
+    /// * `observation` - the position of one record and its configured fields.
+    fn observe(&mut self, observation: RecordObservation<'_>) -> RecordVerdict;
+
+    /// Adds a record that could not be read, for example because it is not valid JSON, and says
+    /// whether that breaks the rule. By default it does not. [`RecordCheck::observe`] is not
+    /// called for such a record.
+    ///
+    /// # Arguments
+    ///
+    /// * `position` - position of the record within its lane.
+    fn unreadable(&mut self, position: u128) -> RecordVerdict {
+        let _ = position;
+        RecordVerdict::Pass
+    }
+
+    /// Returns the verdict for the window and starts the next one.
+    fn finish(&mut self) -> Outcome;
+
+    /// The most memory the instance holds, as [`Check::memory_bound`].
     ///
     /// # Arguments
     ///

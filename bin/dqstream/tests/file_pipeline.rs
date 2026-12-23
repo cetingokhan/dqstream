@@ -12,6 +12,15 @@ use tokio_util::sync::CancellationToken;
 /// Runs the pipeline until `count` results are in the output file, and returns them.
 /// `violations` is the setting of that name of the check, as YAML.
 async fn run(directory: &Path, count: usize, violations: &str) -> Vec<serde_json::Value> {
+    let target = format!(
+        "{{ field: amount, extract: {{ mode: json_root, rule: $.amount }}, checks: [{{ \
+         kind: null_ratio, violations: {violations}, config: {{ max_null_ratio: 0.1 }} }}] }}"
+    );
+    run_target(directory, count, &target).await
+}
+
+/// As [`run`], with `target` as the only target, as YAML.
+async fn run_target(directory: &Path, count: usize, target: &str) -> Vec<serde_json::Value> {
     let path = |name: &str| directory.join(name).display().to_string();
     let file: PipelinesFile = oneyaml::from_str(&format!(
         r"
@@ -21,10 +30,7 @@ pipelines:
     source: {{ kind: file, path: '{input}', position_file: '{position}' }}
     sinks: [{{ kind: file, path: '{output}' }}]
     processing: {{ window_size: 10 }}
-    targets:
-      - field: amount
-        extract: {{ mode: json_root, rule: $.amount }}
-        checks: [{{ kind: null_ratio, violations: {violations}, config: {{ max_null_ratio: 0.1 }} }}]
+    targets: [{target}]
 ",
         input = path("in.ndjson"),
         position = path("position"),
@@ -127,6 +133,35 @@ async fn lists_as_many_records_and_values_as_the_file_asks_for() {
     assert_eq!(
         all[1]["violations"],
         serde_json::json!({ "count": 2, "records": [{ "position": "10", "value": null }] })
+    );
+
+    fs::remove_dir_all(&directory).expect("cleanup");
+}
+
+#[tokio::test]
+async fn judges_unreadable_records_with_no_other_target_and_when_none_can_be_read() {
+    let directory =
+        std::env::temp_dir().join(format!("dqstream-unreadable-{}", std::process::id()));
+    fs::create_dir_all(&directory).expect("a temporary directory");
+    let windows = ["{}\n".repeat(9), "{\n".into(), "{\n".repeat(10)].concat();
+    fs::write(directory.join("in.ndjson"), windows).expect("written");
+
+    let target = "{ record: readable, checks: [{ kind: unreadable_ratio, \
+                  config: { max_unreadable_ratio: 0.1 } }] }";
+    let results = run_target(&directory, 2, target).await;
+    let found: Vec<_> = results
+        .iter()
+        .map(|result| {
+            let part = |name: &str| result[name].clone();
+            (part("target"), part("status"), part("observed"))
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("readable".into(), "passed".into(), 0.1.into()),
+            ("readable".into(), "failed".into(), 1.0.into()),
+        ]
     );
 
     fs::remove_dir_all(&directory).expect("cleanup");

@@ -469,6 +469,151 @@ counted, `ignored`, and `top_bins`: up to three bins that add the most, each wit
 number, its `lower` and `upper` edge (null where the bin is open) and the `psi` it adds. Field
 values are never in a result.
 
+## Record check: `rule`
+
+Judges every record by a condition over several of its fields, written as an expression. It is a
+check of a [record](../../../docs/running.md#checks-of-several-fields), listed under `record` and
+`fields` instead of `field` and `extract`; the names given there are the names the expression uses.
+
+```yaml
+targets:
+  - record: order
+    fields:
+      amount: { mode: json_root, rule: $.payload.amount }
+      currency: { mode: json_root, rule: $.payload.currency }
+    checks:
+      - kind: rule
+        name: positive_euros
+        config:
+          when: currency == "EUR"
+          expect: amount > 0
+          max_violation_ratio: 0.01
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `expect` | yes | The condition that a judged record has to meet |
+| `when` | no | Which records are judged: those that meet this condition. All of them if not set |
+| `max_violation_ratio` | yes | The largest share of the judged records that may break the rule, from 0 to 1 |
+
+A few more rules, each as the `expect` of a check:
+
+```yaml
+targets:
+  - record: order
+    fields:
+      price: { mode: json_root, rule: $.price }
+      quantity: { mode: json_root, rule: $.quantity }
+      total: { mode: json_root, rule: $.total }
+      start: { mode: json_root, rule: $.start_date }
+      end: { mode: json_root, rule: $.end_date }
+      email: { mode: json_root, rule: $.email }
+      phone: { mode: json_root, rule: $.phone }
+    checks:
+      - { kind: rule, name: total, config: { expect: abs(total - price * quantity) <= 0.005, max_violation_ratio: 0 } }
+      - { kind: rule, name: dates, config: { expect: end >= start, max_violation_ratio: 0 } }
+      - { kind: rule, name: contact, config: { expect: has(email) || has(phone), max_violation_ratio: 0 } }
+```
+
+### Expressions
+
+| Written | Meaning |
+|---|---|
+| `amount` | The value of the field |
+| `12`, `0.5`, `1e6`, `"EUR"`, `'EUR'`, `true`, `false` | A value. In a text, `\"`, `\'`, `\\`, `\n` and `\t` are escapes |
+| `==` `!=` `<` `<=` `>` `>=` | Compares two values |
+| `currency in ["EUR", "USD"]` | Equals one of the values in the list, which are written out |
+| `&&` `\|\|` `!` | And, or, not. `&&` binds more tightly than `\|\|`, and `!` most tightly, so write `!(a > b)` |
+| `+` `-` `*` `/` | Computes with numbers. `/` keeps the fraction: `5 / 2` is 2.5 |
+| `abs(x)` | A number without its sign |
+| `size(x)` | How many characters a text has, in Unicode scalar values |
+| `has(field)` | Whether the record has the field and it is not `null` |
+
+- YAML gives a meaning of its own to a value that starts with `!` or a quote, or has ` #` or `: `
+  in it. Put such an expression in quotes as a whole, `expect: '!(a > b)'`, or on the lines below
+  `expect: >-`, where quotes need no care.
+- An expression is read when the pipeline starts. One that cannot be read, uses a name that is not
+  among `fields`, uses no field at all, or combines values that never fit, such as a number and
+  a text, stops the start, with the place in the message.
+- `true`, `false`, `null`, `in`, `has`, `abs` and `size` cannot be names of fields.
+- Whole numbers are exact, and `5` equals `5.0`. A whole number that is compared or computed with
+  one that has a fraction is taken as a 64-bit floating point number, as every division is. Such
+  numbers are rarely exact: compare sums of money with a margin, as `total` above.
+- Texts are compared character by character, by code point. **Dates** are texts: `<` and `>` order
+  them correctly if all are written the same way, largest unit first and in the same time zone, as
+  in `2026-12-23` or `2026-12-23T10:00:00Z`.
+- The syntax is a part of that of the [Common Expression Language](https://cel.dev/), but what is
+  above is all there is. A rule that needs more can be a [check of your
+  own](../../../docs/writing-a-check.md#a-check-of-several-fields), written in Rust.
+
+### Values that cannot be used
+
+A field can be missing, `null`, an object or a list, or of another type than the expression needs,
+such as the text `"5"` in `amount > 0`. A comparison or computation with it is **undecided**, and so
+is a division by zero. `&&` and `||` are still decided where the other side settles them:
+`false && undecided` is false, and `true || undecided` is true.
+
+- An undecided `expect` **breaks the rule**, since the record does not show that it meets it. So a
+  producer that starts to send amounts as texts is noticed. To leave such records out, say so
+  in `when`, for example `when: has(amount)`.
+- An undecided `when` leaves the record out.
+
+`details` has `judged`, the records that `when` selected, `undecided`, those of them that broke the
+rule because `expect` was undecided, and, with a `when`, `when_undecided`. `details.extraction` says
+for each field how often it was missing, null or composite.
+
+### The verdict
+
+| Status | Severity | When |
+|---|---|---|
+| `passed` | `info` | The share of judged records that break the rule is at most `max_violation_ratio` |
+| `failed` | `warning` | The share is above it |
+| `error` | `critical` | No record of the window could be read |
+| `error` | `info` | No record of the window meets `when` |
+
+The records that break the rule are counted, and named if
+[`violations.max_records`](../../../docs/running.md#records-that-break-a-rule) is set. Their values
+are never in a result: `violations.include_values` is for checks of a single field.
+
+An expression has at most 4,096 bytes and 64 levels of brackets, signs and computations. It has no
+loops, so the time for a record is bounded by its length and by the texts of the record that it
+compares or measures, and it allocates nothing.
+
+## Record check: `unreadable_ratio`
+
+The share of records in a window that could not be read, for example because a producer sends broken
+JSON. Every other check judges only the records that were read, so a window with a few of
+those left can pass all of them.
+
+```yaml
+targets:
+  - record: readable
+    checks:
+      - kind: unreadable_ratio
+        config:
+          max_unreadable_ratio: 0.01
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `max_unreadable_ratio` | yes | The largest share that still passes, from 0 to 1. `0` allows no unreadable record |
+
+It needs no `fields`; `record` is a name of your choice, which results report as `target`.
+
+A record is unreadable if it is not valid JSON, is cut short or has no payload. These are the
+records that `records.malformed` of every result counts. A Kafka topic with deletions (tombstones)
+has records without a payload, which count as well. The text of a field that no target reads is not
+checked for valid UTF-8. A field that is missing or of an unexpected type does not make a record
+unreadable.
+
+| Status | Severity | When |
+|---|---|---|
+| `passed` | `info` | The share is at most `max_unreadable_ratio` |
+| `failed` | `warning` | The share is above it, also when no record could be read |
+
+An unreadable record breaks the rule of this check, so the result counts those records and names
+them if [`violations.max_records`](../../../docs/running.md#records-that-break-a-rule) is set.
+
 ## Guarantees and limits
 
 - The file source and output pass the SDK's [conformance
@@ -498,7 +643,7 @@ values are never in a result.
   starts: an input that is cut short while it runs is not noticed.
 - A check keeps no records. `null_ratio` and `text_pattern` keep two counters per window,
   `duplicate_ratio` a [bounded](#memory-limit) set of hashes, `numeric_statistics` a fixed
-  set of running statistics, and `psi_drift` one counter per bin of its baseline, at most 1,000.
+  set of running statistics, `rule` five counters, `unreadable_ratio` two, and `psi_drift` one counter per bin of its baseline, at most 1,000.
 - No check allocates for each record: windows of 1,000 and of 4,000 records of a healthy stream
   make as many allocations, which the [allocation test](../../../docs/writing-a-check.md#the-allocation-test)
   of each check shows. A window costs a few, for its message and details.

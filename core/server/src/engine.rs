@@ -4,14 +4,16 @@
 //! Assembles the providers, starts the pipelines and runs until told to stop.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     num::NonZeroU64,
     path::{Path, PathBuf},
     process::ExitCode,
     sync::Arc,
 };
 
-use dqstream_processor::{CheckSpec, Processor, TargetSpec, WindowLimits, parse_duration};
+use dqstream_processor::{
+    CheckBuilder, Configured, Processor, RecordSpec, TargetSpec, WindowLimits, parse_duration,
+};
 use dqstream_sdk::{Error, Output, Provider, Registry, Settings, Source};
 use oneyaml::Mapping;
 use tokio::{
@@ -24,12 +26,16 @@ use tracing::{error, info};
 use crate::{
     bootstrap, budget,
     cli::{self, Arguments, Command},
-    config::{AppConfig, ExtractMode, PipelineConfig, PipelinesFile, Publish},
+    config::{
+        AppConfig, CheckEntry, ExtractConfig, ExtractMode, PipelineConfig, PipelinesFile, Publish,
+        Reads,
+    },
     connections,
     extras::{Extra, Receiver},
     filter::Filtered,
     health::Health,
     pipeline::{MAX_BATCH, PipelineRunner},
+    profile,
     state::{self, FileStateStore},
     variables::Variables,
 };
@@ -111,7 +117,7 @@ impl EngineBuilder {
                 println!("dqstream {}", env!("CARGO_PKG_VERSION"));
                 return ExitCode::SUCCESS;
             }
-            Command::Run | Command::Check => {}
+            Command::Run | Command::Check | Command::Profile(_) => {}
         }
 
         // A .env file is optional; load it before logging so it can set RUST_LOG.
@@ -404,7 +410,7 @@ impl Engine {
             });
         }
 
-        let targets = self.targets(config)?;
+        let (targets, records) = self.targets(config)?;
 
         let duration = |key: &str, text: &Option<String>| {
             text.as_deref()
@@ -418,7 +424,8 @@ impl Engine {
             duration: duration("window_duration", &processing.window_duration)?,
             idle: duration("idle_timeout", &processing.idle_timeout)?,
         };
-        let processor = Processor::new(&config.name, source.stream(), limits, targets)?;
+        let processor =
+            Processor::with_records(&config.name, source.stream(), limits, targets, records)?;
         let state = state_store(config)?;
         // A `state_file` that no check needs is never written.
         if let (Some(_), Some(path)) = (&state, &config.state_file) {
@@ -436,7 +443,8 @@ impl Engine {
         })
     }
 
-    /// Describes the checks of one configured pipeline, for its processor to build.
+    /// Describes the checks of one configured pipeline, for its processor to build: those of
+    /// single fields, and those of several fields of a record.
     ///
     /// # Arguments
     ///
@@ -445,41 +453,51 @@ impl Engine {
     /// # Errors
     ///
     /// Returns [`Error::Config`] if an extract mode or the settings of a check are refused.
-    fn targets(&self, config: &PipelineConfig) -> Result<Vec<TargetSpec>, Error> {
-        let mut targets = Vec::new();
+    fn targets(
+        &self,
+        config: &PipelineConfig,
+    ) -> Result<(Vec<TargetSpec>, Vec<RecordSpec>), Error> {
+        let (mut targets, mut records) = (Vec::new(), Vec::new());
         for target in &config.targets {
-            if !matches!(target.extract.mode, ExtractMode::JsonRoot) {
-                return Err(Error::Config(format!(
-                    "field '{}': only the json_root extract mode is supported",
-                    target.field
-                )));
+            match target.reads()? {
+                Reads::Field(field, extract) => {
+                    let whose = format!("field '{field}'");
+                    targets.push(TargetSpec {
+                        field: field.to_string(),
+                        path: json_root(&whose, extract)?,
+                        checks: specs(&whose, &target.checks, |kind, own| {
+                            let registry = Arc::clone(&self.registry);
+                            Box::new(move || registry.create_check(&kind, &own))
+                        })?,
+                    });
+                }
+                Reads::Record(record, fields) => {
+                    let whose = format!("record '{record}'");
+                    let names: Vec<String> = fields
+                        .into_iter()
+                        .flat_map(BTreeMap::keys)
+                        .cloned()
+                        .collect();
+                    let fields = fields.into_iter().flatten().map(|(name, extract)| {
+                        let path = json_root(&format!("{whose}, field '{name}'"), extract)?;
+                        Ok((name.clone(), path))
+                    });
+                    records.push(RecordSpec {
+                        name: record.to_string(),
+                        fields: fields.collect::<Result<_, Error>>()?,
+                        checks: specs(&whose, &target.checks, |kind, own| {
+                            let registry = Arc::clone(&self.registry);
+                            let names = names.clone();
+                            Box::new(move || {
+                                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                                registry.create_record_check(&kind, &own, &names)
+                            })
+                        })?,
+                    });
+                }
             }
-            let mut checks = Vec::new();
-            for entry in &target.checks {
-                let registry = Arc::clone(&self.registry);
-                let kind = entry.kind.clone();
-                let own = settings(&entry.config)?;
-                let name = entry.name.clone().unwrap_or_else(|| entry.kind.clone());
-                let place = format!("field '{}', check '{name}'", target.field);
-                checks.push(CheckSpec {
-                    name,
-                    kind: entry.kind.clone(),
-                    violations: entry.violations,
-                    alert_after: entry.alert_after,
-                    build: Box::new(move || {
-                        registry
-                            .create_check(&kind, &own)
-                            .map_err(|e| within(&place, e))
-                    }),
-                });
-            }
-            targets.push(TargetSpec {
-                field: target.field.clone(),
-                path: target.extract.rule.clone(),
-                checks,
-            });
         }
-        Ok(targets)
+        Ok((targets, records))
     }
 
     /// Builds a source, sink or notifier from its settings and those of its connection, with `${NAME}`
@@ -511,6 +529,10 @@ impl Engine {
     ///
     /// * `arguments` - what the command line asks for.
     async fn obey(&self, arguments: &Arguments) -> Result<(), Error> {
+        if let Command::Profile(options) = &arguments.command {
+            println!("{}", self.profile(options).await?);
+            return Ok(());
+        }
         let config = bootstrap::load_config(arguments.config.as_deref().map(Path::new))?;
         info!(?config, "Global configuration ready");
         let file = bootstrap::load_pipelines(&config.pipelines_path)?;
@@ -524,6 +546,29 @@ impl Engine {
             return Ok(());
         }
         self.run_until_signal(&config, &file).await
+    }
+
+    /// Samples a stream and writes a proposed pipeline for it.
+    ///
+    /// # Arguments
+    ///
+    /// * `options` - what the command line asks for.
+    async fn profile(&self, options: &profile::Options) -> Result<String, Error> {
+        let config = bootstrap::load_source(&options.source)?;
+        let mut source = self
+            .component(&Mapping::new(), &config.settings, |own| {
+                self.registry.create_source(&config.kind, own)
+            })
+            .map_err(|e| within("source", e))?;
+        let kinds = self.registry.kinds();
+        profile::run(
+            options,
+            &config,
+            source.as_mut(),
+            |what, kind| kinds.contains(&(what, kind)),
+            |text| self.check(&bootstrap::parse_pipelines(text)?),
+        )
+        .await
     }
 
     /// Builds every pipeline without starting any, so nothing is read and no group is joined.
@@ -650,13 +695,13 @@ async fn supervise(
 fn state_store(config: &PipelineConfig) -> Result<Option<FileStateStore>, Error> {
     let counting = config.targets.iter().find_map(|target| {
         let check = target.checks.iter().find(|c| c.alert_after.is_some())?;
-        Some((&target.field, check.name.as_ref().unwrap_or(&check.kind)))
+        Some((target.place(), check.name.as_ref().unwrap_or(&check.kind)))
     });
     match (counting, &config.state_file) {
         (None, _) => Ok(None),
         (Some(_), Some(path)) => FileStateStore::new(path).map(Some),
-        (Some((field, check)), None) => Err(Error::Config(format!(
-            "field '{field}', check '{check}': alert_after needs the pipeline to set state_file"
+        (Some((place, check)), None) => Err(Error::Config(format!(
+            "{place}, check '{check}': alert_after needs the pipeline to set state_file"
         ))),
     }
 }
@@ -691,6 +736,50 @@ fn within(place: &str, error: Error) -> Error {
         Error::Config(message) => Error::Config(format!("{place}: {message}")),
         other => other,
     }
+}
+
+/// The rule that finds a field.
+///
+/// # Arguments
+///
+/// * `place` - the field, for the message.
+/// * `extract` - how the pipeline file says to find it.
+fn json_root(place: &str, extract: &ExtractConfig) -> Result<String, Error> {
+    match extract.mode {
+        ExtractMode::JsonRoot => Ok(extract.rule.clone()),
+        ExtractMode::Regex => Err(Error::Config(format!(
+            "{place}: only the json_root extract mode is supported"
+        ))),
+    }
+}
+
+/// Describes the checks of one field or record.
+///
+/// # Arguments
+///
+/// * `whose` - the field or record, for messages.
+/// * `entries` - its checks in the pipeline file.
+/// * `builder` - says how a check is built from its kind and settings.
+fn specs<C: ?Sized + 'static>(
+    whose: &str,
+    entries: &[CheckEntry],
+    builder: impl Fn(String, Settings) -> CheckBuilder<C>,
+) -> Result<Vec<Configured<C>>, Error> {
+    entries
+        .iter()
+        .map(|entry| {
+            let name = entry.name.clone().unwrap_or_else(|| entry.kind.clone());
+            let place = format!("{whose}, check '{name}'");
+            let build = builder(entry.kind.clone(), settings(&entry.config)?);
+            Ok(Configured {
+                name,
+                kind: entry.kind.clone(),
+                violations: entry.violations,
+                alert_after: entry.alert_after,
+                build: Box::new(move || build().map_err(|e| within(&place, e))),
+            })
+        })
+        .collect()
 }
 
 /// Hands settings to a provider in a form that does not depend on the file format.

@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, VecDeque};
 use dqstream_sdk::Status;
 use serde::{Deserialize, Serialize};
 
-use crate::TargetSpec;
+use crate::{RecordSpec, TargetSpec};
 
 /// Most windows one counter remembers. More pile up only while positions cannot be committed;
 /// the oldest are then forgotten.
@@ -191,8 +191,9 @@ impl Alerts {
     /// # Arguments
     ///
     /// * `targets` - the fields, in the order the checks are indexed in.
-    pub(crate) fn save(&self, targets: &[TargetSpec]) -> Vec<AlertCounter> {
-        let names: Vec<_> = names(targets).collect();
+    /// * `records` - the records, whose checks are indexed after those of the fields.
+    pub(crate) fn save(&self, targets: &[TargetSpec], records: &[RecordSpec]) -> Vec<AlertCounter> {
+        let names: Vec<_> = names(targets, records).collect();
         self.counters
             .iter()
             .filter_map(|(&(lane, check), history)| {
@@ -214,10 +215,16 @@ impl Alerts {
     /// # Arguments
     ///
     /// * `targets` - the fields, in the order the checks are indexed in.
+    /// * `records` - the records, whose checks are indexed after those of the fields.
     /// * `saved` - what [`Alerts::save`] returned.
-    pub(crate) fn restore(&mut self, targets: &[TargetSpec], saved: Vec<AlertCounter>) {
+    pub(crate) fn restore(
+        &mut self,
+        targets: &[TargetSpec],
+        records: &[RecordSpec],
+        saved: Vec<AlertCounter>,
+    ) {
         for counter in saved {
-            let index = names(targets).position(|(target, check, counted)| {
+            let index = names(targets, records).position(|(target, check, counted)| {
                 counted && target == counter.target && check == counter.check
             });
             if let Some(index) = index {
@@ -241,21 +248,27 @@ fn share(counters: usize) -> usize {
     (MAX_TOTAL_WINDOWS / counters.max(1)).clamp(1, MAX_WINDOWS)
 }
 
-/// The field and name of every check, in the order of the fields, and whether it is counted.
+/// The target and name of every check, those of the fields first, and whether it is counted.
 ///
 /// # Arguments
 ///
 /// * `targets` - the fields.
-fn names(targets: &[TargetSpec]) -> impl Iterator<Item = (&str, &str, bool)> {
-    targets.iter().flat_map(|target| {
-        target.checks.iter().map(|check| {
-            (
-                target.field.as_str(),
-                check.name.as_str(),
-                check.alert_after.is_some(),
-            )
-        })
-    })
+/// * `records` - the records.
+fn names<'a>(
+    targets: &'a [TargetSpec],
+    records: &'a [RecordSpec],
+) -> impl Iterator<Item = (&'a str, &'a str, bool)> {
+    let fields = targets.iter().flat_map(|target| {
+        let of = target.field.as_str();
+        target.checks.iter().map(move |check| (of, check.id()))
+    });
+    let records = records.iter().flat_map(|record| {
+        let of = record.name.as_str();
+        record.checks.iter().map(move |check| (of, check.id()))
+    });
+    fields
+        .chain(records)
+        .map(|(target, (check, counted))| (target, check, counted))
 }
 
 #[cfg(test)]
@@ -408,7 +421,7 @@ mod tests {
         counters.extend((1..1_000).map(|lane| saved(lane, 1)));
 
         let mut alerts = Alerts::default();
-        alerts.restore(&targets, counters);
+        alerts.restore(&targets, &[], counters);
         let each = MAX_TOTAL_WINDOWS / 1_000;
         let windows = &alerts.counters[&(0, 0)].windows;
         assert_eq!(windows.len(), each);

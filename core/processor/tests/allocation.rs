@@ -10,10 +10,12 @@
 
 use std::alloc::System;
 
-use dqstream_processor::{CheckSpec, Processor, TargetSpec, ViolationSettings, WindowLimits};
+use dqstream_processor::{
+    CheckSpec, Processor, RecordCheckSpec, RecordSpec, TargetSpec, ViolationSettings, WindowLimits,
+};
 use dqstream_sdk::{
-    Check, Flow, Observation, Outcome, Record, RecordHandler, RecordVerdict, Severity, Status,
-    Value, conformance::windows_do_not_allocate_per_record,
+    Check, Flow, Observation, Outcome, Record, RecordCheck, RecordHandler, RecordObservation,
+    RecordVerdict, Severity, Status, Value, conformance::windows_do_not_allocate_per_record,
 };
 use stats_alloc::{INSTRUMENTED_SYSTEM, StatsAlloc};
 
@@ -55,8 +57,25 @@ impl Check for Tally {
     }
 }
 
+/// The same for all the fields of [`RULES`] at once.
+impl RecordCheck for Tally {
+    fn observe(&mut self, observation: RecordObservation<'_>) -> RecordVerdict {
+        assert_eq!(observation.values.len(), RULES.len());
+        self.0 += 1;
+        if observation.values.contains(&Value::Null) {
+            RecordVerdict::Violation
+        } else {
+            RecordVerdict::Pass
+        }
+    }
+
+    fn finish(&mut self) -> Outcome {
+        Check::finish(self)
+    }
+}
+
 /// A processor that closes a window after `records` records of one lane, and checks the fields
-/// of `RULES`. Each result lists the first 10 records that break the rule, with their values.
+/// of `RULES`, one by one and together. Each result lists the first 10 records that break the rule, with their values.
 fn processor(records: usize) -> Processor {
     let listed = ViolationSettings {
         max_records: 10,
@@ -80,7 +99,24 @@ fn processor(records: usize) -> Processor {
         records: Some(u64::try_from(records).expect("a small window")),
         ..WindowLimits::default()
     };
-    Processor::new("allocation", "orders", limits, targets).expect("a valid configuration")
+    let record = RecordSpec {
+        name: "record".into(),
+        fields: RULES
+            .map(|(field, path)| (field.into(), path.into()))
+            .into(),
+        checks: vec![RecordCheckSpec {
+            name: "tally".into(),
+            kind: "tally".into(),
+            violations: ViolationSettings {
+                include_values: false,
+                ..listed
+            },
+            alert_after: None,
+            build: Box::new(|| Ok(Box::new(Tally::default()))),
+        }],
+    };
+    Processor::with_records("allocation", "orders", limits, targets, vec![record])
+        .expect("a valid configuration")
 }
 
 /// An order. `outside` is written among the fields of the record, and `inside` among those of

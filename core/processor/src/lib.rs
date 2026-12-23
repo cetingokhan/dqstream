@@ -17,6 +17,6 @@ pub use extract::Extractor;
 pub use footprint::Footprint;
 pub use violations::{MAX_VALUE_BYTES, MAX_VIOLATION_RECORDS, ViolationSettings};
 pub use window::{
-    CheckBuilder, CheckSpec, ClosedWindow, Processor, TargetSpec, WindowLimits, parse_duration,
-    result_id,
+    CheckBuilder, CheckSpec, ClosedWindow, Configured, Processor, RecordCheckSpec, RecordSpec,
+    TargetSpec, WindowLimits, parse_duration, result_id,
 };

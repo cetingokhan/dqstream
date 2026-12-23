@@ -13,6 +13,9 @@ Releases are listed on [GitHub](https://github.com/cetingokhan/dqstream/releases
   results. A release candidate (`<version>-rc.<n>`) has only its own tag.
 - **Linux server:** the archive of the GitHub release holds the binary, a systemd unit and
   `INSTALL.md`. It needs glibc 2.34 or newer.
+- **Mac, to try it:** the `macos` archive for the processor, `arm64` for Apple silicon and `amd64` for
+  Intel, from the first release after `0.1.0-rc.1` on. It needs macOS 13 or newer; `INSTALL.md`
+  says how to start a program that Apple has not signed.
 
 Or build from the sources:
 
@@ -25,6 +28,7 @@ docker build -t dqstream .
 ```text
 dqstream [--config <file>]          run the pipelines until Ctrl+C or SIGTERM
 dqstream check [--config <file>]    check the configuration, then exit
+dqstream profile <source file>      propose a pipeline for a stream
 dqstream --version
 ```
 
@@ -33,8 +37,59 @@ consumer group or writing a file, so it can run next to a running instance. It d
 that brokers, topics or passwords are right. A Kafka client starts connecting to its brokers as
 soon as it exists, so brokers may log connection attempts from `check`.
 
+[`profile`](#proposing-a-pipeline) samples a stream and writes a pipeline file to start from.
+
 The exit code is 0 after a clean stop or a valid check, 2 for a command line that is not
 understood, and 1 otherwise, also when no pipeline is left running.
+
+## Proposing a pipeline
+
+`dqstream profile` reads a sample of a stream and writes a pipeline file with checks for the fields
+it found, and a [baseline](contracts.md#baseline-file) for those that hold numbers. It needs a file
+with the settings of the source, which are what follows `source:` in a pipeline file:
+
+```text
+kind: kafka
+connection: localhost:9092
+topic: orders
+group_id: dqstream-orders
+```
+
+```bash
+dqstream profile source.yaml
+```
+
+It prints what it found and writes `profile/pipelines.yaml` and `profile/baseline.json`, and
+never overwrites a file. `--output <folder>` names another folder, and `--records <number>` how
+many records to read at most, 10,000 if not set. It ends earlier when nothing has arrived for
+5 seconds, or a minute after the first record, and fails when nothing arrives for a minute.
+
+What it proposes:
+
+| Check | For | With |
+|---|---|---|
+| `unreadable_ratio` | The records | One and a half times the share seen, plus 0.01 |
+| `null_ratio` | Every field | The same, from the share of records without a value |
+| `psi_drift` | Fields with at least 500 numbers, except those that only grow or are whole numbers that never repeat, as counters, times and identifiers do | `max_psi: 0.25`, against up to 10 bins that each hold about as many of the sampled numbers |
+
+**It is a start, not a finished configuration.** The thresholds say what the sample was like, which
+may be a bad day. Read them, and add what only you know: conditions between fields, patterns,
+a [`state_file`](#alerts-after-several-failing-windows). The results go to the file
+`results.ndjson`. The file was checked as `dqstream check` does before it was written; its paths
+are relative to the folder that `profile` ran in.
+
+- Nothing is committed: a pipeline with the same `group_id` starts where the profile did. That is
+  the last committed offset, or the earliest record if the group is new. While it runs, the
+  profile is a member of that group, so give it a group that no running pipeline uses.
+- The sample is the first records it is given, so on Kafka the oldest ones that are kept.
+- At most 100 fields are looked at, and of each at most 10,000 numbers are kept, chosen at random.
+  Fields inside lists cannot be checked and are left out. A record is read into memory as
+  a whole.
+- `${NAME}` works as in a pipeline file and is written to the proposal as it is. A password
+  written out in the source file is written out in the proposal as well. `connection_ref` does not
+  work, since there is no pipeline file.
+- The baseline has cut points taken from the numbers of the stream. No text of a record is in
+  what it writes or prints, but the names of the fields are.
 
 ## Configuration
 
@@ -130,10 +185,11 @@ The estimate adds up:
 | `http` sink or notifier | 2 MiB for its connection and certificates, an allowance that was not measured |
 | `duplicate_ratio` | For each partition and configured check, the set of hashes of at most `max_distinct_values` or `window_size` values, whichever is less: about 1.7 MiB for 100,000 |
 | `text_pattern` | For each partition and configured check, 4 MiB, an allowance from the limits set on the pattern's program and cache. A simple pattern takes far less; a very large one may take more |
-| `psi_drift`, `null_ratio`, `numeric_statistics` | Under 40 KiB for each partition and check |
+| `psi_drift`, `null_ratio`, `numeric_statistics`, `unreadable_ratio` | Under 40 KiB for each partition and check |
+| `rule` | For each partition and check, what its expressions take: usually under 1 KiB, at most about 128 KiB for two of the greatest length |
 | [Listed records](#records-that-break-a-rule) | `violations.max_records` of them, or `window_size` if less, for each partition and check |
 | [Alert counters](#alerts-after-several-failing-windows) | As many windows as they can remember, and the copy that is saved |
-| Results | Those of the windows that 10,000 records can complete, and one more window of each partition, at 4 KiB a result and its listed records; twice, for the copy a sink writes, and 9 times more for each optional sink and notifier, which may have that many batches waiting |
+| Results | Those of the windows that 10,000 records can complete, and one more window of each partition, at 4 KiB a result, 1 KiB more for each field if it is about a record, and its listed records; twice, for the copy a sink writes, and 9 times more for each optional sink and notifier, which may have that many batches waiting |
 
 Small windows cost the most in results: with `window_size: 1`, one batch gives 10,000 results for
 each check.
@@ -161,6 +217,33 @@ everything:
 - A provider's source, check or sink that does not say what it holds. DQStream names each in a
   warning.
 
+## Checks of several fields
+
+A target is either one field, with `field` and `extract`, or several fields of each record that are
+looked at together, with `record` and `fields`:
+
+```yaml
+targets:
+  - record: order
+    fields:
+      amount: { mode: json_root, rule: $.payload.amount }
+      limit: { mode: json_root, rule: $.payload.limit }
+    checks:
+      - kind: rule
+        config:
+          expect: amount <= limit
+          max_violation_ratio: 0
+```
+
+| Key | Meaning |
+|---|---|
+| `record` | A name of your choice, which results report as `target`. No field or other record of the pipeline has the same one |
+| `fields` | Up to 16 fields, each with the name that the checks know it by and the rule that finds it. A name has letters, digits and underscores, does not start with a digit and is at most 100 characters long |
+| `checks` | As for a field, but of the kinds that look at several fields. Of the built-in ones these are [`rule`](../providers/standard/docs/index.md#record-check-rule) and [`unreadable_ratio`](../providers/standard/docs/index.md#record-check-unreadable_ratio), which needs no `fields` |
+
+`name`, `violations.max_records` and `alert_after` work as they do for a field. A field can be in
+several targets; each record is still read once.
+
 ## Records that break a rule
 
 Some checks judge single records: for [`null_ratio`](../providers/standard/docs/index.md#check-null_ratio),
@@ -168,7 +251,11 @@ a record whose field is missing or `null`, and for
 [`duplicate_ratio`](../providers/standard/docs/index.md#check-duplicate_ratio), one whose value
 repeats an earlier one of its window, and for
 [`text_pattern`](../providers/standard/docs/index.md#check-text_pattern), a text value that
-breaks the pattern or the length bounds. Their results count those records, as the
+breaks the pattern or the length bounds. For
+[`rule`](../providers/standard/docs/index.md#record-check-rule) it is a record that does not meet
+the condition, and for
+[`unreadable_ratio`](../providers/standard/docs/index.md#record-check-unreadable_ratio) one that
+could not be read. Their results count those records, as the
 [result contract](contracts.md#violations) describes. They name none of them unless the check is
 given a limit, which lists them by [position](glossary.md):
 
@@ -185,7 +272,7 @@ checks:
 | Key of `violations` | Default | Meaning |
 |---|---|---|
 | `max_records` | `0` | Most records a result lists, from 0 to 1000; further ones are only counted. `0` lists none |
-| `include_values` | `false` | Whether the result carries what the field held in each listed record; without effect while `max_records` is `0` |
+| `include_values` | `false` | Whether the result carries what the field held in each listed record; without effect while `max_records` is `0`. Refused for a check of [several fields](#checks-of-several-fields), since no single value broke the rule |
 
 With `include_values`, data of the records leaves the stream they are in: everyone who can read
 the results can read those values. Turn it on only if they may.

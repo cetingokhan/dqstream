@@ -71,6 +71,9 @@ The result:
 }
 ```
 
+[`dqstream profile`](running.md#proposing-a-pipeline) makes such a file from a sample of the stream
+itself, with edges chosen from the numbers it finds.
+
 Choose edges that split the past values into roughly equal parts, and keep the number of bins well
 below the number of values in a window: on a small window the index is high by chance alone. One
 file can hold the distributions of several fields, and checks that name the same file share one
@@ -150,7 +153,6 @@ The third window's result, shortened to its check part:
 ## Limits
 
 - Only numeric fields are compared today. Categorical fields are planned
-  ([#38](https://github.com/cetingokhan/dqstream/issues/38)), and so is a command that makes the
-  baseline from recorded data ([#36](https://github.com/cetingokhan/dqstream/issues/36)).
+  ([#38](https://github.com/cetingokhan/dqstream/issues/38)).
 - Each field is judged on its own; a change in how two fields relate to each other is not seen.
 - A changed baseline file is read only after a restart.
