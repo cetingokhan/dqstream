@@ -14,6 +14,8 @@ use crate::records::{RECORD_BYTES, field_name, holds_text};
 const TEMPLATES: usize = 4096;
 /// One value in this many is null.
 const NULL_EVERY: usize = 20;
+/// The first whole number that a double cannot hold: 2^53 + 1.
+const LARGE_ID: usize = 9_007_199_254_740_993;
 /// Checked fields of each record.
 const FIELDS: usize = 5;
 
@@ -30,15 +32,18 @@ pub(crate) enum Shape {
     NonAscii,
     /// Unique 16 character text and numbers in the checked fields.
     Unique,
+    /// Whole numbers in the checked fields: small ones, and ids beyond what a double holds.
+    Whole,
 }
 
 /// Every shape, in the order they are measured.
-pub(crate) const ALL: [Shape; 5] = [
+pub(crate) const ALL: [Shape; 6] = [
     Shape::Dense,
     Shape::Nested,
     Shape::Escaped,
     Shape::NonAscii,
     Shape::Unique,
+    Shape::Whole,
 ];
 
 impl Shape {
@@ -50,6 +55,7 @@ impl Shape {
             Self::Escaped => "escaped strings",
             Self::NonAscii => "non-ASCII",
             Self::Unique => "unique values",
+            Self::Whole => "whole numbers",
         }
     }
 
@@ -90,6 +96,9 @@ impl Shape {
             }
         } else if matches!(self, Self::Unique) {
             format!("{}.{}", n % 1000, n / 1000)
+        } else if matches!(self, Self::Whole) {
+            let first = if field == 0 { 0 } else { LARGE_ID };
+            (first + n % 500).to_string()
         } else {
             format!("{}.25", n % 500)
         };
@@ -131,7 +140,7 @@ impl Shape {
                 let pad = "é漢字ж".repeat(room / 11);
                 (format!(r#""pad":"{pad}","#), String::new())
             }
-            Self::Unique => {
+            Self::Unique | Self::Whole => {
                 let pad = "x".repeat(room);
                 (format!(r#""pad":"{pad}","#), String::new())
             }

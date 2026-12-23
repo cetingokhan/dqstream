@@ -24,6 +24,18 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Values handed to a rule: an array of 16 vs one of 4 where that is enough
+
+- **Date and version:** 2026-12-23, `0.1.0-rc.1` at commit `0f6550b`
+- **Goal:** to find out whether clearing 16 values of 32 bytes for every record slows rules down.
+- **Options:** (a) one array of 16 values, the most a record can have; (b) an array of 4 for records
+  of up to 4 fields, and of 16 for others.
+- **Metrics:** ns per record.
+- **Benchmark:** the `null_ratio + rule` row of `core` in `dqstream_bench`, a rule over three fields;
+  Apple M2 Pro, without a container, two rounds in alternation of 5 runs each.
+- **Result:** 405 and 408 ns per record with (a), 408 and 408 ns with (b).
+- **Chosen:** (a): (b) is more code for no gain.
+
 ### Where `dqstream profile` gets its proposals: the engine vs the checks themselves vs a tool of its own
 
 - **Date and version:** 2026-12-23, `0.1.0-rc.1` at commit `2677766` (issue [#36](https://github.com/cetingokhan/dqstream/issues/36))
