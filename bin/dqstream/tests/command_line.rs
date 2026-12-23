@@ -193,3 +193,40 @@ fn refuses_settings_that_cannot_fit_in_the_memory_budget() {
 
     assert!(output.status.success(), "{}", text(&output.stderr));
 }
+
+#[test]
+fn proposes_a_pipeline_that_can_be_run() {
+    let directory = folder("profile");
+    let orders: Vec<String> = (0..1000)
+        .map(|n| format!("{{\"id\": {n}, \"amount\": {}}}\n", n * 7 % 100))
+        .collect();
+    fs::write(directory.join("orders.ndjson"), orders.concat()).expect("the input");
+    fs::write(
+        directory.join("source.yaml"),
+        "kind: file # the export\npath: orders.ndjson\n",
+    )
+    .expect("the source");
+
+    let arguments = ["profile", "source.yaml", "--records", "1000"];
+    let output = run(&directory, &arguments);
+
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    let report = text(&output.stdout);
+    assert!(
+        report.contains("amount: integer, missing or null in 0; null_ratio, psi_drift"),
+        "{report}"
+    );
+    fs::write(
+        directory.join("config.toml"),
+        "pipelines_path = \"profile/pipelines.yaml\"\n",
+    )
+    .expect("the settings");
+    let output = run(&directory, &["check"]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+
+    // What is there is not overwritten.
+    let output = run(&directory, &arguments);
+    assert_eq!(output.status.code(), Some(1));
+    let error = text(&output.stderr);
+    assert!(error.contains("exists already"), "{error}");
+}

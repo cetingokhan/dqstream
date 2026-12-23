@@ -25,6 +25,7 @@ docker build -t dqstream .
 ```text
 dqstream [--config <file>]          run the pipelines until Ctrl+C or SIGTERM
 dqstream check [--config <file>]    check the configuration, then exit
+dqstream profile <source file>      propose a pipeline for a stream
 dqstream --version
 ```
 
@@ -33,8 +34,59 @@ consumer group or writing a file, so it can run next to a running instance. It d
 that brokers, topics or passwords are right. A Kafka client starts connecting to its brokers as
 soon as it exists, so brokers may log connection attempts from `check`.
 
+[`profile`](#proposing-a-pipeline) samples a stream and writes a pipeline file to start from.
+
 The exit code is 0 after a clean stop or a valid check, 2 for a command line that is not
 understood, and 1 otherwise, also when no pipeline is left running.
+
+## Proposing a pipeline
+
+`dqstream profile` reads a sample of a stream and writes a pipeline file with checks for the fields
+it found, and a [baseline](contracts.md#baseline-file) for those that hold numbers. It needs a file
+with the settings of the source, which are what follows `source:` in a pipeline file:
+
+```text
+kind: kafka
+connection: localhost:9092
+topic: orders
+group_id: dqstream-orders
+```
+
+```bash
+dqstream profile source.yaml
+```
+
+It prints what it found and writes `profile/pipelines.yaml` and `profile/baseline.json`, and
+never overwrites a file. `--output <folder>` names another folder, and `--records <number>` how
+many records to read at most, 10,000 if not set. It ends earlier when nothing has arrived for
+5 seconds, or a minute after the first record, and fails when nothing arrives for a minute.
+
+What it proposes:
+
+| Check | For | With |
+|---|---|---|
+| `unreadable_ratio` | The records | One and a half times the share seen, plus 0.01 |
+| `null_ratio` | Every field | The same, from the share of records without a value |
+| `psi_drift` | Fields with at least 500 numbers, except those that only grow or are whole numbers that never repeat, as counters, times and identifiers do | `max_psi: 0.25`, against up to 10 bins that each hold about as many of the sampled numbers |
+
+**It is a start, not a finished configuration.** The thresholds say what the sample was like, which
+may be a bad day. Read them, and add what only you know: conditions between fields, patterns,
+a [`state_file`](#alerts-after-several-failing-windows). The results go to the file
+`results.ndjson`. The file was checked as `dqstream check` does before it was written; its paths
+are relative to the folder that `profile` ran in.
+
+- Nothing is committed: a pipeline with the same `group_id` starts where the profile did. That is
+  the last committed offset, or the earliest record if the group is new. While it runs, the
+  profile is a member of that group, so give it a group that no running pipeline uses.
+- The sample is the first records it is given, so on Kafka the oldest ones that are kept.
+- At most 100 fields are looked at, and of each at most 10,000 numbers are kept, chosen at random.
+  Fields inside lists cannot be checked and are left out. A record is read into memory as
+  a whole.
+- `${NAME}` works as in a pipeline file and is written to the proposal as it is. A password
+  written out in the source file is written out in the proposal as well. `connection_ref` does not
+  work, since there is no pipeline file.
+- The baseline has cut points taken from the numbers of the stream. No text of a record is in
+  what it writes or prints, but the names of the fields are.
 
 ## Configuration
 

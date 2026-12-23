@@ -18,7 +18,7 @@ use tracing::info;
 use tracing_subscriber::{EnvFilter, fmt};
 
 use crate::{
-    config::{AppConfig, CONFIG_VERSION, PipelinesFile},
+    config::{AppConfig, CONFIG_VERSION, PipelinesFile, SourceConfig},
     connections,
 };
 
@@ -107,12 +107,29 @@ pub fn load_pipelines(path: &str) -> Result<PipelinesFile, Error> {
     Ok(file)
 }
 
+/// Reads the settings of a source from a file of their own: what follows `source:` in a pipeline
+/// file.
+///
+/// # Arguments
+///
+/// * `path` - the YAML file, relative to the working directory or absolute.
+///
+/// # Errors
+///
+/// Returns [`Error::Config`] if the file cannot be read or is invalid.
+pub(crate) fn load_source(path: &Path) -> Result<SourceConfig, Error> {
+    let fail = |e: String| Error::Config(format!("source file '{}': {e}", path.display()));
+    let content = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
+    reject_runtime_plugins(&content)?;
+    oneyaml::from_str_with(&content, &YAML_SETTINGS).map_err(|e| fail(parse_error(&e).to_string()))
+}
+
 /// Parses and validates pipeline definitions from YAML text.
 ///
 /// # Arguments
 ///
 /// * `content` - the text of a pipeline file.
-fn parse_pipelines(content: &str) -> Result<PipelinesFile, Error> {
+pub(crate) fn parse_pipelines(content: &str) -> Result<PipelinesFile, Error> {
     reject_runtime_plugins(content)?;
 
     let file: PipelinesFile =

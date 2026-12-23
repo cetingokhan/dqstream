@@ -169,7 +169,7 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 - [ ] Referans penceresinin ortalamasından sapma kontrolü ([#91](https://github.com/cetingokhan/dqstream/issues/91))
 - [x] Sayısal alanlar için baseline formatı ve PSI ([#35](https://github.com/cetingokhan/dqstream/issues/35), [#37](https://github.com/cetingokhan/dqstream/issues/37))
 - [ ] Kategorik alanlar için PSI ([#38](https://github.com/cetingokhan/dqstream/issues/38))
-- [ ] `profile` komutu ([#36](https://github.com/cetingokhan/dqstream/issues/36))
+- [x] `profile` komutu ([#36](https://github.com/cetingokhan/dqstream/issues/36))
 
 ### M4 - v0.1.0 sürümü
 - [x] Yayınlanmış benchmark sonuçları

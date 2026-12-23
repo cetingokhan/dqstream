@@ -24,6 +24,22 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Where `dqstream profile` gets its proposals: the engine vs the checks themselves vs a tool of its own
+
+- **Date and version:** 2026-12-23, `0.1.0-rc.1` at commit `2677766` (issue [#36](https://github.com/cetingokhan/dqstream/issues/36))
+- **Goal:** proposing checks for a stream, without the engine depending on a provider.
+- **Options:** (a) the engine samples the stream, names the kinds it knows of as text, leaves out
+  those that are not compiled in, and builds the proposal as `dqstream check` would before
+  writing it; (b) an interface in the SDK by which every check proposes settings from a sample;
+  (c) a program of its own that depends on the providers.
+- **Metrics:** what an author of a check has to do, whether a custom build has the command, and
+  whether a proposal can be refused later.
+- **Benchmark:** none; the command is not on the path of a record.
+- **Result:** (b) would add to the public interface for three built-in checks, before anyone else has asked
+  for it. (c) does not know the providers of a custom build. With (a), a renamed setting
+  of a check shows only when the proposal is built, which a test does.
+- **Chosen:** (a). (b) can follow when a provider needs it.
+
 ### Rules over several fields: CEL vs a small language of our own vs comparisons as YAML keys
 
 - **Date and version:** 2026-12-23, `0.1.0-rc.1` at commit `2677766` (issues [#81](https://github.com/cetingokhan/dqstream/issues/81), [#82](https://github.com/cetingokhan/dqstream/issues/82) and [#94](https://github.com/cetingokhan/dqstream/issues/94))
