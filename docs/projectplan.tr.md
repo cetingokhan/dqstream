@@ -174,11 +174,11 @@ Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mes
 ### M4 - v0.1.0 sürümü
 - [x] Yayınlanmış benchmark sonuçları
 - [x] Yazılı sürüm çıkarma süreci
-- [ ] Sürüm süreci: isim kontrolü ([#42](https://github.com/cetingokhan/dqstream/issues/42))
+- [x] Sürüm süreci: isim kontrolü ([#42](https://github.com/cetingokhan/dqstream/issues/42))
 - [ ] SDK'yı yayınla ve özel derlemeyi belgele ([#43](https://github.com/cetingokhan/dqstream/issues/43))
 - [ ] Builder imajı: provider listesi girer, onları içeren imaj çıkar ([#44](https://github.com/cetingokhan/dqstream/issues/44))
 - [x] Temel imajlar digest ile sabitlenir ve Dependabot PR'larıyla güncellenir ([#108](https://github.com/cetingokhan/dqstream/issues/108))
-- [ ] Yayınlanmış container imajı ve binary'ler ([#39](https://github.com/cetingokhan/dqstream/issues/39))
+- [x] Yayınlanmış container imajı ve binary'ler ([#39](https://github.com/cetingokhan/dqstream/issues/39))
 - [ ] 10 dakikalık başlangıç rehberi ([#40](https://github.com/cetingokhan/dqstream/issues/40))
 - [ ] Dokümantasyon sitesi ve uçtan uca doküman yönetimi ([#60](https://github.com/cetingokhan/dqstream/issues/60))
 - [ ] Benchmark'lar: doğrudan mod, sonlu akışların yeniden oynatılması ve enjekte edilen hatalar ([#73](https://github.com/cetingokhan/dqstream/issues/73), [#74](https://github.com/cetingokhan/dqstream/issues/74))

@@ -9,7 +9,8 @@ release in a pull request, tries it with a dry run, and then starts the publishi
 |---|---|
 | Container image, `amd64` and `arm64` | `ghcr.io/cetingokhan/dqstream:X.Y.Z`, and for a final version also `:X.Y` |
 | [Helm chart](../deploy/helm/dqstream/README.md), with the version of the release | `oci://ghcr.io/cetingokhan/charts/dqstream` |
-| Archive per architecture: binary, example configuration, systemd unit, licenses | `dqstream-X.Y.Z-linux-<arch>.tar.gz` |
+| Archive for Linux per architecture: binary, example configuration, systemd unit, licenses | `dqstream-X.Y.Z-linux-<arch>.tar.gz` |
+| Archive for macOS 13 or newer per architecture: binary, example configuration, licenses. Not signed by Apple | `dqstream-X.Y.Z-macos-<arch>.tar.gz` |
 | Checksums | `SHA256SUMS` |
 | Build provenance | GitHub attestations of the archives, the image and the chart |
 | Tag and GitHub release with the changelog entry | `vX.Y.Z` |
@@ -141,7 +142,7 @@ published. Merge the pull request once the dry run and CI have passed.
 | Started on | `main` only | any branch, `main` included |
 | Version prepared, changelog entry, no tag | required | required |
 | CI passed on the commit | required | required on `main`, not elsewhere |
-| Builds both images and archives, tries the images | yes | yes |
+| Builds both images and all archives, tries the images and the macOS programs | yes | yes |
 | Builds the SDK from its package | yes | yes |
 | Shows names, image tags, checksums and release notes | yes | yes, and keeps the archives, `SHA256SUMS` and the notes for 5 days as the artifact `release-X.Y.Z` |
 | Login to the registries, image push, SDK on crates.io (if switched on), attestations, tag, GitHub release | yes, after an approval | never |
@@ -248,9 +249,7 @@ workflow refuses a version whose tag or image `:X.Y.Z` exists already. So:
 
 ## Once, before the first release
 
-- [ ] Check that the name is free where it will be published (`ghcr.io/cetingokhan/dqstream`, and
-  the GitHub repository), and record the result in
-  [#42](https://github.com/cetingokhan/dqstream/issues/42).
+- [x] Check the name; the result is [below](#the-name).
 - [ ] In the repository settings, create the environment `release`, require an approval by a
   reviewer, and allow deployments from `main` only. A dry run does not use the environment.
 - [ ] Protect the tags `v*` with a ruleset that blocks updating and deleting them, so that a
@@ -262,3 +261,20 @@ workflow refuses a version whose tag or image `:X.Y.Z` exists already. So:
 - [ ] After the first publish, make the `dqstream` package public in the package settings, and
   check that the image can be pulled without logging in. It is created private.
 - [ ] Release `0.1.0`, built from the code of the last candidate.
+
+### The name
+
+Checked on 2026-12-23, before `0.1.0`:
+
+| Where | `dqstream` |
+|---|---|
+| `ghcr.io/cetingokhan/dqstream`, the GitHub repository | Ours |
+| crates.io, also `dqstream_sdk` | Free |
+| PyPI, npm, Docker Hub (user) | Free |
+| GitHub, organization or user | Free |
+| GitHub, other repositories | [Kuwar-Vishnudatt/dqstream](https://github.com/Kuwar-Vishnudatt/dqstream), a data quality monitor for Kafka as well, created on 2026-11-08, no stars, last change on 2026-11-16 |
+| Domains | `dqstream.com` is taken. `.io`, `.dev` and `.org` have no name servers, which suggests that they are free |
+| Web search | No product of this name. Similar: [Stream DaQ](https://pypi.org/project/streamdaq/), a Python framework for the same purpose, and Qstream, a learning platform |
+
+Trademark registers were not searched. A free name can be taken by anyone until something is
+published under it.

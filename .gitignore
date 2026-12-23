@@ -5,3 +5,4 @@
 .apache-magpie-local/
 .apache-magpie/
 .claude/settings.local.json
+/dist

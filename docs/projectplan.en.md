@@ -174,11 +174,11 @@ Measured on 2026-12-19, see [benchmarks](benchmarks.md).
 ### M4 - v0.1.0 release
 - [x] Published benchmarks
 - [x] Documented release process
-- [ ] Release process: check the name ([#42](https://github.com/cetingokhan/dqstream/issues/42))
+- [x] Release process: check the name ([#42](https://github.com/cetingokhan/dqstream/issues/42))
 - [ ] Publish the SDK and document custom builds ([#43](https://github.com/cetingokhan/dqstream/issues/43))
 - [ ] Builder image: a list of providers in, an image with them out ([#44](https://github.com/cetingokhan/dqstream/issues/44))
 - [x] Base images pinned by digest, and updated by Dependabot pull requests ([#108](https://github.com/cetingokhan/dqstream/issues/108))
-- [ ] Published container image and binaries ([#39](https://github.com/cetingokhan/dqstream/issues/39))
+- [x] Published container image and binaries ([#39](https://github.com/cetingokhan/dqstream/issues/39))
 - [ ] 10-minute quickstart ([#40](https://github.com/cetingokhan/dqstream/issues/40))
 - [ ] Documentation site and end-to-end documentation management ([#60](https://github.com/cetingokhan/dqstream/issues/60))
 - [ ] Benchmarks: direct mode, replay of finite streams and injected errors ([#73](https://github.com/cetingokhan/dqstream/issues/73), [#74](https://github.com/cetingokhan/dqstream/issues/74))
