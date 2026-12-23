@@ -27,8 +27,8 @@ use crate::{
     stats::{Latency, float, slope},
 };
 
-/// Bytes of input topics kept at most, over all partitions that are written.
-const DISK_BUDGET: u64 = 12 << 30;
+/// GiB of input topics the broker keeps in a paced run unless the command line says otherwise.
+pub(crate) const KEPT_GIB: u64 = 12;
 /// How long the last results may take after the last record.
 const PATIENCE: Duration = Duration::from_secs(600);
 /// Time the engine gets to join its consumer group before the first record is due.
@@ -163,6 +163,8 @@ pub(crate) struct Setup {
     pub checks: Checks,
     /// Most peak memory of the engine that a run may reach, in MiB; no limit if `None`.
     pub max_rss_mib: Option<u64>,
+    /// GiB of input topics the broker keeps in a paced run, over all partitions written.
+    pub kept_gib: u64,
 }
 
 /// The topics of one run.
@@ -506,7 +508,7 @@ impl Setup {
         } else {
             load.pipelines * load.partitions
         };
-        let topics = self.topics(load, Some(DISK_BUDGET / busy))?;
+        let topics = self.topics(load, Some((self.kept_gib << 30) / busy))?;
         let records = Records::new(load.fields);
         let mut engine = self.start(load, &topics)?;
         let start = Instant::now() + JOIN;

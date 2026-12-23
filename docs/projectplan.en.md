@@ -94,12 +94,12 @@ Anything that is not listed above waits until after v0.1, among it:
 ## 7. Memory and Performance Targets
 
 Reference load: 1 pipeline, 3 partitions, 5 fields, 1 KB messages, 100,000 messages per second.
-Measured on 2026-12-19, see [benchmarks](benchmarks.md).
+Measured on 2026-12-23, see [benchmarks](benchmarks.md).
 
 | Target | State |
 |---|---|
-| Peak resident memory under 100 MB | Confirmed: 15 MiB on Linux at the reference load, 41 MiB while catching up |
-| Resident memory flat when window size grows 100 times | Confirmed: 16 MiB with windows of 1,000 records, 16 MiB with 1,000,000 |
+| Peak resident memory under 100 MB | Confirmed: 15 MiB on Linux at the reference load, 45 MiB while catching up |
+| Resident memory flat when window size grows 100 times | Confirmed: 15 MiB with windows of 1,000 records, 15 MiB with 1,000,000 |
 | Results published with the hardware used | Done |
 | A configurable memory budget | Done: an [estimate from the settings](running.md#memory-budget), not an enforced limit |
 | A memory regression check in CI | Done: the [smoke run](development.md#the-smoke-benchmark-in-ci) and the [memory test](development.md#memory-held) |

@@ -178,7 +178,7 @@ The estimate adds up:
 
 | Part | What is counted |
 |---|---|
-| The program | 16 MiB, once. An allowance, rounded up from the [measured](benchmarks.md) 12 to 19 MiB of one pipeline at a steady load |
+| The program | 16 MiB, once. An allowance, rounded up from the [measured](benchmarks.md) 13 to 18 MiB of one pipeline at a steady load |
 | Kafka source | 16 MiB of read-ahead for each pipeline; for each partition 1 MiB of one fetch and 0.5 MiB of what the client keeps, an allowance from the measurement below |
 | File source | Its read buffer of 256 KiB |
 | Kafka sink | 4 MiB of messages on their way |
