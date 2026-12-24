@@ -41,9 +41,11 @@
   </nav>
 </header>
 
+<div class="river" aria-hidden="true"><svg id="river"></svg></div>
+
 <section class="hero wrap">
   <p class="pill">Open source · Early development</p>
-  <h1>See your data go wrong <em>while it streams.</em></h1>
+  <h1>See your data <span class="go">go</span> <span class="wrong">wrong</span> <em>while it streams.</em></h1>
   <p class="lead">DQStream watches a Kafka topic or a file and tells you when its quality slips,
   window by window and partition by partition, without changing how the data flows. Written in
   Rust, and lean by design.</p>
@@ -440,6 +442,7 @@ pipelines:
   · <a href="https://github.com/cetingokhan/dqstream/blob/main/CODE_OF_CONDUCT.md">Code of Conduct</a></p>
 </footer>
 
+<script src="river.js"></script>
 <script src="stream.js"></script>
 <script src="windows.js"></script>
 <script src="alerts.js"></script>
