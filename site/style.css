@@ -18,6 +18,11 @@
   --good: #047857;
   --bad: #c22b36;
   --speed: linear-gradient(90deg, #1f5bd8, #0b7f9e);
+  --logo-blue: #1f5bd8;
+  --logo-wing: #174aae;
+  --logo-beak: #12284c;
+  --title-amber: #b86c00;
+  --title-red: #d92d31;
   --duration: #7c4dd6;
   --code: #f1f5fd;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
@@ -43,6 +48,11 @@
     --good: #5ad6a8;
     --bad: #ff8b92;
     --speed: linear-gradient(90deg, #85afff, #55d6ea);
+    --logo-blue: #4f8bf5;
+    --logo-wing: #3a72d8;
+    --logo-beak: #ccd8ee;
+    --title-amber: #ef9f27;
+    --title-red: #ff6467;
     --duration: #b79bff;
     --code: #1a2237;
   }
@@ -70,6 +80,9 @@ section { padding-block: 56px; }
 h1, h2, h3 { line-height: 1.15; letter-spacing: -0.02em; margin: 0; }
 h1 { font-size: clamp(2.2rem, 6vw, 3.9rem); max-width: 15em; }
 h1 em { font-style: normal; background: var(--speed); background-clip: text; -webkit-background-clip: text; color: transparent; }
+/* The colors of the logo's beak: amber warns, red is an error. */
+h1 .go { color: var(--title-amber); }
+h1 .wrong { color: var(--title-red); }
 h2 { font-size: clamp(1.5rem, 3vw, 2rem); margin-bottom: 24px; }
 h3 { font-size: 1.05rem; margin-bottom: 8px; }
 
@@ -101,7 +114,29 @@ h3 { font-size: 1.05rem; margin-bottom: 8px; }
 }
 .brand img { display: block; width: 36px; height: 36px; }
 
-.hero { padding-block: 48px 64px; }
+/* The river scene, drawn by river.js. The birds may rise above it, but never widen the page. */
+.river { overflow-x: clip; pointer-events: none; }
+.river svg { display: block; width: 100%; height: 210px; overflow: visible; }
+.river path { stroke-linejoin: round; }
+.bed, .strand { fill: none; stroke-linecap: round; }
+.bed { stroke: var(--record); stroke-width: 1.5; opacity: 0.28; }
+.strand { stroke-width: 3; }
+.calm0 { stroke: var(--logo-blue); opacity: 0.75; }
+.calm1 { stroke: var(--record); }
+.calm2 { stroke: #16a3c4; opacity: 0.7; }
+.strand.warn { stroke: #ef9f27; }
+.strand.bad { stroke: #e5383b; stroke-width: 3.5; }
+.ring { fill: none; stroke: #e5383b; stroke-width: 1.5; }
+.back { fill: var(--logo-blue); }
+.wing { fill: var(--logo-wing); }
+.wing.far { opacity: 0.6; }
+.belly { fill: #ef9f27; }
+.cheek { fill: #fff; }
+.beak { fill: var(--logo-beak); }
+.beak-tip { fill: #e5383b; }
+.pupil { fill: #12284c; }
+
+.hero { padding-block: 32px 64px; }
 .lead { font-size: 1.15rem; color: var(--muted); max-width: 34em; margin: 20px 0 0; }
 .pill {
   display: inline-block;
@@ -360,4 +395,8 @@ section + section { border-top: 1px solid var(--line); }
   .rows { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .facts { grid-template-columns: minmax(0, 1fr); }
   .order li, .order li:first-child, .order li:last-child { border-width: 1px; border-radius: 0; }
+}
+
+@media (max-width: 640px) {
+  .river svg { height: 150px; }
 }
