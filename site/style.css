@@ -275,6 +275,7 @@ h3 { font-size: 1.05rem; margin-bottom: 8px; }
 .wide .bars b { text-align: right; }
 .charts .scroll { overflow-x: auto; }
 .lines { display: block; width: 100%; min-width: 560px; height: auto; font-size: 13px; }
+.lines.narrow { display: none; min-width: 0; }
 .lines text { fill: var(--muted); }
 .lines .grid { stroke: var(--line); }
 .lines polyline { fill: none; stroke: var(--muted); stroke-width: 2; stroke-linejoin: round; }
@@ -286,6 +287,8 @@ h3 { font-size: 1.05rem; margin-bottom: 8px; }
 .charts summary { margin-top: 12px; color: var(--muted); cursor: pointer; }
 .charts details .table-scroll { margin-top: 12px; }
 .charts table { min-width: 640px; }
+/* The load stays in sight while the rest of the table scrolls. */
+.charts .table-scroll th:first-child { position: sticky; left: 0; background: var(--surface); box-shadow: 1px 0 0 var(--line); }
 .measured .facts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 0; padding-left: 1.2em; list-style: disc; font-size: 1rem; color: var(--muted); max-width: 46em; }
 
 .contribute { border-top: 1px solid var(--line); }
@@ -307,6 +310,10 @@ footer p { margin: 0; }
   .lane b { grid-column: 1 / -1; }
   .lane ol { gap: 2px; }
   .charts { grid-template-columns: minmax(0, 1fr); }
+  .lines.full { display: none; }
+  .lines.narrow { display: block; }
+  .charts figure { padding: 16px; }
+  .charts table { min-width: 520px; }
   .wide .bars li { grid-template-columns: 1fr auto; }
   .wide .bars i { grid-column: 1 / -1; grid-row: 2; height: 10px; }
   /* The table keeps its three columns; they get narrower instead. */
