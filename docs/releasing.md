@@ -80,21 +80,14 @@ one number which DQStream it fits.
 - A version on crates.io cannot be replaced or deleted. A bad one is *yanked*, so that no new
   project takes it, and followed by a patch.
 
-The SDK is **not on crates.io yet** ([#43](https://github.com/cetingokhan/dqstream/issues/43)).
-The engine and the providers stay out of it: nobody is promised that their interfaces last.
+The SDK is [on crates.io](https://crates.io/crates/dqstream_sdk) from `0.1.0-rc.2` on. The engine
+and the providers stay out of it: nobody is promised that their interfaces last.
 [Building your own DQStream](building.md) takes them from the tag of a release.
 
-**The first time**, a maintainer publishes it by hand from the tag of a release, because crates.io
-can trust a workflow only for a crate that exists:
-
-```bash
-cargo publish --package dqstream_sdk
-```
-
-Then, in the settings of the crate on crates.io, add this repository, the workflow `release.yml`
-and the environment `release` as a trusted publisher, and set the repository variable
-`PUBLISH_SDK` to `true`. From then on every release publishes the SDK too, with a token that is
-made for that run. Until then the workflow only tries the package.
+Every release publishes the SDK. crates.io trusts the workflow `release.yml` in the environment
+`release` of this repository (*Trusted Publishing* in the settings of the crate), so each run gets a
+token of its own and none is kept. The repository variable `PUBLISH_SDK` is the switch: unless it
+is `true`, the workflow only tries the package.
 
 ### Release candidates
 
