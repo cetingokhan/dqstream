@@ -80,7 +80,7 @@ peak memory and cores in use.
 The last step of a tool, the one it did not sustain, is marked by how it ended:
 
 - **not sustained**: the run reached its end, but the tool fell further and further behind. The latency
-  is then a matter of how long the run is: a longer run gives a higher one.
+  then depends on the length of the run: a longer run gives a higher one.
 - **stopped**: more than 10 s of records were waiting, so the driver ended the run early. What was
   measured until then covers different spans of time and is not comparable.
 

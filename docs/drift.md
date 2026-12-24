@@ -7,8 +7,8 @@ instead of whole amounts, a campaign moves most orders into one price range. The
 the distribution of a numeric field in each window with a baseline, the distribution you consider
 normal.
 
-This page walks through one example from start to end: a baseline is made, a pipeline reads 400
-orders in four windows, and each window gets a result.
+The example on this page makes a baseline, reads 400 orders in four windows and explains the result
+of each window.
 
 ## How the comparison works
 
@@ -110,8 +110,8 @@ Error: Configuration error: Pipeline 'orders': field 'amount', check 'psi_drift'
 
 ## 3. Read the results
 
-`orders.ndjson` has 400 orders, such as `{"order_id": 1, "amount": 95.9}`. Each group of 100 tells
-a different story:
+`orders.ndjson` has 400 orders, such as `{"order_id": 1, "amount": 95.9}`. Each group of 100
+shows a different case:
 
 | Window | Records | Numbers per bin | PSI | Status | Severity |
 |---|---|---|---|---|---|

@@ -2,9 +2,8 @@
 
 How to run the benchmarks, and what they measured, is in [benchmarks](../benchmarks.md). What this
 page describes is built, except where it says otherwise: direct mode
-([#73](https://github.com/cetingokhan/dqstream/issues/73)), `replay` and injected errors
-([#74](https://github.com/cetingokhan/dqstream/issues/74)), and adapters for other tools
-([#75](https://github.com/cetingokhan/dqstream/issues/75)).
+([#73](https://github.com/cetingokhan/dqstream/issues/73)), and `replay` and injected errors
+([#74](https://github.com/cetingokhan/dqstream/issues/74)).
 
 ## Goal
 
@@ -89,7 +88,7 @@ windows.
 ### Sustainable throughput
 
 Karimov, definition 5: the highest load a system handles without a continuously increasing
-event-time latency. Throughput is what is taken in, not what is put out.
+event-time latency. Throughput counts the records taken in.
 
 The paper starts very high and lowers the rate until the system keeps up, and gives no numeric
 tolerance. We search by bisection, starting from the rate at which `dqstream` works through a

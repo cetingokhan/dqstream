@@ -23,7 +23,7 @@ compared in [More checks](#more-checks).
   From it: the data quality side, the catalogue of checks DQStream is compared with, and the
   scaling experiment (section 5.1), which is [not part of this measurement](#what-is-not-measured).
 
-The method is theirs; the workload is ours. **Do not compare a figure here with one in either
+The method comes from the papers and the workload is our own. **Do not compare a figure here with one in either
 paper:** the systems, the queries and the hardware differ. How we follow the papers and where we
 differ is in the [benchmarking design](design/benchmarking.md).
 

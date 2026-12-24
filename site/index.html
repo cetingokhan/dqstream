@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DQStream — data quality monitor for streaming data</title>
+<title>DQStream: data quality monitor for streaming data</title>
 <meta name="description" content="An open source, memory-efficient data quality and drift monitor for stream brokers and files. Windows per partition, checks that name the records that break a rule, and alerts after several failing windows.">
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -47,8 +47,8 @@
   <p class="pill">Open source · Early development</p>
   <h1>See your data <span class="go">go</span> <span class="wrong">wrong</span> <em>while it streams.</em></h1>
   <p class="lead">DQStream watches the streams of your broker and tells you when their quality slips,
-  window by window and partition by partition, without changing how the data flows. Written in
-  Rust, and lean by design.</p>
+  window by window and partition by partition, without changing how the data flows. It is written in
+  Rust, and its memory use is bounded.</p>
   <p class="actions">
     <a class="button primary" href="https://github.com/cetingokhan/dqstream#getting-started">Get started</a>
     <a class="button" href="docs/">Read the docs</a>
@@ -121,7 +121,7 @@ pipelines:
             config: { max_null_ratio: 0.05 }</code></pre>
     </figure>
     <figure class="code">
-      <figcaption>Receive a verdict for each slice of the stream</figcaption>
+      <figcaption>Get a result for each window</figcaption>
 <pre><code>{
   <span class="k">"pipeline"</span>: "orders-quality",
   <span class="k">"window"</span>: { "lane": 0, "first_position": "2000",
@@ -244,15 +244,15 @@ pipelines:
     records that are not valid JSON.</li>
     <li><b>Records that break a rule.</b> Results count them, and list them by position when you set
     <code>violations.max_records</code>. Values are added only with <code>include_values</code>.</li>
-    <li><b>Honest when it cannot decide.</b> A window that could not be judged is an <code>error</code>,
-    not a quiet pass.</li>
-    <li><b>Yours too.</b> Sources, checks and outputs are providers that are compiled in, with a
+    <li><b>Undecided windows.</b> A window that could not be judged has the status
+    <code>error</code>.</li>
+    <li><b>Your own.</b> Sources, checks and outputs are providers that are compiled in, with a
     <a href="docs/writing-a-check.html">guide for writing one</a>.</li>
   </ul>
 </section>
 
 <section class="wrap" id="alerts">
-  <h2>Alert on a pattern, not on a blip</h2>
+  <h2>Alert after several failing windows</h2>
   <p class="intro">One bad window is often noise. With <code>alert_after: N</code> a check's results
   say that it alerts only from the Nth failing window in a row, per partition. Click a window to
   change its outcome.</p>
@@ -272,14 +272,14 @@ pipelines:
   </div>
 
   <p class="note">Every window is still published; <code>alert.firing</code> tells your own tooling when to
-  speak. The count is saved in a <code>state_file</code> after results are published, so a restart does
+  notify someone. The count is saved in a <code>state_file</code> after results are published, so a restart does
   not reset it, and a replayed window counts once.</p>
 </section>
 
 <section class="wrap" id="reliable">
-  <h2>Reliable by order of operations</h2>
-  <p class="intro">Progress moves only after the results are safe, so a crash costs repetition,
-  never data.</p>
+  <h2>Results first, then the commit</h2>
+  <p class="intro">Positions are committed only after the results are stored. After a crash,
+  records are read again and none are lost.</p>
 
   <ol class="order" aria-label="What happens to a batch of windows">
     <li><b>Read</b><span>records of each partition</span></li>
@@ -293,29 +293,29 @@ pipelines:
   test suite.</p>
 
   <ul class="cards three">
-    <li><h3>Retries what can pass</h3><p>An unreadable source is retried, waiting half a second up to
+    <li><h3>Retries temporary errors</h3><p>An unreadable source is retried, waiting half a second up to
     30 seconds. While results cannot be published nothing is read or committed, and the source
     stays connected.</p></li>
-    <li><h3>Stops what cannot</h3><p>A refused login or a deleted topic stops that pipeline with a
+    <li><h3>Stops on permanent errors</h3><p>A refused login or a deleted topic stops that pipeline with a
     message that names it. The others go on, and the process exits non-zero when none is left.</p></li>
-    <li><h3>Never stops for data</h3><p>A record that is not valid JSON is counted in
+    <li><h3>Continues past bad records</h3><p>A record that is not valid JSON is counted in
     <code>records.malformed</code>. A failed check is a result, not a crash.</p></li>
   </ul>
 </section>
 
 <section class="wrap" id="operate">
-  <h2>Made to be run</h2>
+  <h2>Running it</h2>
   <ul class="cards three">
     <li><h3>Secure connections</h3><p>Encrypted and authenticated broker connections: TLS and SASL (PLAIN,
     SCRAM) with Kafka. Passwords come from
     <code>${VARIABLES}</code> and are kept out of messages and logs. Declare brokers and security once
     as a named connection.</p></li>
-    <li><h3>Checked before it runs</h3><p>Unknown settings are refused with an actionable message, and
+    <li><h3>Checked before it runs</h3><p>Unknown settings are refused with a message that names them, and
     <code>dqstream check</code> validates a file without reading a record.</p></li>
     <li><h3>Observable</h3><p><code>/livez</code> and <code>/readyz</code> report every pipeline as
     running, retrying or stopped.</p></li>
     <li><h3>Light</h3><p>Memory stays bounded and is <a href="docs/benchmarks.html">measured and
-    published</a>. Payloads are borrowed from the broker client, not copied.</p></li>
+    published</a>. Payloads are borrowed from the broker client without a copy.</p></li>
     <li><h3>Not tied to one broker</h3><p>The engine knows no external system. Each broker is a
     <a href="docs/design/providers.html">provider</a>, a crate that is compiled in: Apache Kafka works
     today, Apache Iggy is planned. To try it without a broker, read and write files.</p></li>
@@ -644,8 +644,8 @@ pipelines:
 </section>
 
 <section class="wrap contribute" id="contribute">
-  <h2>Help shape it</h2>
-  <p>DQStream is young. <a href="https://github.com/cetingokhan/dqstream#what-works-today">See what
+  <h2>Contribute</h2>
+  <p>DQStream is in early development. <a href="https://github.com/cetingokhan/dqstream#what-works-today">See what
   works today</a>, then pick something to build.</p>
   <p class="actions">
     <a class="button primary" href="https://github.com/cetingokhan/dqstream/blob/main/CONTRIBUTING.md">Contributing guide</a>

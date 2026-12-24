@@ -78,8 +78,8 @@ dqstream
 ```
 
 It reads the topic from its beginning and goes on with new records until Ctrl+C. The results are in
-`results.ndjson`, one line for each check and window: 1,000 records of a
-partition, those of five minutes if they are fewer, or what there is when none came for a minute.
+`results.ndjson`, one line for each check and window. A window closes after 1,000 records of a
+partition, after five minutes, or when no record came for a minute.
 
 ```bash
 tail -n 1 results.ndjson
