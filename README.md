@@ -14,8 +14,7 @@ A memory-efficient **data quality and drift monitor for data streams**, written 
 > [plan](docs/projectplan.en.md) ([Türkçe](docs/projectplan.tr.md)) describes where it is going.
 >
 > This page describes the `main` branch. The newest release is a release candidate,
-> [`0.1.0-rc.1`](CHANGELOG.md), which is older: it has no `psi_drift`, no HTTP output or
-> notifier, no `publish` setting, no memory budget and no Helm chart.
+> [`0.1.0-rc.2`](CHANGELOG.md).
 
 [Website](https://cetingokhan.github.io/dqstream/) ·
 [Documentation](https://cetingokhan.github.io/dqstream/docs/)
@@ -73,7 +72,7 @@ and the [conformance tests](sdk/src/conformance.rs) every source and output must
 | [A memory budget](docs/running.md#memory-budget): refuse to start if the pipelines can need more, by estimate | Works; it limits nothing while running |
 | [Your own sources, checks, outputs and notifiers](docs/building.md), compiled into your own build | Works, interfaces may change |
 | [Container image and Linux archives](docs/running.md#installing) | Release candidate |
-| [Helm chart](deploy/helm/dqstream/README.md) for Kubernetes | From the first release after `0.1.0-rc.1` |
+| [Helm chart](deploy/helm/dqstream/README.md) for Kubernetes | Release candidate |
 | YAML configuration, refused with a message when it cannot work | Works |
 | Other checks, categorical baselines, sending alerts to people, metrics | Not implemented |
 

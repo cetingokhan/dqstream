@@ -10,8 +10,8 @@ demo](#without-a-topic-of-your-own) first.
 ## 1. Get the program
 
 In an empty folder, give the image a short name for the commands below. Take the newest version from
-the [releases](https://github.com/cetingokhan/dqstream/releases); `profile`, which this page uses,
-came after `0.1.0-rc.1`:
+the [releases](https://github.com/cetingokhan/dqstream/releases); `profile`, which this page uses, is
+in `0.1.0-rc.2` and later:
 
 ```bash
 docker pull ghcr.io/cetingokhan/dqstream:X.Y.Z && docker tag ghcr.io/cetingokhan/dqstream:X.Y.Z dqstream

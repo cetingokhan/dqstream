@@ -161,7 +161,7 @@ checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
 name = "dqstream"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "dqstream_processor",
  "dqstream_provider_kafka",
@@ -179,7 +179,7 @@ dependencies = [
 
 [[package]]
 name = "dqstream_bench"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "dqstream_processor",
@@ -194,7 +194,7 @@ dependencies = [
 
 [[package]]
 name = "dqstream_example_custom_build"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "dqstream_provider_standard",
  "dqstream_sdk",
@@ -206,7 +206,7 @@ dependencies = [
 
 [[package]]
 name = "dqstream_kafka_publisher"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "jiff",
@@ -218,7 +218,7 @@ dependencies = [
 
 [[package]]
 name = "dqstream_processor"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "dqstream_sdk",
  "jiff",
@@ -231,7 +231,7 @@ dependencies = [
 
 [[package]]
 name = "dqstream_provider_kafka"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "dqstream_sdk",
  "rdkafka",
@@ -243,7 +243,7 @@ dependencies = [
 
 [[package]]
 name = "dqstream_provider_standard"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "dqstream_processor",
  "dqstream_sdk",
@@ -264,7 +264,7 @@ dependencies = [
 
 [[package]]
 name = "dqstream_sdk"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -274,7 +274,7 @@ dependencies = [
 
 [[package]]
 name = "dqstream_server"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "dotenvy",
  "dqstream_processor",
@@ -1714,7 +1714,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "syn 3.0.10",
  "toml",

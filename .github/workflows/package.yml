@@ -64,8 +64,7 @@ jobs:
         include:
           - arch: amd64
             runner: macos-15-intel
-          - arch: arm64
-            runner: macos-15
+          # arm64 is left out for now: GitHub gave its jobs no runner, see docs/releasing.md.
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:

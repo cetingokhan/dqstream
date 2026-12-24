@@ -10,7 +10,7 @@ release in a pull request, tries it with a dry run, and then starts the publishi
 | Container image, `amd64` and `arm64` | `ghcr.io/cetingokhan/dqstream:X.Y.Z`, and for a final version also `:X.Y` |
 | [Helm chart](../deploy/helm/dqstream/README.md), with the version of the release | `oci://ghcr.io/cetingokhan/charts/dqstream` |
 | Archive for Linux per architecture: binary, example configuration, systemd unit, licenses | `dqstream-X.Y.Z-linux-<arch>.tar.gz` |
-| Archive for macOS 13 or newer per architecture: binary, example configuration, licenses. Not signed by Apple | `dqstream-X.Y.Z-macos-<arch>.tar.gz` |
+| Archive for macOS 13 or newer, `amd64` (Intel) only: binary, example configuration, licenses. Not signed by Apple | `dqstream-X.Y.Z-macos-amd64.tar.gz` |
 | Checksums | `SHA256SUMS` |
 | Build provenance | GitHub attestations of the archives, the image and the chart |
 | Tag and GitHub release with the changelog entry | `vX.Y.Z` |
@@ -25,7 +25,10 @@ release in a pull request, tries it with a dry run, and then starts the publishi
   fix of the chart alone needs a patch release.
 - The artifacts hold the official providers. Whoever adds their own
   [builds an image](building.md) and points the chart at it.
-- There are no macOS binaries, and no deb or rpm packages until users ask for them.
+- There is no macOS archive for `arm64` (Apple silicon) for now: GitHub repeatedly gave its build
+  no runner while `0.1.0-rc.2` was prepared. To bring it back, add the entry to the `macos` matrix
+  of [Package](../.github/workflows/package.yml).
+- There are no deb or rpm packages until users ask for them.
 
 ### Image tags
 
@@ -259,15 +262,15 @@ workflow refuses a version whose tag or image `:X.Y.Z` exists already. So:
 ## Once, before the first release
 
 - [x] Check the name; the result is [below](#the-name).
-- [ ] In the repository settings, create the environment `release`, require an approval by a
+- [x] In the repository settings, create the environment `release`, require an approval by a
   reviewer, and allow deployments from `main` only. A dry run does not use the environment.
-- [ ] Protect the tags `v*` with a ruleset that blocks updating and deleting them, so that a
+- [x] Protect the tags `v*` with a ruleset that blocks updating and deleting them, so that a
   published tag cannot be moved. Creating must stay allowed: the workflow creates the tags.
-- [ ] Try the workflow with a dry run on the branch of the release pull request of `0.1.0-rc.1`.
-- [ ] Publish `0.1.0-rc.1` for real. It is the first run of the steps that write (login, push,
+- [x] Try the workflow with a dry run on the branch of the release pull request of `0.1.0-rc.1`.
+- [x] Publish `0.1.0-rc.1` for real. It is the first run of the steps that write (login, push,
   attestations, release), so check the result as in step 5. If something fails, fix it and release
   `0.1.0-rc.2`.
-- [ ] After the first publish, make the `dqstream` package public in the package settings, and
+- [x] After the first publish, make the `dqstream` package public in the package settings, and
   check that the image can be pulled without logging in. It is created private.
 - [ ] Release `0.1.0`, built from the code of the last candidate.
 
