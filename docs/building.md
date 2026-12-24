@@ -47,7 +47,7 @@ lto = true
 codegen-units = 1
 ```
 
-Only the SDK is meant for [crates.io](releasing.md#the-sdk). A provider in a crate of its own,
+Only the SDK is on [crates.io](releasing.md#the-sdk). A provider in a crate of its own,
 which you share between projects or publish, depends on `dqstream_sdk` alone and needs no patch;
 the binary has it.
 
@@ -132,7 +132,7 @@ ENTRYPOINT ["dqstream"]
 ```
 
 Commit `Cargo.lock`, which `--locked` needs. For an image you pass on, pin the base images by
-digest and list the licenses of the dependencies, as [our Dockerfile](../Dockerfile) does.
+digest and list the licenses of the dependencies, as the [Dockerfile](../Dockerfile) of DQStream does.
 A tool that writes all of this from a list of providers is planned
 ([#44](https://github.com/cetingokhan/dqstream/issues/44),
 [#163](https://github.com/cetingokhan/dqstream/issues/163)).

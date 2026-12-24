@@ -4,7 +4,7 @@
 
 DQStream is an open source, memory-efficient data quality and drift monitor that attaches to an existing data stream without any change to producers or consumers.
 
-It is not tied to one broker. The core knows windows, positions and checks, and no external system; every stream system is a provider that is compiled in. Kafka is the first provider, Apache Iggy is planned, and any stream that can be read again from a known position can follow, one provider crate each.
+It is not tied to one broker. The core knows windows, positions and checks, and no external system; every stream system is a provider that is compiled in. Apache Kafka is the first provider, Apache Iggy is planned, and any stream that can be read again from a known position can follow, one provider crate each.
 
 It is written in Rust, and bounded memory use is a feature we **measure and publish**, not a property we assume.
 
@@ -27,15 +27,14 @@ Data and platform engineers whose messages are individually valid but drift over
 ## 4. Scope
 
 ### In v0.1
-- A provider SDK, so sources, checks and outputs can be added without changing the core; the notifier is in, telemetry joins when the engine uses it ([design](design/providers.md)); providers are compiled in, never loaded at run time ([rule](standards.md#extension-model))
-- Kafka provider: source and result output, JSON messages
+- A provider SDK, so sources, checks, outputs and notifiers can be added without changing the core; telemetry joins when the engine uses it ([design](design/providers.md)); providers are compiled in, never loaded at run time ([rule](standards.md#extension-model))
+- Stream broker providers for source and results, with Kafka as the first; JSON messages
 - Standard provider: built-in checks, file source, file output and HTTP output and notifier
-- TLS and SASL (PLAIN, SCRAM) for Kafka
+- Encrypted and authenticated broker connections; for Kafka TLS and SASL (PLAIN, SCRAM)
 - A single DQStream instance per deployment
 - `json_root` field extraction
 - Checks: `null_ratio`, type/schema, range and set, volume and freshness, duplicates, unreadable records, text pattern and length, conditions across fields, deviation from a reference average, PSI drift
-- `profile` command: samples a topic, proposes YAML and writes a baseline
-- Results topic
+- `profile` command: samples a stream, proposes YAML and writes a baseline
 - YAML configuration, multiple isolated pipelines
 
 ### Not in v0.1
@@ -46,18 +45,18 @@ Anything that is not listed above waits until after v0.1, among it:
 - Apache Iggy, Redis Streams, Arrow Flight, Pub/Sub
 - Running several replicas or a multi-node cluster
 - Sliding windows, and joins between streams
-- SASL GSSAPI and OAUTHBEARER
+- SASL GSSAPI and OAUTHBEARER for Kafka
 - Blocking or rerouting messages: DQStream observes and reports
-- Alerting and metrics (Prometheus) providers; their extension points come when the engine uses them
+- Alerts in the format of particular services, such as Slack, and metrics (Prometheus)
 - Web UI, ML-based anomaly detection, data transformation
 
 ## 5. Behavior Contract
 
-- **Windows are per partition.** A window closes on a record count, or earlier on a duration measured with record timestamps if one is set. The count is required, so that a wrong timestamp cannot keep a window open. An idle timeout closes it when no data arrives; only this case may differ on replay.
-- **No raw buffering.** Each check updates a fixed-size accumulator per message. The one exception has to be asked for in the pipeline file: the positions, and with `include_values` the values, of at most `violations.max_records` records that broke a rule are held until their result is published.
-- **Commit after publish.** An offset is committed only after the results covering it are published. Delivery is at-least-once; each result has a deterministic ID (pipeline, topic, partition, offset range, field, check) so consumers can deduplicate.
-- **Unfinished windows are not persisted.** After a restart, or when a partition moves to another instance, they are rebuilt from uncommitted offsets. Once an instance knows that a partition was taken away, it publishes and commits nothing more of it.
-- **Baselines are explicit.** A baseline is a versioned file with fixed histogram bins (numeric) or top-K categories. It is created by `profile`, and is replaced only on request. Without a baseline, a PSI check is a configuration error.
+- **Windows are per lane**, the ordered part of a stream: in Kafka, a partition. A window closes on a record count, or earlier on a duration measured with record timestamps if one is set. The count is required, so that a wrong timestamp cannot keep a window open. An idle timeout closes it when no data arrives; only this case may differ on replay.
+- **No raw buffering.** Each check updates an accumulator whose size has a limit set in advance, never one that holds records. The one exception has to be asked for in the pipeline file: the positions, and with `include_values` the values, of at most `violations.max_records` records that broke a rule are held until their result is published.
+- **Commit after publish.** A position is committed only after the results covering it are published. Delivery is at-least-once; each result has a deterministic ID (pipeline, stream, lane, position range, field, check) so consumers can deduplicate.
+- **Unfinished windows are not persisted.** After a restart, or when a lane moves to another instance, they are rebuilt from the last committed position. Once an instance knows that a lane was taken away, it publishes and commits nothing more of it.
+- **Baselines are explicit.** A baseline is a versioned file with fixed histogram bins (numeric) or, [once that is built](https://github.com/cetingokhan/dqstream/issues/38), top-K categories. It is created by `profile` or by hand, and is replaced only on request. Without a baseline, a PSI check is a configuration error.
 - **Low-noise alerts.** A check can require N consecutive failing windows before it alerts.
 - **Data flow is never interrupted.** DQStream is not between producers and consumers. A failed check
   produces a result and processing continues.
@@ -82,13 +81,13 @@ Anything that is not listed above waits until after v0.1, among it:
 | Topic | Decision | Reason |
 |---|---|---|
 | Providers | Every external system is a provider crate, compiled in; outputs and notifiers may also be separate containers | Extensible without changing the core, no `unsafe`, no run-time cost |
-| Core library | Windows, accumulators and checks have no broker or async dependency; brokers are adapters | Testable without Kafka, reusable from Apache Iggy |
+| Core library | Windows, accumulators and checks have no broker or async dependency; brokers are adapters | Testable without a broker, reusable with any of them |
 | Check API | `observe`, which judges each record, then `finish()` for the window | No check needs the whole window in memory |
 | Source API | Lend the payload without copying | No copy per message |
 | Apache Arrow | Not in the core path | Incremental accumulators do not need it |
 | Rules | Built-in checks in Rust, one of which takes its rule as an expression (`rule`) | Who does not use expressions pays nothing for them |
 | Reference windows | The engine keeps the aggregates; after a restart they are built again by reading the data again | No state file or database for them |
-| State | `StateStore` trait, atomic file snapshot by default | Faster builds, easier contribution; RocksDB can be an optional feature later |
+| State | `StateStore` trait, atomic file snapshot by default | Faster builds, easier contribution; another store can follow behind the trait |
 | librdkafka | Set prefetch limits explicitly | Its defaults would dominate the memory footprint |
 
 ## 7. Memory and Performance Targets
@@ -128,7 +127,7 @@ Done. What works is in the [README](../README.md#what-works-today), what changed
 - [x] Published benchmarks
 - [x] Documented release process
 - [x] Release process: check the name ([#42](https://github.com/cetingokhan/dqstream/issues/42))
-- [ ] Publish the SDK and document custom builds ([#43](https://github.com/cetingokhan/dqstream/issues/43))
+- [x] Publish the SDK and document custom builds ([#43](https://github.com/cetingokhan/dqstream/issues/43))
 - [ ] Builder image: a list of providers in, an image with them out ([#44](https://github.com/cetingokhan/dqstream/issues/44))
 - [x] Base images pinned by digest, and updated by Dependabot pull requests ([#108](https://github.com/cetingokhan/dqstream/issues/108))
 - [x] Published container image and binaries ([#39](https://github.com/cetingokhan/dqstream/issues/39))
@@ -139,7 +138,7 @@ Done. What works is in the [README](../README.md#what-works-today), what changed
 ### After v0.1
 [Message formats](design/message-formats.md) other than JSON: the `format` setting ([#169](https://github.com/cetingokhan/dqstream/issues/169)), then plain and delimited text ([#170](https://github.com/cetingokhan/dqstream/issues/170), [#171](https://github.com/cetingokhan/dqstream/issues/171)), Avro ([#172](https://github.com/cetingokhan/dqstream/issues/172)), the schema registry ([#173](https://github.com/cetingokhan/dqstream/issues/173)) and Protobuf ([#174](https://github.com/cetingokhan/dqstream/issues/174)). MessagePack, CBOR and AWS Glue when someone needs them ([#175](https://github.com/cetingokhan/dqstream/issues/175), [#176](https://github.com/cetingokhan/dqstream/issues/176))
 
-Providers for Apache Iggy ([#45](https://github.com/cetingokhan/dqstream/issues/45), [#46](https://github.com/cetingokhan/dqstream/issues/46), [#47](https://github.com/cetingokhan/dqstream/issues/47), [#48](https://github.com/cetingokhan/dqstream/issues/48)), webhook alerts ([#49](https://github.com/cetingokhan/dqstream/issues/49)) and Prometheus ([#50](https://github.com/cetingokhan/dqstream/issues/50)), more sources, several replicas, checks for distinct values, sequence order and percentiles ([#87](https://github.com/cetingokhan/dqstream/issues/87), [#88](https://github.com/cetingokhan/dqstream/issues/88), [#89](https://github.com/cetingokhan/dqstream/issues/89)), and values of the reference window in expressions ([#95](https://github.com/cetingokhan/dqstream/issues/95)). An architecture for high-volume deployments is open as a suggestion ([#90](https://github.com/cetingokhan/dqstream/issues/90)), and benchmark adapters for Deequ and Stream DaQ ([#75](https://github.com/cetingokhan/dqstream/issues/75)).
+Providers for Apache Iggy ([#45](https://github.com/cetingokhan/dqstream/issues/45), [#46](https://github.com/cetingokhan/dqstream/issues/46), [#47](https://github.com/cetingokhan/dqstream/issues/47), [#48](https://github.com/cetingokhan/dqstream/issues/48)), a notifier that tries again ([#49](https://github.com/cetingokhan/dqstream/issues/49)) and Prometheus ([#50](https://github.com/cetingokhan/dqstream/issues/50)), more sources, several replicas, checks for distinct values, sequence order and percentiles ([#87](https://github.com/cetingokhan/dqstream/issues/87), [#88](https://github.com/cetingokhan/dqstream/issues/88), [#89](https://github.com/cetingokhan/dqstream/issues/89)), and values of the reference window in expressions ([#95](https://github.com/cetingokhan/dqstream/issues/95)). High-volume deployments ([#90](https://github.com/cetingokhan/dqstream/issues/90)) and benchmark adapters for Deequ and Stream DaQ ([#75](https://github.com/cetingokhan/dqstream/issues/75)) are on this list too.
 
 Also kept for later quality rules: **sliding windows** ([#76](https://github.com/cetingokhan/dqstream/issues/76)), **joins between streams** ([#77](https://github.com/cetingokhan/dqstream/issues/77)) and running as a
 **multi-node cluster** ([#78](https://github.com/cetingokhan/dqstream/issues/78)). Each needs its own design first: a join has to hold keys or records, which
@@ -153,7 +152,7 @@ will be measured is in the [benchmarking design](design/benchmarking.md#later-jo
 
 ## 10. Success Criteria for v0.1
 
-- A new user gets a first result from their own topic within 10 minutes.
+- A new user gets a first result from their own stream within 10 minutes.
 - Restarting the process neither loses nor changes a window result.
 - Memory targets are met and reproducible by others.
 - A new check can be added without touching ingestion or output code.

@@ -4,7 +4,7 @@
 
 DQStream, mevcut bir veri akışına üretici ve tüketicilerde hiçbir değişiklik gerektirmeden bağlanan, belleği verimli kullanan, açık kaynak bir veri kalitesi ve drift izleyicisidir.
 
-Tek bir broker'a bağlı değildir. Çekirdek pencereleri, konumları ve kontrolleri bilir, hiçbir dış sistemi bilmez; her akış sistemi derlemeye dahil edilen bir provider'dır. İlk provider Kafka'dır, Apache Iggy planlanmıştır; bilinen bir konumdan yeniden okunabilen her akış, her biri kendi provider crate'iyle eklenebilir.
+Tek bir broker'a bağlı değildir. Çekirdek pencereleri, konumları ve kontrolleri bilir, hiçbir dış sistemi bilmez; her akış sistemi derlemeye dahil edilen bir provider'dır. İlk provider Apache Kafka'dır, Apache Iggy planlanmıştır; bilinen bir konumdan yeniden okunabilen her akış, her biri kendi provider crate'iyle eklenebilir.
 
 Rust ile yazılır. Sınırlı bellek kullanımı varsaydığımız değil, **ölçüp yayınladığımız** bir özelliktir.
 
@@ -27,15 +27,14 @@ Mesajları tek tek geçerli olduğu halde zamanla bozulan (null oranı artan, da
 ## 4. Kapsam
 
 ### v0.1 içinde
-- Provider SDK: kaynak, kontrol ve çıkış çekirdek değiştirilmeden eklenebilir; bildirim SDK'da, telemetri ise motor kullanmaya başlayınca girer ([tasarım](design/providers.md)); provider'lar derlemeye dahil edilir, çalışırken yüklenmez ([kural](standards.md#extension-model))
-- Kafka provider'ı: kaynak ve sonuç çıkışı, JSON mesajlar
+- Provider SDK: kaynak, kontrol, çıkış ve bildirim çekirdek değiştirilmeden eklenebilir; telemetri, motor kullanmaya başlayınca girer ([tasarım](design/providers.md)); provider'lar derlemeye dahil edilir, çalışırken yüklenmez ([kural](standards.md#extension-model))
+- Kaynak ve sonuçlar için akış broker'ı provider'ları, ilki Kafka; JSON mesajlar
 - Standart provider: yerleşik kontroller, dosya kaynağı, dosya çıkışı ve HTTP çıkışı ile bildirimi
-- Kafka için TLS ve SASL (PLAIN, SCRAM)
+- Şifreli ve kimlik doğrulamalı broker bağlantıları; Kafka için TLS ve SASL (PLAIN, SCRAM)
 - Kurulum başına tek DQStream kopyası
 - `json_root` ile alan çıkarma
 - Kontroller: `null_ratio`, tip/şema, aralık ve küme, hacim ve tazelik, tekrar eden kayıt, okunamayan kayıt, metin deseni ve uzunluk, alanlar arası koşullar, referans ortalamasından sapma, PSI drift
-- `profile` komutu: topic'i örnekler, YAML önerir ve baseline dosyası yazar
-- Sonuç topic'i
+- `profile` komutu: akışı örnekler, YAML önerir ve baseline dosyası yazar
 - YAML konfigürasyonu, birbirinden yalıtılmış birden fazla pipeline
 
 ### v0.1 dışında
@@ -46,18 +45,18 @@ Yukarıda olmayan her şey v0.1 sonrasını bekler, örneğin:
 - Apache Iggy, Redis Streams, Arrow Flight, Pub/Sub
 - Birden fazla kopya ya da çok düğümlü küme çalıştırma
 - Kayan pencereler ve akışlar arası join
-- SASL GSSAPI ve OAUTHBEARER
+- Kafka için SASL GSSAPI ve OAUTHBEARER
 - Mesaj engelleme ya da yönlendirme: DQStream gözlemler ve raporlar
-- Bildirim ve metrik (Prometheus) provider'ları; bunların bağlantı noktaları, motor kullanmaya başlayınca eklenir
+- Slack gibi belirli servislerin biçiminde bildirimler ve metrikler (Prometheus)
 - Web arayüzü, ML tabanlı anomali tespiti, veri dönüştürme
 
 ## 5. Davranış Sözleşmesi
 
-- **Pencereler partition bazındadır.** Pencere, kayıt sayısı dolunca, ayarlandıysa kayıt zaman damgalarıyla ölçülen süre dolunca da daha erken kapanır. Yanlış bir zaman damgası pencereyi açık tutamasın diye kayıt sayısı zorunludur. Veri gelmezse boşta kalma süresi pencereyi kapatır; yalnızca bu durum yeniden okumada farklılık gösterebilir.
-- **Ham veri biriktirilmez.** Her kontrol, mesaj başına sabit boyutlu bir toplayıcıyı günceller. Tek istisna pipeline dosyasında açıkça istenmelidir: kuralı bozan en çok `violations.max_records` kaydın konumu, `include_values` ile değeri de, sonuçları yayınlanana kadar tutulur.
-- **Yayınladıktan sonra commit.** Offset, onu kapsayan sonuçlar yayınlanmadan commit edilmez. Teslimat "en az bir kez"dir; tüketiciler tekrarları ayıklayabilsin diye her sonucun deterministik bir kimliği vardır (pipeline, topic, partition, offset aralığı, alan, kontrol).
-- **Yarım pencere saklanmaz.** Yeniden başlatmada ya da bir partition başka bir örneğe geçtiğinde commit edilmemiş offset'lerden yeniden oluşturulur. Bir örnek partition'ın elinden alındığını öğrendikten sonra o partition için hiçbir şey yayınlamaz ve commit etmez.
-- **Baseline açıkça tanımlıdır.** Sabit histogram aralıkları (sayısal) ya da en sık K kategori içeren sürümlü bir dosyadır. `profile` ile üretilir, yalnızca istek üzerine değiştirilir. Baseline olmadan PSI kontrolü tanımlamak konfigürasyon hatasıdır.
+- **Pencereler lane bazındadır**; lane, akışın sıralı bir parçasıdır, Kafka'da bir partition. Pencere, kayıt sayısı dolunca, ayarlandıysa kayıt zaman damgalarıyla ölçülen süre dolunca da daha erken kapanır. Yanlış bir zaman damgası pencereyi açık tutamasın diye kayıt sayısı zorunludur. Veri gelmezse boşta kalma süresi pencereyi kapatır; yalnızca bu durum yeniden okumada farklılık gösterebilir.
+- **Ham veri biriktirilmez.** Her kontrol, boyutunun sınırı baştan belli olan ve kayıt tutmayan bir toplayıcıyı günceller. Tek istisna pipeline dosyasında açıkça istenmelidir: kuralı bozan en çok `violations.max_records` kaydın konumu, `include_values` ile değeri de, sonuçları yayınlanana kadar tutulur.
+- **Yayınladıktan sonra commit.** Konum, onu kapsayan sonuçlar yayınlanmadan commit edilmez. Teslimat "en az bir kez"dir; tüketiciler tekrarları ayıklayabilsin diye her sonucun deterministik bir kimliği vardır (pipeline, akış, lane, konum aralığı, alan, kontrol).
+- **Yarım pencere saklanmaz.** Yeniden başlatmada ya da bir lane başka bir örneğe geçtiğinde son commit edilen konumdan yeniden oluşturulur. Bir örnek lane'in elinden alındığını öğrendikten sonra o lane için hiçbir şey yayınlamaz ve commit etmez.
+- **Baseline açıkça tanımlıdır.** Sabit histogram aralıkları (sayısal) ya da, [yapıldığında](https://github.com/cetingokhan/dqstream/issues/38), en sık K kategori içeren sürümlü bir dosyadır. `profile` ile ya da elle üretilir, yalnızca istek üzerine değiştirilir. Baseline olmadan PSI kontrolü tanımlamak konfigürasyon hatasıdır.
 - **Gürültüsüz alarm.** Bir kontrol, alarm vermeden önce art arda N pencerenin başarısız olmasını isteyebilir.
 - **Veri akışı hiçbir zaman kesilmez.** DQStream üretici ile tüketicinin arasında durmaz. Başarısız bir
   kontrol sonuç üretir ve işleme devam eder.
@@ -82,13 +81,13 @@ Yukarıda olmayan her şey v0.1 sonrasını bekler, örneğin:
 | Konu | Karar | Neden |
 |---|---|---|
 | Provider'lar | Her dış sistem, derlemeye dahil edilen bir provider crate'idir; çıkış ve bildirimler ayrı container da olabilir | Çekirdek değişmeden genişler, `unsafe` yok, çalışma zamanı maliyeti yok |
-| Çekirdek kütüphane | Pencere, toplayıcı ve kontrollerin broker ya da async bağımlılığı yok; broker'lar adaptördür | Kafka olmadan test edilir, Apache Iggy'den yeniden kullanılabilir |
+| Çekirdek kütüphane | Pencere, toplayıcı ve kontrollerin broker ya da async bağımlılığı yok; broker'lar adaptördür | Broker olmadan test edilir, her broker ile yeniden kullanılabilir |
 | Kontrol API'si | Her kaydı yargılayan `observe`, pencere için sonra `finish()` | Hiçbir kontrol tüm pencereyi bellekte tutmayı gerektirmez |
 | Kaynak API'si | Mesaj içeriği kopyalanmadan ödünç verilir | Mesaj başına kopya yok |
 | Apache Arrow | Ana işleme yolunda yok | Artımlı toplayıcılar Arrow gerektirmiyor |
 | Kurallar | Rust ile yazılmış hazır kontroller; biri kuralı ifade olarak alır (`rule`) | İfade kullanmayan bunun bedelini ödemez |
 | Referans pencereleri | Toplamları motor tutar; yeniden başlatmada veri tekrar okunarak kurulur | Bunlar için durum dosyası ya da veritabanı gerekmez |
-| Durum | `StateStore` trait'i, varsayılan olarak atomik dosya snapshot'ı | Daha hızlı derleme, daha kolay katkı; RocksDB sonradan opsiyonel özellik olabilir |
+| Durum | `StateStore` trait'i, varsayılan olarak atomik dosya snapshot'ı | Daha hızlı derleme, daha kolay katkı; trait'in arkasına sonradan başka bir depo eklenebilir |
 | librdkafka | Ön getirme (prefetch) sınırları açıkça ayarlanır | Varsayılanları bellek kullanımında baskın olur |
 
 ## 7. Bellek ve Performans Hedefleri
@@ -128,7 +127,7 @@ Tamamlandı. Çalışanlar [README](../README.md#what-works-today) dosyasında, 
 - [x] Yayınlanmış benchmark sonuçları
 - [x] Yazılı sürüm çıkarma süreci
 - [x] Sürüm süreci: isim kontrolü ([#42](https://github.com/cetingokhan/dqstream/issues/42))
-- [ ] SDK'yı yayınla ve özel derlemeyi belgele ([#43](https://github.com/cetingokhan/dqstream/issues/43))
+- [x] SDK'yı yayınla ve özel derlemeyi belgele ([#43](https://github.com/cetingokhan/dqstream/issues/43))
 - [ ] Builder imajı: provider listesi girer, onları içeren imaj çıkar ([#44](https://github.com/cetingokhan/dqstream/issues/44))
 - [x] Temel imajlar digest ile sabitlenir ve Dependabot PR'larıyla güncellenir ([#108](https://github.com/cetingokhan/dqstream/issues/108))
 - [x] Yayınlanmış container imajı ve binary'ler ([#39](https://github.com/cetingokhan/dqstream/issues/39))
@@ -139,7 +138,7 @@ Tamamlandı. Çalışanlar [README](../README.md#what-works-today) dosyasında, 
 ### v0.1 sonrası
 JSON dışındaki [mesaj formatları](design/message-formats.md): `format` ayarı ([#169](https://github.com/cetingokhan/dqstream/issues/169)), ardından düz ve ayraçlı metin ([#170](https://github.com/cetingokhan/dqstream/issues/170), [#171](https://github.com/cetingokhan/dqstream/issues/171)), Avro ([#172](https://github.com/cetingokhan/dqstream/issues/172)), schema registry ([#173](https://github.com/cetingokhan/dqstream/issues/173)) ve Protobuf ([#174](https://github.com/cetingokhan/dqstream/issues/174)). MessagePack, CBOR ve AWS Glue ihtiyaç doğunca ([#175](https://github.com/cetingokhan/dqstream/issues/175), [#176](https://github.com/cetingokhan/dqstream/issues/176))
 
-Apache Iggy ([#45](https://github.com/cetingokhan/dqstream/issues/45), [#46](https://github.com/cetingokhan/dqstream/issues/46), [#47](https://github.com/cetingokhan/dqstream/issues/47), [#48](https://github.com/cetingokhan/dqstream/issues/48)), webhook bildirimi ([#49](https://github.com/cetingokhan/dqstream/issues/49)) ve Prometheus ([#50](https://github.com/cetingokhan/dqstream/issues/50)) provider'ları, diğer kaynaklar, birden fazla kopya; farklı değer sayısı, sıra ve yüzdelik kontrolleri ([#87](https://github.com/cetingokhan/dqstream/issues/87), [#88](https://github.com/cetingokhan/dqstream/issues/88), [#89](https://github.com/cetingokhan/dqstream/issues/89)), ifadelerde referans penceresinin değerleri ([#95](https://github.com/cetingokhan/dqstream/issues/95)). Yüksek hacimli kurulumlar için mimari bir öneri olarak açık ([#90](https://github.com/cetingokhan/dqstream/issues/90)); Deequ ve Stream DaQ için benchmark adaptörleri de bu listede ([#75](https://github.com/cetingokhan/dqstream/issues/75)).
+Apache Iggy ([#45](https://github.com/cetingokhan/dqstream/issues/45), [#46](https://github.com/cetingokhan/dqstream/issues/46), [#47](https://github.com/cetingokhan/dqstream/issues/47), [#48](https://github.com/cetingokhan/dqstream/issues/48)), yeniden deneyen bildirim ([#49](https://github.com/cetingokhan/dqstream/issues/49)) ve Prometheus ([#50](https://github.com/cetingokhan/dqstream/issues/50)) provider'ları, diğer kaynaklar, birden fazla kopya; farklı değer sayısı, sıra ve yüzdelik kontrolleri ([#87](https://github.com/cetingokhan/dqstream/issues/87), [#88](https://github.com/cetingokhan/dqstream/issues/88), [#89](https://github.com/cetingokhan/dqstream/issues/89)), ifadelerde referans penceresinin değerleri ([#95](https://github.com/cetingokhan/dqstream/issues/95)). Yüksek hacimli kurulumlar ([#90](https://github.com/cetingokhan/dqstream/issues/90)) ile Deequ ve Stream DaQ için benchmark adaptörleri de bu listede ([#75](https://github.com/cetingokhan/dqstream/issues/75)).
 
 İleride ekleyeceğimiz kalite kuralları için planda tutulanlar: **kayan pencereler** ([#76](https://github.com/cetingokhan/dqstream/issues/76)), **akışlar
 arası join** ([#77](https://github.com/cetingokhan/dqstream/issues/77)) ve **çok düğümlü küme** ([#78](https://github.com/cetingokhan/dqstream/issues/78)) olarak çalışma. Her biri önce kendi tasarımını gerektirir:
@@ -154,7 +153,7 @@ join, anahtarları ya da kayıtları tutmak zorundadır; [davranış sözleşmes
 
 ## 10. v0.1 Başarı Kriterleri
 
-- Yeni bir kullanıcı kendi topic'inden ilk sonucu 10 dakika içinde alır.
+- Yeni bir kullanıcı kendi akışından ilk sonucu 10 dakika içinde alır.
 - Sürecin yeniden başlatılması hiçbir pencere sonucunu kaybettirmez ya da değiştirmez.
 - Bellek hedefleri sağlanır ve başkaları tarafından tekrarlanabilir.
 - Veri alma ve çıkış koduna dokunmadan yeni bir kontrol eklenebilir.

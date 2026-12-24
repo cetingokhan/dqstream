@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DQStream — data quality monitor for streaming data</title>
-<meta name="description" content="An open source, memory-efficient data quality monitor for Kafka and files. Windows per partition, checks that name the records that break a rule, and alerts after several failing windows.">
+<meta name="description" content="An open source, memory-efficient data quality and drift monitor for stream brokers and files. Windows per partition, checks that name the records that break a rule, and alerts after several failing windows.">
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta property="og:type" content="website">
@@ -46,7 +46,7 @@
 <section class="hero wrap">
   <p class="pill">Open source · Early development</p>
   <h1>See your data <span class="go">go</span> <span class="wrong">wrong</span> <em>while it streams.</em></h1>
-  <p class="lead">DQStream watches a Kafka topic or a file and tells you when its quality slips,
+  <p class="lead">DQStream watches the streams of your broker and tells you when their quality slips,
   window by window and partition by partition, without changing how the data flows. Written in
   Rust, and lean by design.</p>
   <p class="actions">
@@ -81,27 +81,31 @@
   stops.</p>
 
   <ol class="flow" aria-label="The route of a record">
-    <li><h3>Source</h3><p>A Kafka topic, or a file that is followed as it grows. Read through a
-    consumer group, so producers and other consumers stay as they are.</p></li>
+    <li><h3>Source</h3><p>A topic on a stream broker, or a file that is followed as it grows. It
+    is only read, so producers and other consumers stay as they are.</p></li>
     <li><h3>Lanes</h3><p>Every partition is its own ordered lane with its own window and its own
     counters.</p></li>
     <li><h3>Extract</h3><p>The field is read straight out of the JSON with a path such as
     <code>$.payload.amount</code>, without building a document tree.</p></li>
     <li><h3>Check</h3><p>Each check keeps a small summary of the window, never the records.</p></li>
-    <li><h3>Result</h3><p>One result per check, field and window goes to one or more outputs, Kafka
-    topics or files. Only then is the position committed.</p></li>
+    <li><h3>Result</h3><p>One result per check, field and window goes to one or more outputs: a
+    broker, files or HTTP. Only then is the position committed.</p></li>
   </ol>
 
   <div class="split">
     <figure class="code">
       <figcaption>Describe what good data looks like</figcaption>
 <pre><code><span class="c"># pipelines.yaml</span>
+version: 1
+connections:
+  main: { connection: "localhost:9092" }
 pipelines:
   - name: orders-quality
     source: { kind: kafka, connection_ref: main,
               topic: orders, group_id: dqstream-orders }
-    sink:   { kind: kafka, connection_ref: main,
-              topic: dqstream-orders-results }
+    sinks:
+      - { kind: kafka, connection_ref: main,
+          topic: dqstream-orders-results }
     processing:
       window_size: 1000
       window_duration: 5m
@@ -185,14 +189,14 @@ pipelines:
     <li><b>By the clock.</b> With <code>idle_timeout</code> the last window of a quiet stream is not
     left waiting for a record that may never come.</li>
     <li><b>Safe against bad clocks.</b> A record dated far in the future ends a duration window, but
-    <code>window_size</code> still bounds it. Rebalances drop the windows of partitions that are taken away.</li>
+    <code>window_size</code> still bounds it.</li>
   </ul>
 </section>
 
 <section class="wrap" id="checks">
   <h2>Checks that say which records</h2>
   <p class="intro">Each check keeps a summary of the window and nothing more, and a window can pass
-  while its results still count the records that broke the rule. Three of them:</p>
+  while its results still count the records that broke the rule. Three of the seven:</p>
 
   <div class="checks">
     <article class="check-card">
@@ -235,6 +239,9 @@ pipelines:
     regular expression or length bounds, <code>numeric_statistics</code> sets limits on the minimum,
     maximum, mean, sum and standard deviation of a window, and <code>psi_drift</code>
     <a href="docs/drift.html">compares the distribution of a number with a baseline</a>.</li>
+    <li><b>Several fields at once.</b> <code>rule</code> judges each record by a condition such as
+    <code>currency != "EUR" || amount &gt; 0</code>, and <code>unreadable_ratio</code> limits the share of
+    records that are not valid JSON.</li>
     <li><b>Records that break a rule.</b> Results count them, and list them by position when you set
     <code>violations.max_records</code>. Values are added only with <code>include_values</code>.</li>
     <li><b>Honest when it cannot decide.</b> A window that could not be judged is an <code>error</code>,
@@ -282,14 +289,13 @@ pipelines:
     <li class="commit"><b>Commit</b><span>positions move</span></li>
   </ol>
   <p class="note">A crash before the commit means the same records are read again and the results are
-  written again with the same <code>id</code>, so a consumer removes duplicates by it. The producer is
-  idempotent and waits for all in-sync replicas. Killing the process is part of the
+  written again with the same <code>id</code>, so a consumer removes duplicates by it. Killing the process is part of the
   test suite.</p>
 
   <ul class="cards three">
     <li><h3>Retries what can pass</h3><p>An unreadable source is retried, waiting half a second up to
-    30 seconds. While results cannot be published nothing is read or committed, and the consumer
-    stays in its group.</p></li>
+    30 seconds. While results cannot be published nothing is read or committed, and the source
+    stays connected.</p></li>
     <li><h3>Stops what cannot</h3><p>A refused login or a deleted topic stops that pipeline with a
     message that names it. The others go on, and the process exits non-zero when none is left.</p></li>
     <li><h3>Never stops for data</h3><p>A record that is not valid JSON is counted in
@@ -300,19 +306,21 @@ pipelines:
 <section class="wrap" id="operate">
   <h2>Made to be run</h2>
   <ul class="cards three">
-    <li><h3>Secure connections</h3><p>TLS and SASL (PLAIN, SCRAM) for Kafka. Passwords come from
+    <li><h3>Secure connections</h3><p>Encrypted and authenticated broker connections: TLS and SASL (PLAIN,
+    SCRAM) with Kafka. Passwords come from
     <code>${VARIABLES}</code> and are kept out of messages and logs. Declare brokers and security once
     as a named connection.</p></li>
     <li><h3>Checked before it runs</h3><p>Unknown settings are refused with an actionable message, and
-    <code>dqstream check</code> validates a file without reading a record or joining a group.</p></li>
+    <code>dqstream check</code> validates a file without reading a record.</p></li>
     <li><h3>Observable</h3><p><code>/livez</code> and <code>/readyz</code> report every pipeline as
     running, retrying or stopped.</p></li>
     <li><h3>Light</h3><p>Memory stays bounded and is <a href="docs/benchmarks.html">measured and
-    published</a>. Payloads are lent from the Kafka client rather than copied.</p></li>
-    <li><h3>Try it without Kafka</h3><p>A file source and output, newline delimited JSON, needs no
-    external system and can resume from a position file.</p></li>
+    published</a>. Payloads are borrowed from the broker client, not copied.</p></li>
+    <li><h3>Not tied to one broker</h3><p>The engine knows no external system. Each broker is a
+    <a href="docs/design/providers.html">provider</a>, a crate that is compiled in: Apache Kafka works
+    today, Apache Iggy is planned. To try it without a broker, read and write files.</p></li>
     <li><h3>Rebalance-aware</h3><p>When partitions move, the old reader drops its open window and the
-    next one starts from the committed offset. Nothing is lost.</p></li>
+    next one starts from the committed position. Nothing is lost.</p></li>
   </ul>
 </section>
 
@@ -397,26 +405,30 @@ pipelines:
     <div>
       <h3>Works</h3>
       <ul>
-        <li>Kafka source and result topic, several pipelines with one or more outputs each</li>
+        <li>Stream brokers as source and output, with Apache Kafka as the first</li>
+        <li>Several pipelines, with one or more outputs each</li>
         <li>File source and output</li>
         <li>Results and alerts over HTTP, to a program of your own</li>
-        <li><code>null_ratio</code>, <code>duplicate_ratio</code>, <code>text_pattern</code> and
-        <code>numeric_statistics</code></li>
-        <li><code>psi_drift</code> against a baseline file</li>
+        <li>Checks: <code>null_ratio</code>, <code>duplicate_ratio</code>, <code>text_pattern</code>,
+        <code>numeric_statistics</code>, <code>rule</code>, <code>unreadable_ratio</code>, and
+        <code>psi_drift</code> against a baseline file</li>
+        <li><code>dqstream profile</code>: a pipeline and a baseline proposed from a sample</li>
         <li>Count, duration and idle windows per partition</li>
         <li>Records that break a rule, by position</li>
         <li><code>alert_after</code>, kept across restarts</li>
         <li>At-least-once delivery, rebalances, TLS and SASL</li>
-        <li>Health probes, <code>dqstream check</code></li>
+        <li>Health probes, <code>dqstream check</code>, a memory budget</li>
+        <li>Container image, Helm chart, Linux and macOS archives, as release candidates</li>
       </ul>
     </div>
     <div>
       <h3>Not yet</h3>
       <ul>
         <li>Checks for types, ranges and volume, and drift of text categories</li>
-        <li>Making a baseline from past data</li>
-        <li>Sending alerts to people, and metrics</li>
-        <li>Kerberos and OAuth for Kafka</li>
+        <li>More brokers, Apache Iggy first</li>
+        <li>Formats other than JSON</li>
+        <li>Kerberos and OAuth logins for Kafka</li>
+        <li>Metrics, and ready-made alerts for services such as Slack</li>
       </ul>
       <p><a href="https://github.com/cetingokhan/dqstream#what-works-today">The full table</a> and the
       <a href="https://github.com/cetingokhan/dqstream/blob/main/docs/projectplan.en.md">plan</a>.</p>
@@ -440,6 +452,8 @@ pipelines:
   <p><a href="https://github.com/cetingokhan/dqstream/blob/main/LICENSE">Apache License 2.0</a>
   · <a href="https://github.com/cetingokhan/dqstream/blob/main/SECURITY.md">Security</a>
   · <a href="https://github.com/cetingokhan/dqstream/blob/main/CODE_OF_CONDUCT.md">Code of Conduct</a></p>
+  <p>Apache, Apache Kafka, Kafka, Apache Iggy and Iggy are trademarks of The Apache Software
+  Foundation. DQStream is an independent project, not affiliated with or endorsed by the foundation.</p>
 </footer>
 
 <script src="river.js"></script>

@@ -7,10 +7,9 @@
 
 A memory-efficient **data quality and drift monitor for data streams**, written in Rust.
 
-> **Status: early development.** Five checks work on JSON fields, per lane window:
-> `null_ratio`, `duplicate_ratio`, `text_pattern`, `numeric_statistics`, and `psi_drift`, which
-> compares a numeric field with a baseline. Records are read from
-> Kafka or from files, and results are written to Kafka, to files or over HTTP. The
+> **Status: early development.** DQStream reads JSON records from a stream broker or a file, runs
+> seven built-in checks over windows of them, and writes the results to a broker, to files or over
+> HTTP. Apache Kafka is the first broker it supports; others join as [providers](#providers). The
 > [plan](docs/projectplan.en.md) ([Türkçe](docs/projectplan.tr.md)) describes where it is going.
 >
 > This page describes the `main` branch. The newest release is a release candidate,
@@ -22,22 +21,22 @@ A memory-efficient **data quality and drift monitor for data streams**, written 
 ## Goal
 
 Attach to an existing stream without changing producers or consumers, and report when data
-drifts: null ratio, types, ranges, volume and distribution (PSI). Memory use is meant to be
-bounded, [measured and published](docs/benchmarks.md).
+drifts: missing values, duplicates, broken rules and shifted distributions today, types, ranges
+and volume [next](docs/projectplan.en.md#8-milestones). Memory use is bounded by the settings, and
+[measured and published](docs/benchmarks.md).
 
 DQStream is not tied to one broker. The core knows windows, positions and checks, and nothing
 about any external system. Every stream system is a **provider**: a crate that adds a source,
-an output or both, [compiled into the binary](docs/standards.md#extension-model). Kafka is the
-first one, and a provider like any other.
+an output or both, [compiled into the binary](docs/standards.md#extension-model).
 
 ## Providers
 
 | Provider | Offers | State |
 |---|---|---|
-| [`kafka`](providers/kafka/docs/index.md) | Source and output for Kafka topics | Works |
+| [`kafka`](providers/kafka/docs/index.md) | Source and output for Apache Kafka topics | Works |
 | [`standard`](providers/standard/docs/index.md) | The built-in checks, a file source and a file output (newline delimited JSON), an HTTP output and notifier | Works |
 | Apache Iggy | Source and output | Planned, after v0.1 |
-| Other stream systems, such as Redis Streams or Pub/Sub | Source and output | Open: one provider crate each |
+| Other stream brokers, such as Redis Streams or Google Cloud Pub/Sub | Source and output | Open to contributions: one provider crate each |
 
 A system can become a source when its stream splits into ordered parts that can be read again
 from a known position. DQStream calls these parts [lanes](docs/glossary.md): a partition in
@@ -49,21 +48,22 @@ and the [conformance tests](sdk/src/conformance.rs) every source and output must
 | Area | State |
 |---|---|
 | Several pipelines, each with its own source and one or more outputs | Works |
-| Kafka source and result topic | Works |
+| Stream brokers as source and output, through [providers](#providers) | Works with Kafka |
 | File source and output (newline delimited JSON), without any external system | Works |
 | [Results](providers/standard/docs/index.md#output-http) and [alerts](providers/standard/docs/index.md#notifier-http) over HTTP, to a program of your own | Works |
 | [`rule` check](providers/standard/docs/index.md#record-check-rule): conditions over several fields of a record, written as expressions | Works |
 | [`unreadable_ratio` check](providers/standard/docs/index.md#record-check-unreadable_ratio): records that are not valid JSON | Works |
 | [`dqstream profile`](docs/running.md#proposing-a-pipeline): samples a stream, proposes a pipeline file and writes a baseline | Works |
 | `json_root` field extraction, without building a document tree | Works |
-| `null_ratio` check over count, time and idle windows per partition | Works |
+| Count, time and idle [windows](#windows), one for each lane | Works |
+| [`null_ratio` check](providers/standard/docs/index.md#check-null_ratio): the share of missing and null values | Works |
 | [`duplicate_ratio` check](providers/standard/docs/index.md#check-duplicate_ratio): repeated values within one window, in bounded memory | Works |
 | [`text_pattern` check](providers/standard/docs/index.md#check-text_pattern): text that breaks a regular expression or length bounds | Works |
 | [`numeric_statistics` check](providers/standard/docs/index.md#check-numeric_statistics): limits on the minimum, maximum, mean, sum and standard deviation of a window | Works |
 | [`psi_drift` check](providers/standard/docs/index.md#check-psi_drift): drift of a numeric distribution from a [baseline file](docs/contracts.md#baseline-file), as PSI | Works |
-| Offsets committed only after results are published (at-least-once), tested by killing the process | Works |
-| [Rebalances](providers/kafka/docs/index.md#when-partitions-move): partitions that are taken away are dropped, and their next reader starts from the committed offset | Works, with the `range` and `roundrobin` assignments |
-| [TLS and SASL](providers/kafka/docs/index.md#tls-and-sasl) (PLAIN, SCRAM) for Kafka | Works; no Kerberos or OAuth |
+| Positions committed only after results are published (at-least-once), tested by killing the process | Works |
+| Lanes that move to another instance: their next reader starts from the committed position | Works; with Kafka, for the [`range` and `roundrobin` assignments](providers/kafka/docs/index.md#when-partitions-move) |
+| Encrypted and authenticated broker connections | Works with Kafka: [TLS and SASL](providers/kafka/docs/index.md#tls-and-sasl) (PLAIN, SCRAM); no Kerberos or OAuth yet |
 | [Records that break a rule](docs/running.md#records-that-break-a-rule): counted in the results, and listed by position, with values if asked for | Works |
 | [Health probes](docs/running.md#health), and `dqstream check` for a configuration | Works |
 | [Alerts only after N failing windows in a row](docs/running.md#alerts-after-several-failing-windows), counted across restarts | Works |
@@ -71,14 +71,14 @@ and the [conformance tests](sdk/src/conformance.rs) every source and output must
 | [Named connections](docs/running.md#named-connections), and [secrets from environment variables](docs/running.md#secrets-and-variables) | Works |
 | [A memory budget](docs/running.md#memory-budget): refuse to start if the pipelines can need more, by estimate | Works; it limits nothing while running |
 | [Your own sources, checks, outputs and notifiers](docs/building.md), compiled into your own build | Works, interfaces may change |
-| [Container image and Linux archives](docs/running.md#installing) | Release candidate |
+| [Container image, and archives for Linux and macOS](docs/running.md#installing) | Release candidate |
 | [Helm chart](deploy/helm/dqstream/README.md) for Kubernetes | Release candidate |
 | YAML configuration, refused with a message when it cannot work | Works |
-| Other checks, categorical baselines, sending alerts to people, metrics | Not implemented |
+| Checks for types, ranges, volume and freshness; baselines for text categories; metrics; ready-made alerts for services such as Slack | [Planned](docs/projectplan.en.md#8-milestones) |
 
 ## Getting started
 
-**On a topic of your own, in ten minutes:** the [quickstart](docs/quickstart.md).
+**On a stream of your own, in ten minutes:** the [quickstart](docs/quickstart.md), with Kafka.
 
 To run a release, without building anything, see [installing](docs/running.md#installing): a
 container image, or an archive with a systemd unit for a Linux server. To try `main`, build it
@@ -86,11 +86,14 @@ from the sources as below.
 
 ### Prerequisites
 
-- Stable Rust (`rustup`)
+- Rust through [`rustup`](https://rustup.rs), which installs the version of
+  [rust-toolchain.toml](rust-toolchain.toml) by itself
 - CMake, a C and C++ compiler, Perl and Make, which build `librdkafka` and OpenSSL from source
 - Docker with Docker Compose
 
-### Run the Kafka example
+### Run the example
+
+It uses Kafka, in containers:
 
 ```bash
 docker compose up -d
@@ -135,7 +138,7 @@ pipelines:
         connection: "localhost:9092"
         topic: "dqstream-orders-results"
     processing:
-      window_size: 1000        # records per partition
+      window_size: 1000        # records per lane; in Kafka, a partition
     targets:
       - field: "amount"
         extract:
@@ -155,8 +158,8 @@ only when the file asks for it.
 ### Windows
 
 Every [lane](docs/glossary.md) has its own window. A lane is a part of the stream that is read in
-order: a partition in Kafka, the whole file for the file source. `processing` says when it closes; `window_size` must be
-set, and the other keys close a window earlier.
+order: a partition in Kafka, the whole file for the file source. `processing` says when a window
+closes; `window_size` must be set, and the other keys close it earlier.
 
 | Key | The window closes |
 |---|---|
@@ -175,8 +178,8 @@ set, and the other keys close a window earlier.
   `window_duration` cannot be set without it.
 - `idle_timeout` goes by the clock and is looked at every few seconds. Choose it well above the
   usual gaps: reading the same records again can then give other idle windows.
-- In Kafka, a partition that moves to another instance loses its unfinished window there, and gets
-  a new one from the last committed offset; see
+- A lane that moves to another instance leaves its unfinished window behind, and gets a new one from
+  the last committed position. For Kafka, see
   [when partitions move](providers/kafka/docs/index.md#when-partitions-move).
 
 ### When something fails
@@ -184,7 +187,7 @@ set, and the other keys close a window earlier.
 | Failure | What happens |
 |---|---|
 | The source cannot be read | Tried again, waiting from half a second up to 30 seconds |
-| Results cannot be published | Nothing more is read or committed until they are; a Kafka consumer stays in its group |
+| Results cannot be published | Nothing more is read or committed until they are; the source stays connected |
 | An error that trying again cannot fix, such as a refused login | That pipeline stops; the others go on |
 | No pipeline is left | The process exits with a non-zero code |
 | A record that is not valid JSON, or has no payload | Counted in `records.malformed`, never fatal |
@@ -195,7 +198,7 @@ last published window, so a result can be written twice, with the same `id`.
 ### Files, without a broker
 
 The standard provider reads newline delimited JSON and appends results to a file. Sources and
-outputs of different providers can be mixed, such as a Kafka source with a file output:
+outputs of different providers can be mixed, such as a broker as source with a file output:
 
 ```yaml
     source:
@@ -272,3 +275,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), the [development guide](docs/development
 ## License
 
 [Apache License 2.0](LICENSE).
+
+Apache, Apache Kafka, Kafka, Apache Iggy and Iggy are trademarks of
+[The Apache Software Foundation](https://www.apache.org/). DQStream is an independent project and is
+not affiliated with or endorsed by the foundation.

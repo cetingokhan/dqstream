@@ -109,8 +109,8 @@ directory is loaded at start.
 ### How the pipeline file is read
 
 It is YAML 1.2, read with [oneyaml](https://crates.io/crates/oneyaml). `yes`, `no`, `on` and
-`off` are text, `<<` is an ordinary key, and a key written twice in one map is refused. Where
-this differs from what may be expected, or from the builds before oneyaml:
+`off` are text, `<<` is an ordinary key, and a key written twice in one map is refused. What
+may differ from what you expect:
 
 - A number with a leading zero, such as `010`, is the number 10, not text. A setting that expects
   text, such as `group_id` or a password, then refuses it: write `"010"`. The keys of the
@@ -303,8 +303,9 @@ targets:
 | `alert_after` | a check | Failing windows in a row, at least 1, from which its results are alerts |
 | `state_file` | a pipeline | Where the count is kept across restarts. Needed if a check has `alert_after`, and not used otherwise. No other pipeline, sink or position file may write it |
 
-Every window still gives a result. DQStream sends nothing anywhere else: whoever reads the results
-acts on [`alert.firing`](contracts.md#alerts).
+Every window still gives a result. Whoever reads the results acts on
+[`alert.firing`](contracts.md#alerts), or a [notifier](#several-sinks-and-notifiers) is given the
+results that alert.
 
 - Every [partition](glossary.md) counts on its own, as it has its own windows.
 - A passed window starts over. A window the check could not decide (`error`) changes nothing:
@@ -380,7 +381,7 @@ notifiers:
   every kind of sink. When nothing is left, the sink is not called: a window with only passing
   results is not written, and its position is committed as usual. The results keep their `id`.
 - A sink that takes only failures stays silent while everything passes; it does not say that all
-  is well. Watch the health endpoint or the monitoring page instead.
+  is well. Watch the [health endpoint](#health) for that.
 - It looks at `status`, not at `alert.firing`: with `alert_after`, a failed window that does not
   alert yet still reaches it. A notifier is still given only what fires.
 - An optional sink and a notifier are never waited for. Each has a queue of 8 batches of
