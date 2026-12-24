@@ -2,8 +2,8 @@
 
 A memory-efficient data quality and drift monitor for streaming data, written in Rust.
 
-DQStream is in early development. [What works today](../README.md#what-works-today) says what
-you can rely on, and the [project plan](projectplan.en.md) where it is going.
+DQStream is in early development. [What works today](../README.md#what-works-today) lists
+what you can use now, and the [project plan](projectplan.en.md) what comes next.
 
 ## Start here
 

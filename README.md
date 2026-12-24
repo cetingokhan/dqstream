@@ -10,7 +10,7 @@ A memory-efficient **data quality and drift monitor for data streams**, written 
 > **Status: early development.** DQStream reads JSON records from a stream broker or a file, runs
 > seven built-in checks over windows of them, and writes the results to a broker, to files or over
 > HTTP. Apache Kafka is the first broker it supports; others join as [providers](#providers). The
-> [plan](docs/projectplan.en.md) ([Türkçe](docs/projectplan.tr.md)) describes where it is going.
+> [plan](docs/projectplan.en.md) ([Türkçe](docs/projectplan.tr.md)) lists what comes next.
 >
 > This page describes the `main` branch. The newest release is a release candidate,
 > [`0.1.0-rc.2`](CHANGELOG.md).

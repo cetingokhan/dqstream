@@ -3,7 +3,7 @@
 The `dqstream` binary holds the official providers. To use a check, source, output or notifier of
 your own, build a binary that holds it too: DQStream never loads code at run time
 ([why](standards.md#extension-model)). It is a small Rust project that you keep in your own
-repository, not a fork.
+repository; you do not need to fork DQStream.
 
 The complete example is [`examples/custom-build`](../examples/custom-build): a provider with one
 check, `multiple_of`, its tests, and the binary. CI builds and tests it.

@@ -1,6 +1,6 @@
 # Contributing to DQStream
 
-Thank you for helping. The direction of the project is in the [plan](docs/projectplan.en.md).
+Thank you for helping. The [plan](docs/projectplan.en.md) says what is done and what comes next.
 
 ## Your first contribution
 
