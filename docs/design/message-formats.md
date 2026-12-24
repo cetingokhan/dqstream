@@ -1,87 +1,78 @@
 # Message formats
 
-Status: **proposal**, 2026-12-22. Of the [roadmap](#roadmap), step 2 is built; no format but JSON
-is. DQStream reads JSON only, also with a schema id in front; every other payload is counted in
+Status: **proposal**, 2026-12-22. Of the [roadmap](#roadmap), step 2 is built, and the check of
+step 1. DQStream reads JSON only, also with a schema id in front; every other payload is counted in
 `records.malformed`.
 
-This page says how other stream processors handle message formats, what we measured, and in which
-order DQStream should add them without giving up its [memory rules](providers.md#memory-rules).
+This page says how other stream processors handle message formats, what a prototype measured, and in
+which order DQStream should add them without giving up its [memory rules](providers.md#memory-rules).
 
 ## In short
 
 - **Order:** plain text, then Avro with a schema registry, then Protobuf. JSON is done.
 - **Approach:** compile the schema and the configured fields into a plan, once per schema, and walk
-  the payload with it. Never build a document tree. No project we read does this for all formats.
+  the payload with it. Never build a document tree.
 - **First step:** the interfaces, which are built. They change what the SDK promises, so they came
-  before the SDK is published ([#43](https://github.com/cetingokhan/dqstream/issues/43)).
+  before the SDK was published ([#43](https://github.com/cetingokhan/dqstream/issues/43)).
 - **Main risk:** not decoding speed but the registry: it brings network calls, failures and
   untrusted schema ids onto the record path.
 
 ## Which formats matter
 
-We found no survey that measures which formats Kafka topics use; articles that give percentages
-name no source. As a stand-in, this is how many Java files on GitHub mention each Kafka
+There is no known survey of the formats that streams use. As an estimate, this is how many Java files on GitHub mention each Kafka
 deserializer (code search, 2026-12-22):
 
 | Deserializer | Files | Stands for |
 |---|---|---|
-| `StringDeserializer` | 60,416 | Text, and JSON read as text. Inflated: most record keys use it too |
+| `StringDeserializer` | 60,416 | Text, and JSON read as text. Most record keys use it too, which raises the number |
 | `JsonDeserializer` | 20,160 | JSON |
 | `ByteArrayDeserializer` | 10,384 | Anything, decoded by the application |
 | `KafkaAvroDeserializer` | 3,052 | Avro with a schema registry |
 | `KafkaProtobufDeserializer` | 467 | Protobuf with a schema registry |
 | `KafkaJsonSchemaDeserializer` | 279 | JSON with a schema registry |
 
-This counts public code, not traffic. Companies' private code, where Avro and Protobuf are at home,
-is not in it. The order is usable; the ratios are not.
+This counts public code, not traffic. Private code, where Avro and Protobuf are
+common, is not in it. It suggests an order, not a ratio.
 
-## What others do
+## Related projects
 
-Read at the commits linked. "Tree" means that every field of every record is decoded into an owned
-value before one is looked at.
+How some stream processors read Avro with a schema, at the commits linked:
 
-| Project | Avro | Protobuf | Schema cache | A record that cannot be read |
-|---|---|---|---|---|
-| [Vector](https://github.com/vectordotdev/vector/blob/d20d2df3600b838173e647a41ccaf90828bf0d5a/lib/codecs/src/decoding/format/avro.rs) (Rust) | Tree; one fixed schema, the id is cut off and ignored | Tree, descriptor file | None | Error for that record |
-| [Arroyo](https://github.com/ArroyoSystems/arroyo/blob/fbf15e9d698b5267b652d37257bc24e8361a7a9c/crates/arroyo-formats/src/avro/de.rs) (Rust) | Tree, then converted to JSON | Tree, then converted to JSON | By id, no limit | Setting: fail or drop |
-| [RisingWave](https://github.com/risingwavelabs/risingwave/blob/d2c4cc525371ee41386e1e00c48706fa603b9c7f/src/connector/src/parser/avro/parser.rs) (Rust) | Tree; the writer's schema by id, resolved to the reader's | Tree; one descriptor for all ids | By id, no limit | Skipped, counted, logged at a limited rate |
-| [Materialize](https://github.com/MaterializeInc/materialize/blob/2e7259a3103adc0d2545310ba5575971cbca3a30/src/interchange/src/avro/decode.rs) (Rust) | Own fork of the Avro library; visitor that writes straight into a row | Tree; one descriptor, only the first message of a file | By id | Kept apart from passing errors |
-| [Redpanda Connect](https://github.com/redpanda-data/connect/blob/1544a83dc26e6b3cf9ed987a02545cc06819a8a3/internal/impl/confluent/processor_schema_registry_decode.go) (Go) | Whole record | Whole record, with a [parser compiled at run time](https://github.com/redpanda-data/connect/blob/1544a83dc26e6b3cf9ed987a02545cc06819a8a3/internal/impl/protobuf/common/decode_hyperpb.go) | By id, dropped after 10 minutes unused | Error for that record |
-| [Timeplus Proton](https://github.com/timeplus-io/proton/blob/46d24e8ec61fadbf04914870ceacbb058b3a7cfb/src/Processors/Formats/Impl/AvroRowInputFormat.cpp) (C++) | **Compiled per schema: a read or a skip function for each field** | Not read | By id, no limit | Skips to the next message |
-| [Flink](https://github.com/apache/flink/blob/b8fbc86c602802e92a791d2302bd96f6cbf7c5ae/flink-formats/flink-avro-confluent-registry/src/main/java/org/apache/flink/formats/avro/registry/confluent/ConfluentSchemaRegistryCoder.java) (Java) | Writer's schema by id | Not read | In the registry client | The same exception type for bad bytes and for a registry that fails |
+| Project | Approach |
+|---|---|
+| [Vector](https://github.com/vectordotdev/vector/blob/d20d2df3600b838173e647a41ccaf90828bf0d5a/lib/codecs/src/decoding/format/avro.rs), [Arroyo](https://github.com/ArroyoSystems/arroyo/blob/fbf15e9d698b5267b652d37257bc24e8361a7a9c/crates/arroyo-formats/src/avro/de.rs), [RisingWave](https://github.com/risingwavelabs/risingwave/blob/d2c4cc525371ee41386e1e00c48706fa603b9c7f/src/connector/src/parser/avro/parser.rs) | Decode every field of a record into an owned value, which suits systems that need the whole row |
+| [Materialize](https://github.com/MaterializeInc/materialize/blob/2e7259a3103adc0d2545310ba5575971cbca3a30/src/interchange/src/avro/decode.rs) | A visitor that writes straight into a row |
+| [Timeplus Proton](https://github.com/timeplus-io/proton/blob/46d24e8ec61fadbf04914870ceacbb058b3a7cfb/src/Processors/Formats/Impl/AvroRowInputFormat.cpp) | Compiled per schema: a read or a skip function for each field |
+| [Apache Flink](https://github.com/apache/flink/blob/b8fbc86c602802e92a791d2302bd96f6cbf7c5ae/flink-formats/flink-avro-confluent-registry/src/main/java/org/apache/flink/formats/avro/registry/confluent/ConfluentSchemaRegistryCoder.java), [Redpanda Connect](https://github.com/redpanda-data/connect/blob/1544a83dc26e6b3cf9ed987a02545cc06819a8a3/internal/impl/confluent/processor_schema_registry_decode.go) | The writer's schema is fetched from a registry by its id |
 
-### What we take
+What this design takes from them:
 
-- **Proton: a plan per schema.** Unwanted fields are skipped, not decoded. This fits us better than
-  it fits them, because we read a few fields and never the row.
-- **Materialize: two kinds of error.** Its decoder returns "this record is bad" and "try again
-  later" separately. We need the same split: the first is `malformed`, the second pauses.
-- **Redpanda Connect: one request per missing schema**, with a time limit, and a check that the
-  number of message indexes fits the payload before memory is reserved for them.
-- **RisingWave: the registry is a choice of its own**, apart from the format. It supports several
-  registries, each with its own framing.
+- **A plan per schema**, as in Proton. Unwanted fields are skipped, not decoded, which fits a tool
+  that reads a few fields and never the row.
+- **Two kinds of error**, as in Materialize: "this record is bad" and "try again later". The first is
+  `malformed`, the second pauses.
+- **One request per missing schema**, with a time limit, and a check that the number of message
+  indexes fits the payload before memory is reserved for them, as in Redpanda Connect.
+- **The registry is a choice of its own**, apart from the format, as in RisingWave.
 
-### What we avoid
+And what it asks of the decoders:
 
-- **Ignoring the schema id in Avro** (Vector). Avro bytes have no field names or types, so the wrong
-  schema gives wrong values without an error. Reading the schema from a registry is among
-  Vector's most wanted Avro requests
-  ([vector#19546](https://github.com/vectordotdev/vector/issues/19546)).
-- **Caches without a limit.** The id comes from the payload, so whoever writes to the topic decides
-  how many entries there are.
-- **Trusting the length.** Arroyo's Avro function reads bytes 0 to 4 without checking that they
-  exist. Our lints do not catch this either; fuzzing does.
-- **Converting to JSON first**, as Arroyo does: it pays for two trees.
+- **Use the schema id.** Avro bytes have no field names or types, so the wrong schema gives wrong
+  values without an error.
+- **Limit the cache.** The id comes from the payload, so whoever writes to the topic decides how many
+  entries there are.
+- **Check every length** before reading; fuzzing covers it.
+- **Do not go through JSON**, which would build a second tree.
 
-## What we measured
+## Measurements
 
-A throwaway prototype, 2026-12-22: Apple M2 Pro, one thread, system allocator, records in memory.
+A prototype, 2026-12-22: Apple M2 Pro, one thread, system allocator, records in memory.
 One order of 15 fields with a nested record and a list of 8 items, the same content in each format;
 5 fields are read, 2 of them nested. Median of 7 runs of 100,000 records.
 
 | Path | Size | ns per record | Allocations |
 |---|---|---|---|
-| JSON, our `Extractor` | 1091 B | 981 | 1 |
+| JSON, `Extractor` of DQStream | 1091 B | 981 | 1 |
 | JSON, `serde_json::Value` | 1091 B | 3835 | 76 |
 | **Avro, plan** (prototype) | 688 B | **407** | **0** |
 | Avro, `apache-avro` 0.23 | 688 B | 2645 | 74 |
@@ -89,7 +80,7 @@ One order of 15 fields with a nested record and a list of 8 items, the same cont
 | Protobuf, `prost-reflect` 0.16 | 740 B | 2928 | 34 |
 
 - The plan is about 6 times faster than the library for Avro and 17 times for Protobuf, and
-  allocates nothing. With the libraries, both formats would be slower than our JSON.
+  allocates nothing. With the libraries, both formats would be slower than JSON is today.
 - Protobuf is ahead partly because it says how long each nested message is, so the 8 items are
   skipped at once, and because the prototype checks UTF-8 only in the fields it reads. The Avro
   prototype walks every item and checks all text.
@@ -112,9 +103,9 @@ documentation has to say so.
 | [`prost-reflect`](https://crates.io/crates/prost-reflect) 0.16 | MIT or Apache-2.0 | **Read descriptors with it, not records.** Also the reference in tests |
 | [`regex`](https://crates.io/crates/regex) 1 | MIT or Apache-2.0 | Yes: time grows linearly with the input, whatever the pattern |
 | [`csv-core`](https://crates.io/crates/csv-core) 0.1 | Unlicense or MIT | Candidate for delimited text: works without allocating |
-| [`schema_registry_converter`](https://crates.io/crates/schema_registry_converter) 6.1 | MIT or Apache-2.0 | To be compared with a small client of our own |
+| [`schema_registry_converter`](https://crates.io/crates/schema_registry_converter) 6.1 | MIT or Apache-2.0 | To be compared with a small client written for DQStream |
 
-[`buffa`](https://crates.io/crates/buffa) 0.9, a newer Protobuf library, was not examined. Look at it
+[`buffa`](https://crates.io/crates/buffa) 0.9, a newer Protobuf library, is to be examined
 before the Protobuf step.
 
 ## Design
@@ -142,7 +133,7 @@ is a contract, so this needs [an issue first](../standards.md#behavior).
 - A decoder has the shape of today's `Extractor`: built from the paths, `extract(payload)`, then
   `value(index)`. Text is borrowed from the payload.
 - Formats start as a closed set inside the engine. They become an SDK extension point only when
-  someone needs one we do not ship; that is easier to add than to take back.
+  someone needs one that DQStream does not ship; that is easier to add than to take back.
 - Avro needs no reader's schema. Paths are looked up in each writer's schema, so a field that an
   older producer did not have is `Missing`. That is what a quality check should see, not a default
   filled in on the way.
@@ -165,7 +156,7 @@ the record. Fetching the schema is not.
 | What happens | Behavior |
 |---|---|
 | Registry down, slow or refusing for now | Pause and retry with backoff, commit nothing. **Never** count as malformed |
-| Registry refuses our credentials | Permanent error: stop the pipeline |
+| Registry refuses the credentials | Permanent error: stop the pipeline |
 | The id does not exist | Malformed. Remember the id for a short time, so that broken records do not become a flood of requests |
 | Schema cannot be parsed, or is too large or too deep | Malformed, logged once for each id |
 | A configured field is not in the schema | `Missing`, logged once for each schema |
@@ -183,8 +174,8 @@ first a header, then the start of the payload.
 | Payload | `0x00`, 4-byte id; for Protobuf, then the message indexes |
 | Header `__value_schema_id` | `0x01`, 16-byte GUID; for Protobuf, then the message indexes |
 
-`Record::headers` lends the headers, and Kafka parses them only when one is asked for. None of the
-decoders in the table above that we read looks at the header.
+`Record::headers` lends the headers, and the Kafka provider parses them only when one is
+asked for.
 
 JSON written with Confluent's JSON Schema serializer has the same 5 bytes in front. The extractor
 skips them, which needs no registry: JSON never starts with a zero byte.
@@ -202,7 +193,7 @@ skips them, which needs no registry: JSON never starts with a zero byte.
 | Record without a payload (a Kafka tombstone) | Malformed | Counted apart. On a compacted topic it is a deletion, not an error |
 
 `Value` is `non_exhaustive`, so a new variant compiles everywhere, but a check that knows only
-`Number` quietly ignores whole numbers. This is why it came before the SDK is published. Checks
+`Number` quietly ignores whole numbers. This is why it came before the SDK was published. Checks
 that need an amount use `Value::as_f64`, which takes both.
 
 ## Roadmap
@@ -211,7 +202,7 @@ Each step can be released alone and has a gate. A step that misses its gate is n
 
 | Step | Content | Milestone proposed |
 |---|---|---|
-| **1. See the problem** | Share of unreadable records ([#84](https://github.com/cetingokhan/dqstream/issues/84)); tombstones counted apart | M3 |
+| **1. See the problem** | Share of unreadable records ([#84](https://github.com/cetingokhan/dqstream/issues/84)), built; tombstones counted apart, open | M3 |
 | **2. Interfaces** (built) | Stop signal in `RecordHandler`, headers and an optional payload in `Record`, exact integers in `Value`. Skip the 5 bytes of framed JSON | Before [#43](https://github.com/cetingokhan/dqstream/issues/43), in M4 |
 | **3. Text** ([#169](https://github.com/cetingokhan/dqstream/issues/169), [#170](https://github.com/cetingokhan/dqstream/issues/170), [#171](https://github.com/cetingokhan/dqstream/issues/171)) | The `format` setting and the decoder seam in the engine, which no other format needs before; `text`: the whole payload as one value; `regex` with named groups; then delimited text | First after v0.1 |
 | **4. Avro from a file** ([#172](https://github.com/cetingokhan/dqstream/issues/172)) | Plan and walker with one schema from a file; no network | After v0.1 |
@@ -235,6 +226,6 @@ added. A production Avro topic normally needs both.
 
 ## Open questions
 
-1. Are Protobuf text fields that nobody reads checked for UTF-8? JSON has the same question, see
-   the entry on malformed records in [decisions](../decisions.md).
+1. Are Protobuf text fields that no target reads checked for UTF-8? For JSON they are not, see
+   [decisions](../decisions.md#malformed-records-configured-fields-unreadable-vs-the-whole-record-invalid).
 2. Which registries besides Confluent's do users have? Many others offer the same interface.

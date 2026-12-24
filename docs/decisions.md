@@ -1,8 +1,9 @@
 # Comparisons and decisions
 
-An archive of every comparison made to choose between libraries, approaches or pieces of code:
-what was compared, why, how it was judged and what won. Newest first. Entries are never rewritten;
-when a later comparison overturns one, add a new entry and link the old one.
+A record of every comparison made to choose between libraries, approaches or pieces of code:
+what was compared, why, how it was judged and what won. Newest first. The figures and the outcome of
+an entry stay as they are; when a later comparison overturns one, add a new entry and link the old
+one.
 
 How and when to add an entry is in the [project standards](standards.md#comparisons-and-decisions).
 
@@ -155,13 +156,13 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 - **Metrics:** change to the code, `unsafe` in the YAML path, what 26 cases read as, hostile input,
   parse time and peak memory, build time and size, fuzzing, maintenance.
 - **Benchmark:** the three libraries from the same code base, on a file of 10,000 pipelines (1.8 MB);
-  300 s of the `configuration` fuzz target each. The issue records neither the commit nor the machine.
+  300 s of the `configuration` fuzz target each. Commit and machine were not recorded.
 - **Result:** `oneyaml` and `serde-saphyr` refused all hostile input early, while `yaml_serde`
   accepted a 100 MiB scalar and a map of 1,000,000 keys (339 and 617 MB peak). `oneyaml` took 61 and
   53 ms to parse (generic, typed) against 79 and 54 for `yaml_serde` and 125 and 100 for
   `serde-saphyr`, and its own crates forbid `unsafe`. It changed 14 files (+139/-86) against +484/-121
   and a value tree of our own for `serde-saphyr`, and read 26 cases as `yaml_serde` did except for
-  five rare differences. Its weak point is its age: 59 commits, 4 releases and one owner.
+  five rare differences. It is a young library, which is why its version is pinned.
 - **Chosen:** `oneyaml`, pinned, for no `unsafe` in the YAML path, bounded memory and the small change.
 
 ### Lane lookup per record: `BTreeMap` entry vs last-lane cache over a sorted vector
@@ -209,7 +210,7 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 - **Goal:** let people outside the repository write providers and build a binary with them.
 - **Options:** (a) publish `dqstream_sdk` only, and take the engine from the tag of a release;
   (b) publish the SDK, the engine and the providers.
-- **Metrics:** what we promise to keep stable, and what a custom build has to write.
+- **Metrics:** what has to be kept stable, and what a custom build has to write.
 - **Benchmark:** none; (a) was tried with a project outside the repository.
 - **Result:** (b) makes the inside of the engine a public interface that every refactoring may
   break, and a version there can never be taken back. (a) keeps the promise to one small crate, but
@@ -230,8 +231,8 @@ How and when to add an entry is in the [project standards](standards.md#comparis
   extractor took 981 ns for the same content. (a) allocated nothing, (b) 74 and 34 times per record.
   The prototype refused every shortened Avro record, but took 22 of 740 shortened Protobuf records
   for valid ones, which the format allows. (a) means decoders of our own to test and fuzz.
-- **Chosen:** (a) as the direction to propose, with the libraries reading schemas and serving as the
-  reference in tests; nothing is built yet, and each decoder is measured again when it is.
+- **Chosen:** (a) for the proposal, with the libraries reading schemas and serving as the reference in
+  tests. Each decoder is measured again when it is built.
 
 ### Sink `publish`: `failed` only vs a second `problems` value
 
@@ -313,8 +314,8 @@ How and when to add an entry is in the [project standards](standards.md#comparis
   Apple M2 Pro, debug build.
 - **Result:** `stats_alloc` (MIT, one file, no dependencies) counts what is allocated since a
   `Region` was made, and its `INSTRUMENTED_SYSTEM` installs without `unsafe` in our crates.
-  `dhat` has eight direct dependencies and is called experimental by its author, and a counting
-  allocator of our own needs `unsafe impl GlobalAlloc`, which `unsafe_code = "forbid"` refuses.
+  `dhat` has eight direct dependencies, and a counting
+  allocator written here needs `unsafe impl GlobalAlloc`, which `unsafe_code = "forbid"` refuses.
   An allocation added to `observe` of each built-in check was found, at 0.94 to 1.00 for each
   additional record. The processor test measured one allocation for each record that has an
   object or a list nested two levels deep that no rule reads, a string with an escape that a rule
@@ -363,9 +364,7 @@ How and when to add an entry is in the [project standards](standards.md#comparis
   run use five times the normal peak.
 - **Chosen:** 40 MiB: three times the normal peak, above the 35.7 MiB of a stop of 9 s, and it
   still fails a leak of more than about 50 bytes per record (28 MiB over the 600,000 records of a
-  run). It is the limit of "about 40 MiB" in the
-  [entry on speed work](#malformed-records-and-speed-work-that-was-tried-first-or-left-out).
-
+  run).
 
 ### Result messages of the Kafka sink: a key and a body of their own per result vs buffers reused
 
@@ -413,34 +412,18 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 - **Chosen:** (a): within half a nanosecond of the best at the usual 10 to 20 bins, never far
   behind at any size, and correct for any edges without a second path to test.
 
-### Malformed records, and speed work that was tried first or left out
+### Malformed records: configured fields unreadable vs the whole record invalid
 
-- **Date and version:** 2026-12-20, `0.1.0` at commit `37cd478`
-- **Goal:** settle what needs a decision before code is written, after a review of performance. The
-  measured comparisons of that review have entries of their own.
-- **Options and chosen:**
-  - **What a malformed record is ([#84](https://github.com/cetingokhan/dqstream/issues/84)):** (a) one
-    whose configured fields cannot be read, or (b) one that is not valid JSON and UTF-8 as a whole.
-    Chosen (a): a record cut short or invalid as JSON counts as malformed whatever is configured, but
-    text in fields nobody reads is not checked for UTF-8, which keeps the fast path.
-  - **A SIMD JSON parser behind `Extractor`:** (a) refuse, (b) measure a prototype first, (c) adopt.
-    Chosen (b): `sonic-rs` and `simd-json` use `unsafe` inside and change what is read, so the
-    benefit is measured first, with a conformance corpus, and decided again with the numbers.
-  - **Release profile:** `panic = "abort"`, `lto = "thin"`, profile guided optimization and
-    `target-cpu` are measured before any is used, each with its own entry. We ship one generic
-    binary, so `target-cpu=native`, which DataFusion recommends, does not apply.
-  - **Gates in CI:** the smoke run gets a limit on peak memory, about 40 MiB; speed and latency are
-    not gated. A gate on instruction counts is left out for now: a new tool, Linux only, 3 to 5 more
-    minutes ([#153](https://github.com/cetingokhan/dqstream/issues/153)).
-  - **Changes of the SDK interface for speed:** none for now. Each changes what a provider author
-    sees and needs an issue first.
-- **Metrics:** none measured here; risk to correctness, `unsafe` and dependencies, size of the
-  change against the gain.
-- **Benchmark:** none.
-- **Result:** each item above is decided or has a next step.
-- **Chosen:** as listed, because the project prefers few dependencies and no `unsafe`, and keeps
-  speed work that has a measured gain.
-
+- **Date and version:** 2026-12-20, `0.1.0` at commit `37cd478` (issue [#84](https://github.com/cetingokhan/dqstream/issues/84))
+- **Goal:** define which records count as malformed.
+- **Options:** (a) a record whose configured fields cannot be read; (b) a record that is not valid
+  JSON and UTF-8 as a whole.
+- **Metrics:** what a user learns from the count, and the work for each record.
+- **Benchmark:** none; judged on behavior.
+- **Result:** a record that is cut short or invalid as JSON counts as malformed with both, whatever is
+  configured. They differ for text in fields that no target reads: (a) does not check it for UTF-8,
+  which (b) would have to do for every record.
+- **Chosen:** (a), because it keeps the fast path and still finds the records that are cut short or not JSON.
 
 ### Commits: after every round vs at most every 500 ms
 

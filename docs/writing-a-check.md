@@ -252,7 +252,7 @@ DQStream never loads code at run time ([why](standards.md#extension-model)).
    ```
 
 2. Implement `Provider`: `name`, and `register` with one `add_check`, `add_record_check`,
-   `add_source` or `add_output` call per `kind`.
+   `add_source`, `add_output` or `add_notifier` call per `kind`.
 3. Add the crate to the workspace `members`, and to the binary in
    [`bin/dqstream/src/main.rs`](../bin/dqstream/src/main.rs):
 
@@ -286,7 +286,7 @@ The smallest examples are the file [source](../providers/standard/src/file_sourc
   engine asks only if it needs one, so do not copy them.
 - `RecordHandler::record` answers with a `Flow`. On `Flow::Stop` the record was **not taken**: keep
   it, end the poll without counting it, and hand it over first in the next poll, unless its lane
-  is taken away until then. The engine will use this while it fetches a schema it does not know.
+  is taken away until then. It is there for formats whose schema has to be fetched first; the engine does not use it yet.
 - A source that has to stay in touch with its server implements `stand_by`, which runs while
   results cannot be published or the state cannot be saved.
 - A source whose lanes can be taken away reports them with `RecordHandler::revoked`, or with the

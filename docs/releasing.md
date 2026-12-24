@@ -18,15 +18,14 @@ release in a pull request, tries it with a dry run, and then starts the publishi
 `X.Y.Z` is the version as it is written in `Cargo.toml`, so `0.1.0-rc.1` for a
 [release candidate](#release-candidates).
 
-- The binary links to glibc and needs 2.34 or newer. There is no `musl` build, which Vector
-  [advises against](https://vector.dev/docs/setup/installation/) for multi-threaded use.
+- The binary links to glibc and needs 2.34 or newer. There is no `musl` build, whose
+  allocator is slow when many threads use it.
 - The chart lives in this repository, so a change of the configuration and of the chart is one
   pull request. Having the version of the release leaves one number to choose, at the price that a
   fix of the chart alone needs a patch release.
 - The artifacts hold the official providers. Whoever adds their own
   [builds an image](building.md) and points the chart at it.
-- There is no macOS archive for `arm64` (Apple silicon) for now: GitHub repeatedly gave its build
-  no runner while `0.1.0-rc.2` was prepared. To bring it back, add the entry to the `macos` matrix
+- There is no macOS archive for `arm64` (Apple silicon) yet. To add one, extend the `macos` matrix
   of [Package](../.github/workflows/package.yml).
 - There are no deb or rpm packages until users ask for them.
 
@@ -81,7 +80,8 @@ one number which DQStream it fits.
   project takes it, and followed by a patch.
 
 The SDK is [on crates.io](https://crates.io/crates/dqstream_sdk) from `0.1.0-rc.2` on. The engine
-and the providers stay out of it: nobody is promised that their interfaces last.
+and the providers are not published there, because their interfaces are internal and may change in any
+release.
 [Building your own DQStream](building.md) takes them from the tag of a release.
 
 Every release publishes the SDK. crates.io trusts the workflow `release.yml` in the environment
@@ -190,7 +190,7 @@ has not moved.
 
 ## Hubs
 
-Where people look for what is published. None of this is part of the workflow.
+Where people look for what is published. A maintainer sets this up; it is not part of the workflow.
 
 **Once, after the first release that publishes the chart:**
 
@@ -252,34 +252,10 @@ workflow refuses a version whose tag or image `:X.Y.Z` exists already. So:
   and no way to publish it again. Fix the cause and release the next version, a candidate or a
   patch.
 
-## Once, before the first release
+## Settings the workflow relies on
 
-- [x] Check the name; the result is [below](#the-name).
-- [x] In the repository settings, create the environment `release`, require an approval by a
-  reviewer, and allow deployments from `main` only. A dry run does not use the environment.
-- [x] Protect the tags `v*` with a ruleset that blocks updating and deleting them, so that a
-  published tag cannot be moved. Creating must stay allowed: the workflow creates the tags.
-- [x] Try the workflow with a dry run on the branch of the release pull request of `0.1.0-rc.1`.
-- [x] Publish `0.1.0-rc.1` for real. It is the first run of the steps that write (login, push,
-  attestations, release), so check the result as in step 5. If something fails, fix it and release
-  `0.1.0-rc.2`.
-- [x] After the first publish, make the `dqstream` package public in the package settings, and
-  check that the image can be pulled without logging in. It is created private.
-- [ ] Release `0.1.0`, built from the code of the last candidate.
-
-### The name
-
-Checked on 2026-12-23, before `0.1.0`:
-
-| Where | `dqstream` |
-|---|---|
-| `ghcr.io/cetingokhan/dqstream`, the GitHub repository | Ours |
-| crates.io, also `dqstream_sdk` | Free |
-| PyPI, npm, Docker Hub (user) | Free |
-| GitHub, organization or user | Free |
-| GitHub, other repositories | [Kuwar-Vishnudatt/dqstream](https://github.com/Kuwar-Vishnudatt/dqstream), a data quality monitor for Kafka as well, created on 2026-11-08, no stars, last change on 2026-11-16 |
-| Domains | `dqstream.com` is taken. `.io`, `.dev` and `.org` have no name servers, which suggests that they are free |
-| Web search | No product of this name. Similar: [Stream DaQ](https://pypi.org/project/streamdaq/), a Python framework for the same purpose, and Qstream, a learning platform |
-
-Trademark registers were not searched. A free name can be taken by anyone until something is
-published under it.
+- The environment `release` requires an approval by a reviewer and allows deployments from `main`
+  only. A dry run does not use it.
+- A ruleset protects the tags `v*`: it blocks updating and deleting them, so that a published tag
+  cannot be moved. Creating is allowed, since the workflow creates the tags.
+- The packages `dqstream` and `charts/dqstream` are public. GitHub creates a package as private.

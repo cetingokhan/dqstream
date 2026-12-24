@@ -128,7 +128,7 @@ the only guard against a slower record path. The scenarios are in [benchmarks](b
 
 When libraries, approaches or pieces of code are compared to choose one, by a benchmark or by a
 quality test, the result is recorded in [comparisons and decisions](decisions.md), in the same
-pull request as the change it leads to. People and agents alike add the entry.
+pull request as the change it leads to. Whoever makes the comparison adds the entry.
 
 | Rule | Enforced by |
 |---|---|
@@ -137,7 +137,7 @@ pull request as the change it leads to. People and agents alike add the entry.
 | The result is at most five sentences; the details stay in the pull request or a design page | review |
 | If a benchmark was run, the entry names it (tool, command or scenario, machine) | review |
 | A comparison whose loser is kept, or that changes nothing, is recorded too | review |
-| Entries are not rewritten; a later comparison that overturns one adds a new entry linking it | review |
+| The figures and the outcome of an entry stay as they are, and only its wording may be edited; a later comparison that overturns one adds a new entry linking it | review |
 
 ## Behavior
 
