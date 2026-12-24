@@ -10,7 +10,7 @@ release in a pull request, tries it with a dry run, and then starts the publishi
 | Container image, `amd64` and `arm64` | `ghcr.io/cetingokhan/dqstream:X.Y.Z`, and for a final version also `:X.Y` |
 | [Helm chart](../deploy/helm/dqstream/README.md), with the version of the release | `oci://ghcr.io/cetingokhan/charts/dqstream` |
 | Archive for Linux per architecture: binary, example configuration, systemd unit, licenses | `dqstream-X.Y.Z-linux-<arch>.tar.gz` |
-| Archive for macOS 13 or newer per architecture: binary, example configuration, licenses. Not signed by Apple | `dqstream-X.Y.Z-macos-<arch>.tar.gz` |
+| Archive for macOS 13 or newer, `amd64` (Intel) only: binary, example configuration, licenses. Not signed by Apple | `dqstream-X.Y.Z-macos-amd64.tar.gz` |
 | Checksums | `SHA256SUMS` |
 | Build provenance | GitHub attestations of the archives, the image and the chart |
 | Tag and GitHub release with the changelog entry | `vX.Y.Z` |
@@ -25,6 +25,9 @@ release in a pull request, tries it with a dry run, and then starts the publishi
   fix of the chart alone needs a patch release.
 - The artifacts hold the official providers. Whoever adds their own
   [builds an image](building.md) and points the chart at it.
+- There is no macOS archive for `arm64` (Apple silicon) for now: GitHub repeatedly gave its build
+  no runner while `0.1.0-rc.2` was prepared. To bring it back, add the entry to the `macos` matrix
+  of [Package](../.github/workflows/package.yml).
 - There are no deb or rpm packages until users ask for them.
 
 ### Image tags

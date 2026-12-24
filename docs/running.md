@@ -12,9 +12,9 @@ Releases are listed on [GitHub](https://github.com/cetingokhan/dqstream/releases
   results. A release candidate (`<version>-rc.<n>`) has only its own tag.
 - **Linux server:** the archive of the GitHub release holds the binary, a systemd unit and
   `INSTALL.md`. It needs glibc 2.34 or newer.
-- **Mac, to try it:** the `macos` archive for the processor, `arm64` for Apple silicon and `amd64` for
-  Intel, from `0.1.0-rc.2` on. It needs macOS 13 or newer; `INSTALL.md`
-  says how to start a program that Apple has not signed.
+- **Mac, to try it:** the `macos-amd64` archive, built for Intel, from `0.1.0-rc.2` on. It needs
+  macOS 13 or newer; `INSTALL.md` says how to start a program that Apple has not signed. There is
+  no archive for Apple silicon for now; use the container image there.
 
 Or build from the sources:
 

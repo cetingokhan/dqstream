@@ -10,7 +10,8 @@ and the entry of a final version covers everything since the last final version.
 
 ## [0.1.0-rc.2] - 2026-12-24
 
-The second release candidate, and the first with a Helm chart and with archives for macOS.
+The second release candidate, and the first with a Helm chart and with an archive for macOS.
+There is no macOS archive for Apple silicon (`arm64`) yet; the container image runs there.
 
 ### Upgrading from 0.1.0-rc.1
 
@@ -39,7 +40,7 @@ answers `Flow`.
 ### Added
 
 - a Helm chart with a demo (#183)
-- archives for macOS, and a quickstart (#196)
+- an archive for macOS on Intel, and a quickstart (#196)
 - `dqstream profile` proposes a pipeline and a baseline from a sample (#195)
 - checks: `psi_drift` against a baseline file (#167), `rule` over several fields of a record
   (#193), and `unreadable_ratio` (#194)
