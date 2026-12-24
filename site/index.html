@@ -353,6 +353,189 @@ pipelines:
   <p class="fine">The four checks are <code>null_ratio</code>, <code>duplicate_ratio</code>,
   <code>text_pattern</code> and <code>numeric_statistics</code>.</p>
 
+  <h3 id="compared">Compared with other tools</h3>
+  <p>The same topic, the same four checks and windows of 1 s, on the same 4 processors and 6 GiB, one
+  tool at a time. Every result of every tool was checked.</p>
+  <div class="charts">
+    <figure class="wide">
+      <figcaption>Highest rate sustained <small>records per second, more is better</small></figcaption>
+<ul class="bars" aria-label="Highest rate sustained, in records per second">
+  <li class="ours"><span>DQStream, 3 processes</span><i style="--share:100.0%"></i><b>at least 1,162,000</b></li>
+  <li><span>Arroyo</span><i style="--share:82.7%"></i><b>961,000</b></li>
+  <li><span>Flink</span><i style="--share:59.2%"></i><b>688,000</b></li>
+  <li class="ours"><span>DQStream, 1 process</span><i style="--share:44.8%"></i><b>520,000</b></li>
+  <li><span>Deequ on Spark</span><i style="--share:3.8%"></i><b>44,000</b></li>
+  <li><span>Stream DaQ</span><i style="--share:3.3%"></i><b>38,700</b></li>
+</ul>
+    </figure>
+    <figure>
+      <figcaption>Median latency <small>at 10,000 records per second</small></figcaption>
+<ul class="bars" aria-label="Median latency">
+  <li class="ours"><span>DQStream</span><i style="--share:0.3%"></i><b>4 ms</b></li>
+  <li><span>Flink</span><i style="--share:2.9%"></i><b>39 ms</b></li>
+  <li><span>Arroyo</span><i style="--share:48.3%"></i><b>644 ms</b></li>
+  <li><span>Stream DaQ</span><i style="--share:46.9%"></i><b>626 ms</b></li>
+  <li><span>Deequ on Spark</span><i style="--share:100.0%"></i><b>1,334 ms</b></li>
+</ul>
+    </figure>
+    <figure>
+      <figcaption>Peak memory <small>at 10,000 records per second</small></figcaption>
+<ul class="bars" aria-label="Peak memory">
+  <li class="ours"><span>DQStream</span><i style="--share:0.4%"></i><b>13 MiB</b></li>
+  <li><span>Flink</span><i style="--share:97.5%"></i><b>3,173 MiB</b></li>
+  <li><span>Arroyo</span><i style="--share:4.8%"></i><b>156 MiB</b></li>
+  <li><span>Stream DaQ</span><i style="--share:16.0%"></i><b>521 MiB</b></li>
+  <li><span>Deequ on Spark</span><i style="--share:100.0%"></i><b>3,253 MiB</b></li>
+</ul>
+    </figure>
+    <figure>
+      <figcaption>Processor use <small>at 10,000 records per second</small></figcaption>
+<ul class="bars" aria-label="Processor use">
+  <li class="ours"><span>DQStream</span><i style="--share:2.9%"></i><b>0.09 cores</b></li>
+  <li><span>Flink</span><i style="--share:9.8%"></i><b>0.29 cores</b></li>
+  <li><span>Arroyo</span><i style="--share:9.5%"></i><b>0.28 cores</b></li>
+  <li><span>Stream DaQ</span><i style="--share:31.5%"></i><b>0.93 cores</b></li>
+  <li><span>Deequ on Spark</span><i style="--share:100.0%"></i><b>2.94 cores</b></li>
+</ul>
+    </figure>
+    <figure>
+      <figcaption>Rate on one processor <small>last step sustained, records per second</small></figcaption>
+<ul class="bars" aria-label="Highest step sustained on one processor, in records per second">
+  <li class="ours"><span>DQStream</span><i style="--share:100.0%"></i><b>400,000</b></li>
+  <li><span>Flink</span><i style="--share:50.0%"></i><b>200,000</b></li>
+  <li><span>Arroyo</span><i style="--share:50.0%"></i><b>200,000</b></li>
+  <li><span>Stream DaQ</span><i style="--share:2.5%"></i><b>10,000</b></li>
+  <li><span>Deequ on Spark</span><b>below 10,000</b></li>
+</ul>
+    </figure>
+    <figure>
+      <figcaption>Working off a backlog <small>3 million records, start included, records per second</small></figcaption>
+<ul class="bars" aria-label="Records per second on a backlog of 3 million records">
+  <li class="ours"><span>DQStream</span><i style="--share:100.0%"></i><b>511,000</b></li>
+  <li><span>Flink</span><i style="--share:20.3%"></i><b>104,000</b></li>
+  <li><span>Arroyo</span><i style="--share:53.0%"></i><b>271,000</b></li>
+  <li><span>Stream DaQ</span><b>no valid run</b></li>
+  <li><span>Deequ on Spark</span><i style="--share:5.4%"></i><b>27,700</b></li>
+</ul>
+    </figure>
+    <figure>
+      <figcaption>Peak memory, windows of 60 s <small>at 10,000 records per second</small></figcaption>
+<ul class="bars" aria-label="Peak memory with windows of 60 seconds">
+  <li class="ours"><span>DQStream</span><i style="--share:0.3%"></i><b>13 MiB</b></li>
+  <li><span>Flink</span><i style="--share:64.9%"></i><b>3,246 MiB</b></li>
+  <li><span>Arroyo</span><i style="--share:3.2%"></i><b>159 MiB</b></li>
+  <li><span>Stream DaQ</span><i style="--share:100.0%"></i><b>5,000 MiB</b></li>
+  <li><span>Deequ on Spark</span><i style="--share:67.8%"></i><b>3,388 MiB</b></li>
+</ul>
+    </figure>
+    <figure class="wide">
+      <figcaption>Median latency as the load grows <small>up to the last step each tool sustained, both
+      scales logarithmic</small></figcaption>
+      <div class="scroll" tabindex="0" role="region" aria-label="Chart of latency against load">
+<svg class="lines" viewBox="0 0 760 360" role="img" aria-label="Median latency of each tool against the load; the figures are in the table below">
+  <line class="grid" x1="62" x2="580" y1="314.0" y2="314.0"/><text x="54" y="318.0" text-anchor="end">1 ms</text>
+  <line class="grid" x1="62" x2="580" y1="239.0" y2="239.0"/><text x="54" y="243.0" text-anchor="end">10 ms</text>
+  <line class="grid" x1="62" x2="580" y1="164.0" y2="164.0"/><text x="54" y="168.0" text-anchor="end">100 ms</text>
+  <line class="grid" x1="62" x2="580" y1="89.0" y2="89.0"/><text x="54" y="93.0" text-anchor="end">1 s</text>
+  <line class="grid" x1="62" x2="580" y1="14.0" y2="14.0"/><text x="54" y="18.0" text-anchor="end">10 s</text>
+  <text x="62.0" y="334" text-anchor="middle">10,000</text>
+  <text x="321.0" y="334" text-anchor="middle">100,000</text>
+  <text x="580.0" y="334" text-anchor="middle">1,000,000</text>
+  <text x="321.0" y="354" text-anchor="middle">records per second</text>
+  <g class="other"><polyline points="62.0,193.8 165.1,190.7 243.0,187.2 321.0,182.3 399.0,170.1 444.6,162.7 476.9,158.1 502.0,154.5 522.5,149.5"/>
+    <circle cx="62.0" cy="193.8" r="4"><title>Flink: 40 ms at 10,000 records/s</title></circle>
+    <circle cx="165.1" cy="190.7" r="4"><title>Flink: 44 ms at 25,000 records/s</title></circle>
+    <circle cx="243.0" cy="187.2" r="4"><title>Flink: 49 ms at 50,000 records/s</title></circle>
+    <circle cx="321.0" cy="182.3" r="4"><title>Flink: 57 ms at 100,000 records/s</title></circle>
+    <circle cx="399.0" cy="170.1" r="4"><title>Flink: 83 ms at 200,000 records/s</title></circle>
+    <circle cx="444.6" cy="162.7" r="4"><title>Flink: 104 ms at 300,000 records/s</title></circle>
+    <circle cx="476.9" cy="158.1" r="4"><title>Flink: 120 ms at 400,000 records/s</title></circle>
+    <circle cx="502.0" cy="154.5" r="4"><title>Flink: 134 ms at 500,000 records/s</title></circle>
+    <circle cx="522.5" cy="149.5" r="4"><title>Flink: 156 ms at 600,000 records/s</title></circle>
+    <text x="532.5" y="153.5">Flink</text></g>
+  <g class="other"><polyline points="62.0,106.9 165.1,105.5 243.0,108.4 321.0,105.0 399.0,111.4 444.6,112.6 476.9,116.3 502.0,117.3 522.5,119.0 539.9,119.1 554.9,117.4 568.1,118.1 580.0,117.6"/>
+    <circle cx="62.0" cy="106.9" r="4"><title>Arroyo: 578 ms at 10,000 records/s</title></circle>
+    <circle cx="165.1" cy="105.5" r="4"><title>Arroyo: 602 ms at 25,000 records/s</title></circle>
+    <circle cx="243.0" cy="108.4" r="4"><title>Arroyo: 552 ms at 50,000 records/s</title></circle>
+    <circle cx="321.0" cy="105.0" r="4"><title>Arroyo: 612 ms at 100,000 records/s</title></circle>
+    <circle cx="399.0" cy="111.4" r="4"><title>Arroyo: 502 ms at 200,000 records/s</title></circle>
+    <circle cx="444.6" cy="112.6" r="4"><title>Arroyo: 484 ms at 300,000 records/s</title></circle>
+    <circle cx="476.9" cy="116.3" r="4"><title>Arroyo: 433 ms at 400,000 records/s</title></circle>
+    <circle cx="502.0" cy="117.3" r="4"><title>Arroyo: 419 ms at 500,000 records/s</title></circle>
+    <circle cx="522.5" cy="119.0" r="4"><title>Arroyo: 398 ms at 600,000 records/s</title></circle>
+    <circle cx="539.9" cy="119.1" r="4"><title>Arroyo: 397 ms at 700,000 records/s</title></circle>
+    <circle cx="554.9" cy="117.4" r="4"><title>Arroyo: 418 ms at 800,000 records/s</title></circle>
+    <circle cx="568.1" cy="118.1" r="4"><title>Arroyo: 409 ms at 900,000 records/s</title></circle>
+    <circle cx="580.0" cy="117.6" r="4"><title>Arroyo: 416 ms at 1,000,000 records/s</title></circle>
+    <text x="590.0" y="121.6">Arroyo</text></g>
+  <g class="other"><polyline points="62.0,104.9 165.1,96.2"/>
+    <circle cx="62.0" cy="104.9" r="4"><title>Stream DaQ: 614 ms at 10,000 records/s</title></circle>
+    <circle cx="165.1" cy="96.2" r="4"><title>Stream DaQ: 802 ms at 25,000 records/s</title></circle>
+    <text x="175.1" y="100.2">Stream DaQ</text></g>
+  <g class="other"><polyline points="62.0,78.9 165.1,79.0 243.0,64.7"/>
+    <circle cx="62.0" cy="78.9" r="4"><title>Deequ on Spark: 1,362 ms at 10,000 records/s</title></circle>
+    <circle cx="165.1" cy="79.0" r="4"><title>Deequ on Spark: 1,359 ms at 25,000 records/s</title></circle>
+    <circle cx="243.0" cy="64.7" r="4"><title>Deequ on Spark: 2,106 ms at 50,000 records/s</title></circle>
+    <text x="253.0" y="68.7">Deequ on Spark</text></g>
+  <g class="ours"><polyline points="62.0,261.6 165.1,261.6 243.0,261.6 321.0,268.8 399.0,261.6 444.6,255.6 476.9,250.6 502.0,246.3 522.5,246.3 539.9,250.6 554.9,250.6 568.1,250.6 580.0,250.6"/>
+    <circle cx="62.0" cy="261.6" r="4"><title>DQStream, 3 processes: 5 ms at 10,000 records/s</title></circle>
+    <circle cx="165.1" cy="261.6" r="4"><title>DQStream, 3 processes: 5 ms at 25,000 records/s</title></circle>
+    <circle cx="243.0" cy="261.6" r="4"><title>DQStream, 3 processes: 5 ms at 50,000 records/s</title></circle>
+    <circle cx="321.0" cy="268.8" r="4"><title>DQStream, 3 processes: 4 ms at 100,000 records/s</title></circle>
+    <circle cx="399.0" cy="261.6" r="4"><title>DQStream, 3 processes: 5 ms at 200,000 records/s</title></circle>
+    <circle cx="444.6" cy="255.6" r="4"><title>DQStream, 3 processes: 6 ms at 300,000 records/s</title></circle>
+    <circle cx="476.9" cy="250.6" r="4"><title>DQStream, 3 processes: 7 ms at 400,000 records/s</title></circle>
+    <circle cx="502.0" cy="246.3" r="4"><title>DQStream, 3 processes: 8 ms at 500,000 records/s</title></circle>
+    <circle cx="522.5" cy="246.3" r="4"><title>DQStream, 3 processes: 8 ms at 600,000 records/s</title></circle>
+    <circle cx="539.9" cy="250.6" r="4"><title>DQStream, 3 processes: 7 ms at 700,000 records/s</title></circle>
+    <circle cx="554.9" cy="250.6" r="4"><title>DQStream, 3 processes: 7 ms at 800,000 records/s</title></circle>
+    <circle cx="568.1" cy="250.6" r="4"><title>DQStream, 3 processes: 7 ms at 900,000 records/s</title></circle>
+    <circle cx="580.0" cy="250.6" r="4"><title>DQStream, 3 processes: 7 ms at 1,000,000 records/s</title></circle>
+    <text x="590.0" y="254.6">DQStream, 3 processes</text></g>
+  <g class="ours"><polyline points="62.0,268.8 165.1,268.8 243.0,261.6 321.0,261.6 399.0,255.6 444.6,250.6 476.9,246.3 502.0,233.1"/>
+    <circle cx="62.0" cy="268.8" r="4"><title>DQStream, 1 process: 4 ms at 10,000 records/s</title></circle>
+    <circle cx="165.1" cy="268.8" r="4"><title>DQStream, 1 process: 4 ms at 25,000 records/s</title></circle>
+    <circle cx="243.0" cy="261.6" r="4"><title>DQStream, 1 process: 5 ms at 50,000 records/s</title></circle>
+    <circle cx="321.0" cy="261.6" r="4"><title>DQStream, 1 process: 5 ms at 100,000 records/s</title></circle>
+    <circle cx="399.0" cy="255.6" r="4"><title>DQStream, 1 process: 6 ms at 200,000 records/s</title></circle>
+    <circle cx="444.6" cy="250.6" r="4"><title>DQStream, 1 process: 7 ms at 300,000 records/s</title></circle>
+    <circle cx="476.9" cy="246.3" r="4"><title>DQStream, 1 process: 8 ms at 400,000 records/s</title></circle>
+    <circle cx="502.0" cy="233.1" r="4"><title>DQStream, 1 process: 12 ms at 500,000 records/s</title></circle>
+    <text x="512.0" y="237.1">DQStream, 1 process</text></g>
+</svg>
+      </div>
+      <details>
+        <summary>The figures as a table</summary>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Median latency at each load">
+<table>
+  <thead><tr><th scope="col">Records/s</th><th scope="col">DQStream, 3 processes</th><th scope="col">DQStream, 1 process</th><th scope="col">Flink</th><th scope="col">Arroyo</th><th scope="col">Stream DaQ</th><th scope="col">Deequ on Spark</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">10,000</th><td>5 ms</td><td>4 ms</td><td>40 ms</td><td>578 ms</td><td>614 ms</td><td>1,362 ms</td></tr>
+    <tr><th scope="row">25,000</th><td>5 ms</td><td>4 ms</td><td>44 ms</td><td>602 ms</td><td>802 ms</td><td>1,359 ms</td></tr>
+    <tr><th scope="row">50,000</th><td>5 ms</td><td>5 ms</td><td>49 ms</td><td>552 ms</td><td>–</td><td>2,106 ms</td></tr>
+    <tr><th scope="row">100,000</th><td>4 ms</td><td>5 ms</td><td>57 ms</td><td>612 ms</td><td>–</td><td>–</td></tr>
+    <tr><th scope="row">200,000</th><td>5 ms</td><td>6 ms</td><td>83 ms</td><td>502 ms</td><td>–</td><td>–</td></tr>
+    <tr><th scope="row">300,000</th><td>6 ms</td><td>7 ms</td><td>104 ms</td><td>484 ms</td><td>–</td><td>–</td></tr>
+    <tr><th scope="row">400,000</th><td>7 ms</td><td>8 ms</td><td>120 ms</td><td>433 ms</td><td>–</td><td>–</td></tr>
+    <tr><th scope="row">500,000</th><td>8 ms</td><td>12 ms</td><td>134 ms</td><td>419 ms</td><td>–</td><td>–</td></tr>
+    <tr><th scope="row">600,000</th><td>8 ms</td><td>–</td><td>156 ms</td><td>398 ms</td><td>–</td><td>–</td></tr>
+    <tr><th scope="row">700,000</th><td>7 ms</td><td>–</td><td>–</td><td>397 ms</td><td>–</td><td>–</td></tr>
+    <tr><th scope="row">800,000</th><td>7 ms</td><td>–</td><td>–</td><td>418 ms</td><td>–</td><td>–</td></tr>
+    <tr><th scope="row">900,000</th><td>7 ms</td><td>–</td><td>–</td><td>409 ms</td><td>–</td><td>–</td></tr>
+    <tr><th scope="row">1,000,000</th><td>7 ms</td><td>–</td><td>–</td><td>416 ms</td><td>–</td><td>–</td></tr>
+  </tbody>
+</table>
+        </div>
+      </details>
+    </figure>
+  </div>
+  <p class="fine">Deequ 2.1.0 on Spark 3.5.10, Stream DaQ 2.1.0 on Pathway 0.32.1, Flink 2.3.1, Arroyo
+  0.16.0. Bars are the median of five
+  runs; those for one processor and for windows of 60 s, and the lines, are single runs. Deequ was made for tables
+  at rest; its windows are the work of our adapter. Flink reserves the memory it is given. Three
+  processes of DQStream share the partitions of the topic as one consumer group.
+  <a href="docs/comparison.html">All results, settings and limits of the comparison</a>.</p>
+
   <h3>What to expect</h3>
   <ul class="facts">
     <li>Memory does not grow with the window: records are counted and dropped, not kept.</li>

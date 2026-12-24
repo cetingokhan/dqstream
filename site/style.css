@@ -259,6 +259,33 @@ h3 { font-size: 1.05rem; margin-bottom: 8px; }
 .measured thead th { border-top: 0; }
 .measured th, .measured td { padding: 10px 16px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
 .measured thead th { color: var(--muted); font-size: 0.85rem; }
+.charts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 20px; }
+.charts figure { min-width: 0; margin: 0; padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.charts .wide { grid-column: 1 / -1; }
+.charts figcaption { margin-bottom: 14px; font-weight: 600; }
+.charts small { display: block; color: var(--muted); font-size: 0.85rem; font-weight: 400; }
+/* A bar is as long as its share of the longest one. */
+.bars { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; font-size: 0.9rem; }
+.bars li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; }
+.bars i { grid-column: 1 / -1; grid-row: 2; width: var(--share); min-width: 2px; height: 10px; border-radius: 0 4px 4px 0; background: var(--muted); opacity: 0.6; }
+.bars b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.bars .ours i { background: var(--accent); opacity: 1; }
+.wide .bars li { grid-template-columns: 11em minmax(0, 1fr) 9em; align-items: center; }
+.wide .bars i { grid-column: 2; grid-row: 1; height: 16px; }
+.wide .bars b { text-align: right; }
+.charts .scroll { overflow-x: auto; }
+.lines { display: block; width: 100%; min-width: 560px; height: auto; font-size: 13px; }
+.lines text { fill: var(--muted); }
+.lines .grid { stroke: var(--line); }
+.lines polyline { fill: none; stroke: var(--muted); stroke-width: 2; stroke-linejoin: round; }
+.lines circle { fill: var(--muted); stroke: var(--surface); stroke-width: 2; }
+.lines circle:hover { stroke-width: 0; }
+.lines .ours polyline { stroke: var(--accent); }
+.lines .ours circle { fill: var(--accent); }
+.lines .ours text { fill: var(--text); font-weight: 600; }
+.charts summary { margin-top: 12px; color: var(--muted); cursor: pointer; }
+.charts details .table-scroll { margin-top: 12px; }
+.charts table { min-width: 640px; }
 .measured .facts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 0; padding-left: 1.2em; list-style: disc; font-size: 1rem; color: var(--muted); max-width: 46em; }
 
 .contribute { border-top: 1px solid var(--line); }
@@ -279,6 +306,9 @@ footer p { margin: 0; }
   .lane { gap: 8px; grid-template-columns: 1fr 56px; }
   .lane b { grid-column: 1 / -1; }
   .lane ol { gap: 2px; }
+  .charts { grid-template-columns: minmax(0, 1fr); }
+  .wide .bars li { grid-template-columns: 1fr auto; }
+  .wide .bars i { grid-column: 1 / -1; grid-row: 2; height: 10px; }
   /* The table keeps its three columns; they get narrower instead. */
   .measured table { table-layout: fixed; font-size: 0.8rem; }
   .measured th, .measured td { padding: 8px 6px; overflow-wrap: anywhere; }

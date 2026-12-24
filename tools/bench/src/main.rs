@@ -15,6 +15,7 @@ mod scenario;
 mod schedule;
 mod shapes;
 mod stats;
+mod tool;
 
 use std::{
     cell::Cell,
@@ -29,9 +30,11 @@ use serde_json::{Value, json};
 
 use crate::{
     checks::Checks,
+    expect::Window,
     kafka::Broker,
     run::{KEPT_GIB, Setup},
     scenario::Options,
+    tool::{Limits, Tool},
 };
 
 /// Printed for arguments that are not understood.
@@ -42,12 +45,20 @@ const USAGE: &str = "usage: cargo xtask bench [-- <command>]
              each other check added to it, and with all of them
   scenario <name>... [--runs <n>] [--rate <records/s>] [--checks <set>] [--report <file>]
              [--max-rss-mib <n>] [--keep-gib <n>] [--commit <hash>]
+             [--window <seconds>] [--load <records/s>] [--most <records/s>]
+             [--tool <name> --cores <n> --memory-mib <n>] [--processes <n>]
              measure the dqstream binary against the Kafka at KAFKA_BOOTSTRAP_SERVERS
-             (default localhost:9092); names: core, all, smoke, reference, soak, catch-up,
-             sustainable, windows, skew, fluctuating, overload, dense, scaling
+             (default localhost:9092); names: core, all, smoke, load, reference, soak,
+             catch-up, sustainable, windows, skew, fluctuating, overload, dense, scaling
              --checks: null_ratio (default), all (the first three below), or null_ratio plus
              one of duplicate_ratio, text_pattern, numeric_statistics, psi_drift, on every field
-             the check reads
+             the check reads; compared is all with a limit on each statistic
+             --window: windows of this many seconds instead of 1,000 records
+             --load: rate of reference and windows instead of 100,000, or the one step of load
+             --most: sustainable searches below this rate, not below what a backlog shows
+             --tool: dqstream (default), deequ, streamdaq, flink or arroyo, held to --cores processors and
+             --memory-mib of memory; needs the container of ./dqdev compare
+             --processes: that many of dqstream in one consumer group, all within the limits
              --max-rss-mib: fail a scenario in which dqstream reaches more than n MiB of resident
              memory in a run (core has no engine to measure)
              --keep-gib: the broker keeps about n GiB of the input topics in a paced run
@@ -71,6 +82,14 @@ struct Request {
     kept_gib: Option<u64>,
     /// Commit that is measured, noted in the report.
     commit: Option<String>,
+    /// What is measured.
+    tool: Tool,
+    /// Processors it may use.
+    cores: Option<usize>,
+    /// Memory it may use, in MiB.
+    memory_mib: Option<u64>,
+    /// Processes of `dqstream` that share the work; one if not given.
+    processes: Option<usize>,
 }
 
 /// Reads the command line; `None` if it is not understood.
@@ -101,6 +120,20 @@ fn parse(args: &[String]) -> Option<Request> {
             "--keep-gib" => {
                 request.kept_gib = Some(args.next()?.parse().ok().filter(|gib| *gib > 0)?);
             }
+            "--tool" => request.tool = Tool::parse(args.next()?)?,
+            "--cores" => request.cores = Some(args.next()?.parse().ok().filter(|n| *n > 0)?),
+            "--memory-mib" => request.memory_mib = Some(args.next()?.parse().ok()?),
+            "--processes" => {
+                request.processes = Some(args.next()?.parse().ok().filter(|n| *n > 0)?);
+            }
+            "--load" => request.options.load = Some(args.next()?.parse().ok()?),
+            "--most" => {
+                request.options.most = Some(args.next()?.parse().ok().filter(|n| *n > 0)?);
+            }
+            "--window" => {
+                let seconds: u64 = args.next()?.parse().ok().filter(|n| *n > 0)?;
+                request.options.window = Some(Window::Duration(seconds * 1000));
+            }
             "--commit" => request.commit = Some(args.next()?.clone()),
             "all" => {
                 request.scenarios.push("core".into());
@@ -112,7 +145,14 @@ fn parse(args: &[String]) -> Option<Request> {
             _ => return None,
         }
     }
-    (!request.scenarios.is_empty()).then_some(request)
+    // Limits come in a pair, and another tool is only measured with them.
+    let limited = request.cores.is_some();
+    let sound = limited == request.memory_mib.is_some()
+        && (limited || request.tool == Tool::Dqstream)
+        // Only a control group measures several processes together.
+        && (request.processes.is_none() || limited && request.tool == Tool::Dqstream)
+        && !request.scenarios.is_empty();
+    sound.then_some(request)
 }
 
 fn main() -> ExitCode {
@@ -154,7 +194,17 @@ fn machine() -> Value {
 /// * `checks` - the checks of every field.
 /// * `max_rss_mib` - most peak memory of the engine that a run may reach, in MiB.
 /// * `kept_gib` - input data the broker keeps in a paced run, in GiB.
-fn setup(checks: Checks, max_rss_mib: Option<u64>, kept_gib: u64) -> Result<Setup> {
+/// * `tool` - what is measured.
+/// * `limits` - what it may use.
+/// * `processes` - of `dqstream` that share the work.
+fn setup(
+    checks: Checks,
+    max_rss_mib: Option<u64>,
+    kept_gib: u64,
+    tool: Tool,
+    limits: Option<Limits>,
+    processes: usize,
+) -> Result<Setup> {
     let address =
         std::env::var("KAFKA_BOOTSTRAP_SERVERS").unwrap_or_else(|_| "localhost:9092".into());
     let engine = std::env::current_exe()?.with_file_name("dqstream");
@@ -175,6 +225,9 @@ fn setup(checks: Checks, max_rss_mib: Option<u64>, kept_gib: u64) -> Result<Setu
         checks,
         max_rss_mib,
         kept_gib,
+        tool,
+        limits,
+        processes,
     })
 }
 
@@ -193,8 +246,16 @@ fn measure(request: Request) -> Result<()> {
         max_rss_mib,
         kept_gib,
         commit,
+        tool,
+        cores,
+        memory_mib,
+        processes,
     } = request;
+    let processes = processes.unwrap_or(1);
     let kept_gib = kept_gib.unwrap_or(KEPT_GIB);
+    let limits = cores
+        .zip(memory_mib)
+        .map(|(cores, memory_mib)| Limits { cores, memory_mib });
     let mut document = json!({
         "date": jiff::Timestamp::now().to_string(),
         "commit": commit,
@@ -203,6 +264,11 @@ fn measure(request: Request) -> Result<()> {
         "checks": checks.name(),
         "max_rss_mib": max_rss_mib,
         "kept_gib": kept_gib,
+        "tool": tool.name(),
+        "processes": processes,
+        "limits": limits.map(|limits| {
+            json!({ "cores": limits.cores, "memory_mib": limits.memory_mib })
+        }),
         "scenarios": {},
     });
     let mut started = None;
@@ -213,7 +279,14 @@ fn measure(request: Request) -> Result<()> {
             core_speed::run()
         } else {
             if started.is_none() {
-                started = Some(setup(checks, max_rss_mib, kept_gib)?);
+                started = Some(setup(
+                    checks,
+                    max_rss_mib,
+                    kept_gib,
+                    tool,
+                    limits,
+                    processes,
+                )?);
             }
             let setup = started.as_ref().context("no setup")?;
             scenario::run(setup, &name, &mut options)
@@ -255,7 +328,7 @@ fn write(file: &Path, document: &Value) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Checks, parse};
+    use super::{Checks, Tool, Window, parse};
 
     fn line(text: &str) -> Vec<String> {
         text.split_whitespace().map(String::from).collect()
@@ -311,6 +384,26 @@ mod tests {
         assert_eq!(request.kept_gib, None);
         assert!(parse(&line("scenario overload --keep-gib 0")).is_none());
         assert!(parse(&line("scenario overload --keep-gib")).is_none());
+    }
+
+    #[test]
+    fn measures_another_tool_only_with_limits() {
+        let request = parse(&line(
+            "scenario load --tool deequ --cores 4 --memory-mib 6144 --window 1 --load 5000",
+        ))
+        .expect("valid");
+        assert_eq!(request.tool, Tool::Deequ);
+        assert_eq!((request.cores, request.memory_mib), (Some(4), Some(6144)));
+        assert_eq!(request.options.window, Some(Window::Duration(1000)));
+        assert_eq!(request.options.load, Some(5000));
+        for text in [
+            "scenario load --tool deequ",
+            "scenario load --cores 4",
+            "scenario load --tool other --cores 4 --memory-mib 6144",
+            "scenario load --window 0",
+        ] {
+            assert!(parse(&line(text)).is_none(), "{text}");
+        }
     }
 
     #[test]

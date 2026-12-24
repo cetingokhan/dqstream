@@ -1,0 +1,4 @@
+# After a change: uv pip compile --no-header --generate-hashes --python-version 3.12 --python-platform linux -o requirements.txt requirements.in
+opentelemetry-sdk==1.44.0
+pathway==0.32.1
+streamdaq==2.1.0
