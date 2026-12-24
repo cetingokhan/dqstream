@@ -28,3 +28,32 @@ html:not(.js) {
     --table-header-bg: #2b3855;
     --table-alternate-bg: #222c45;
 }
+
+/* On a phone, tables take less room, and the first column stays in sight while the rest scrolls. */
+@media (max-width: 720px) {
+    .table-wrapper table {
+        margin-inline: 0;
+        font-size: 1.3rem;
+    }
+
+    .table-wrapper table th,
+    .table-wrapper table td {
+        padding: 5px 8px;
+    }
+
+    .table-wrapper tr > :first-child {
+        position: sticky;
+        left: -1px;
+        max-width: 38vw;
+        background: var(--bg);
+        box-shadow: 1px 0 0 var(--table-border-color);
+    }
+
+    .table-wrapper thead tr > :first-child {
+        background: var(--table-header-bg);
+    }
+
+    .table-wrapper tbody tr:nth-child(2n) > :first-child {
+        background: var(--table-alternate-bg);
+    }
+}
