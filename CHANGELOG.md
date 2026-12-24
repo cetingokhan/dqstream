@@ -8,6 +8,56 @@ and the entry of a final version covers everything since the last final version.
 
 <!-- releases -->
 
+## [0.1.0-rc.2] - 2026-12-24
+
+The second release candidate, and the first with a Helm chart and with archives for macOS.
+
+### Upgrading from 0.1.0-rc.1
+
+A pipeline file that was accepted before may now be refused; `dqstream check` says so without
+reading a record.
+
+- A tag (`!name`) on a key, or on a map or list of a fixed shape such as `source`, is refused. It
+  was ignored before. A duplicate key is refused too.
+- A number with a leading zero, such as `007`, is read as a number. Quote it where a setting
+  expects text, such as `group_id`.
+- Two parts that write the same file, or a `position_file` that is the source's own input, are
+  refused.
+
+What behaves differently:
+
+- Whole numbers that fit 64 bits are kept exact, so `duplicate_ratio` tells apart ids above 2^53
+  that it took for equal before, and the values listed in `violations` are no longer rounded.
+- JSON with the 5 bytes of a schema registry in front is read instead of being counted as
+  malformed.
+- `/readyz` reports `retrying` after three failed commits in a row.
+
+For providers, the SDK interfaces changed in ways that break a build: `Value` has `Integer(i128)`,
+`Record` is built with `Record::new` and its payload is optional, and `RecordHandler::record`
+answers `Flow`.
+
+### Added
+
+- a Helm chart with a demo (#183)
+- archives for macOS, and a quickstart (#196)
+- `dqstream profile` proposes a pipeline and a baseline from a sample (#195)
+- checks: `psi_drift` against a baseline file (#167), `rule` over several fields of a record
+  (#193), and `unreadable_ratio` (#194)
+- an HTTP sink and notifier (#187)
+- a memory budget that the settings are checked against before the start (#188)
+- a sink can publish only failed or problem results (#166)
+- SDK interfaces for more message formats, and custom builds (#177)
+
+### Fixed
+
+- sync a new results file's folder, stand by while saving, keep lanes and idle clocks right (#189)
+- refuse shared files, report failing commits and cover lost lanes (#178)
+
+### Changed
+
+- the pipeline file is read with `oneyaml` (#186)
+- checks of several fields do not slow down the path of every record (#197)
+
 ## [0.1.0-rc.1] - 2026-12-21
 
 The first release candidate of DQStream. There is nothing to migrate from. The configuration and

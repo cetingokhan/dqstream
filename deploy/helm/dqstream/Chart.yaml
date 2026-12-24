@@ -3,10 +3,11 @@ name: dqstream
 description: A data quality and drift monitor for data streams
 type: application
 # Both are the version of the DQStream that the chart installs: `./dqdev release prepare` sets them.
-version: 0.1.0-rc.1
-appVersion: "0.1.0-rc.1"
+version: 0.1.0-rc.2
+appVersion: "0.1.0-rc.2"
 kubeVersion: ">=1.25.0-0"
 home: https://cetingokhan.github.io/dqstream/
+icon: https://raw.githubusercontent.com/cetingokhan/dqstream/main/site/apple-touch-icon.png
 sources:
   - https://github.com/cetingokhan/dqstream
 keywords:

@@ -4,8 +4,7 @@
 
 Releases are listed on [GitHub](https://github.com/cetingokhan/dqstream/releases).
 
-- **Kubernetes:** the [Helm chart](../deploy/helm/dqstream/README.md), from the first release after
-  `0.1.0-rc.1` on.
+- **Kubernetes:** the [Helm chart](../deploy/helm/dqstream/README.md), from `0.1.0-rc.2` on.
 - **Container:** `ghcr.io/cetingokhan/dqstream:<version>`. Mount your pipeline file at
   `/etc/dqstream/pipelines.yaml` and pass the passwords it needs as environment variables.
   [Health probes](#health) answer on port 9000. `:<major>.<minor>` follows the patches of a minor
@@ -14,7 +13,7 @@ Releases are listed on [GitHub](https://github.com/cetingokhan/dqstream/releases
 - **Linux server:** the archive of the GitHub release holds the binary, a systemd unit and
   `INSTALL.md`. It needs glibc 2.34 or newer.
 - **Mac, to try it:** the `macos` archive for the processor, `arm64` for Apple silicon and `amd64` for
-  Intel, from the first release after `0.1.0-rc.1` on. It needs macOS 13 or newer; `INSTALL.md`
+  Intel, from `0.1.0-rc.2` on. It needs macOS 13 or newer; `INSTALL.md`
   says how to start a program that Apple has not signed.
 
 Or build from the sources:
