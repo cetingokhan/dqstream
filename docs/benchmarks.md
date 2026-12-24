@@ -23,7 +23,7 @@ compared in [More checks](#more-checks).
   From it: the data quality side, the catalogue of checks DQStream is compared with, and the
   scaling experiment (section 5.1), which is [not part of this measurement](#what-is-not-measured).
 
-The method is theirs; the workload is ours. **No figure here is comparable with a figure in either
+The method is theirs; the workload is ours. **Do not compare a figure here with one in either
 paper:** the systems, the queries and the hardware differ. How we follow the papers and where we
 differ is in the [benchmarking design](design/benchmarking.md).
 
@@ -64,8 +64,8 @@ measured. So the broker kept its data in memory, and about 6 GiB of the input at
 (`--keep-gib 6`; 4 for the run with many pipelines). Latency and throughput on a broker that
 writes to a disk depend on that disk.
 
-The machine was not ours alone. Its other services kept running, but were nearly idle: the system
-load average was below 1.6 half of the time, with our own runs counted.
+Other services on the machine kept running and were nearly idle: the median of the system load
+average was below 1.6, the benchmark included.
 
 A figure with a range is the median of five runs, with the lowest and highest run. The others are
 single runs. A run lasts 160 s, the first 25% is warm-up and is left out; `smoke` lasts 1 min and
@@ -293,15 +293,14 @@ the most that `dqstream` can do.
 
 One run. There is no run of this scenario with `null_ratio` alone.
 
-## Committing to a far away broker
+## Committing to a distant broker
 
-The engine commits the positions of a round of closed windows after the results are published.
-It used to send one request per partition and wait for each; now it sends one for all of them.
-This measures what the difference is when the broker is far away: 100 partitions, one commit per
-partition against one commit of all 100, on a mock broker of `librdkafka` whose round trip time is
+The engine commits the positions of a round of closed windows after the results are published,
+in one request for all partitions. This measures what that saves when the broker is far away: 100
+partitions, one commit per partition against one commit of all 100, on a mock broker of `librdkafka` whose round trip time is
 set (`commit_round_trips` in `providers/kafka/src/kafka.rs`, run with `./dqdev test --
 --ignored commit_round_trips --nocapture`). **Measured on 2026-12-18**, not at the commit named
-at the top of the page: one run each on a laptop with an Apple M2 Pro, with other containers
+at the top of the page: one run each on an Apple M2 Pro, with other containers
 running; read the figures as an order of magnitude.
 
 | Round trip | One request per partition | One request for all 100 |
@@ -310,8 +309,7 @@ running; read the figures as an order of magnitude.
 | 10 ms | 1,220 ms | 14 ms |
 | 50 ms | 5,311 ms | 56 ms |
 
-With the first, a round of closed windows over 100 partitions at 10 ms took more than a second,
-during which nothing was read. This is the commit alone, on a mock broker: the end to end effect
+This is the commit alone, on a mock broker: the end to end effect
 on a remote cluster has not been measured.
 
 ## What is not measured

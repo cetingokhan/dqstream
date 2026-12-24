@@ -51,7 +51,7 @@ behind its schedule, the run is void: the driver was measured, not DQStream.
 
 **Queue.** Karimov puts an in-memory queue between generator and system and warns that a message
 broker becomes the bottleneck. DQStream reads from a broker, so Kafka stays and is that queue.
-This is our main departure from the paper, and it has a price:
+This differs from the paper, so:
 
 - Before a sustained rate is reported, the driver measures what generator and broker carry with a
   consumer that does nothing. A result above 80% of that ceiling is reported as *bounded by the
@@ -101,7 +101,7 @@ when, after warm-up:
 - no more than 2 seconds of records are waiting at the end,
 - the generator kept its schedule, no pipeline stopped, and every result was correct.
 
-The three numbers are our choice. At the rate they accept, the median latency stays low while the
+The three limits are choices of this design. At the rate they accept, the median latency stays low while the
 99th percentile varies between runs, which is said beside the
 [figure](../benchmarks.md#sustainable-throughput).
 
@@ -127,8 +127,8 @@ driver*.
 
 ## Scenarios
 
-Run with `cargo xtask bench -- scenario <name>`. They are called scenarios because `profile` is
-already the name of a [planned command](../projectplan.en.md#4-scope).
+Run with `cargo xtask bench -- scenario <name>`. `dqstream profile` is something
+else: a [command](../running.md#proposing-a-pipeline) that samples a stream.
 
 Unless said otherwise: 1 pipeline, 3 partitions, 5 fields, 1 KiB records, window of 1,000, a
 `null_ratio` check on each field, one value in twenty null.
@@ -142,16 +142,16 @@ on a window, so that what is measured is the work of checking and not of reporti
 
 | Scenario | Load | Answers | From |
 |---|---|---|---|
-| `smoke` | 10,000/s, 1 min | Correct, and no memory regression? For CI | ours |
-| `reference` | 100,000/s | The [plan's targets](../projectplan.en.md#7-memory-and-performance-targets) | ours |
-| `soak` | 100,000/s, 10 min | Do they hold over a longer time? | ours |
-| `catch-up` | 1.5 million waiting records; windows of 1,000 and 100,000 | How fast is a backlog worked off? | ours |
+| `smoke` | 10,000/s, 1 min | Correct, and no memory regression? For CI | DQStream |
+| `reference` | 100,000/s | The [plan's targets](../projectplan.en.md#7-memory-and-performance-targets) | DQStream |
+| `soak` | 100,000/s, 10 min | Do they hold over a longer time? | DQStream |
+| `catch-up` | 1.5 million waiting records; windows of 1,000 and 100,000 | How fast is a backlog worked off? | DQStream |
 | `sustainable` | Search, then runs at 100% and at 90% of the rate found | Highest rate, and latency at and below it | Karimov, experiment 1 |
 | `windows` | Windows of 1,000, 100,000 and 1 million records; of 8 s and 60 s | Does memory stay flat and latency hold? | Karimov, experiment 3 |
 | `skew` | 12 partitions, every record in one | What does one busy lane cost? | Karimov, experiment 4 |
 | `fluctuating` | 70%, then 23%, then 70% of the sustained rate | How does latency follow a changing load? | Karimov, experiment 5 |
-| `overload` | 150%, then 50% | How long until the backlog is gone? | ours |
-| `dense` | 8 pipelines, 12 partitions, 20 fields; search | The high density case | ours |
+| `overload` | 150%, then 50% | How long until the backlog is gone? | DQStream |
+| `dense` | 8 pipelines, 12 partitions, 20 fields; search | The high density case | DQStream |
 | `scaling` | The search on 2, 4 and 8 cores, with 4 pipelines of 8 partitions | What do more cores give? | Stream DaQ, section 5.1 |
 | `replay` (not yet) | 100,000 to 500,000 records as fast as possible; time windows of 1, 5, 30 and 60 min | Total time and throughput on finite streams | Stream DaQ, section 5.1 |
 
@@ -159,8 +159,9 @@ on a window, so that what is measured is the work of checking and not of reporti
 one thread without a broker, with `null_ratio` alone, with each other check added to it, and with
 all of them (`./dqdev bench -- core`). It then measures `null_ratio` alone and all checks on five
 more shapes of record (`tools/bench/src/shapes.rs`), because the reference record is the best
-case for the JSON reader: dense numeric fields and unread nested or escaped values cost about
-five times as much per record, 2.1 µs with all checks against 0.65 µs.
+case for the JSON reader: dense numeric fields and unread nested or escaped values cost
+several times as much per record; the figures are in
+[benchmarks](../benchmarks.md#backlog-and-single-thread).
 
 In `overload` and `fluctuating` the report includes the time series of latency, intake and
 backlog (Karimov, experiments 7 and 8). Event-time against processing-time latency under
@@ -168,7 +169,7 @@ overload (experiment 6) needs direct mode.
 
 `replay` reads a generated stream by default. Stream DaQ uses the
 [Reddit comments of May 2015](https://www.kaggle.com/datasets/kaggle/reddit-comments-may-2015);
-the data holds what people wrote, so it is neither committed nor downloaded by our tools. A file
+the data holds what people wrote, so it is neither committed nor downloaded by the tools here. A file
 the user has fetched can be given instead.
 
 ## Later: joins, sliding windows and clusters
@@ -199,7 +200,7 @@ Keys and joins across lanes need more design.
 Not built yet ([#74](https://github.com/cetingokhan/dqstream/issues/74)). Stream DaQ measures speed,
 not whether errors are found. The generator will therefore inject errors whose place it knows,
 modelled on the paper's motivating example. Errors that come in bursts over time matter most; the
-paper points to the Icewafl stream polluter for this, which we have not studied yet.
+paper points to the Icewafl stream polluter for this.
 
 | Injected | Found by | Check exists |
 |---|---|---|
@@ -246,7 +247,7 @@ Figures from either paper are never put beside those of DQStream: the hardware a
 | Peak memory under 100 MB at the reference load | See [benchmarks](../benchmarks.md) |
 | `smoke` in CI fails on a wrong result or more memory | Done, [below](#the-smoke-gate-in-ci) |
 
-Latency has no numeric target until it has been measured once. CI judges correctness and memory
+Latency has no numeric target. CI judges correctness and memory
 only; shared runners are too noisy for rates and latency.
 
 ### The smoke gate in CI

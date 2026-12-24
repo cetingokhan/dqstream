@@ -86,7 +86,8 @@ change them.
 - keep the results on the home page a table on narrow screens (#145)
 - skip the read errors queued while the broker was away (#143)
 - keep serving the consumer while a commit waits for a lost broker (#141)
-- findings of the second whole-project review (#128)
+- stop at the first poll if the `position_file` cannot be written, refuse a topic that starts with
+  `^`, and keep the values of settings out of debug output (#128)
 - stop when the Kafka sink is refused or a topic is gone (#115)
 - require window_size with window_duration (#112)
 - drop the windows of partitions that are taken away (#99)

@@ -9,10 +9,11 @@ you can rely on, and the [project plan](projectplan.en.md) where it is going.
 
 | You want to | Read |
 |---|---|
-| Run it | [Getting started](../README.md#getting-started) |
+| Try it on a stream of your own | [Quickstart](quickstart.md) |
+| Install and run it | [Running DQStream](running.md) |
 | Configure a pipeline | [Configuration](../README.md#configuration) |
-| Read from and write to Kafka | [Kafka provider](../providers/kafka/docs/index.md) |
-| Use files and the built-in checks | [Standard provider](../providers/standard/docs/index.md) |
+| Choose checks, or use files and HTTP | [Standard provider](../providers/standard/docs/index.md) |
+| Connect a stream broker | [Kafka provider](../providers/kafka/docs/index.md), the first one; others [are planned](../README.md#providers) |
 | Notice when a field's distribution drifts | [Detecting drift](drift.md) |
 | Use its results | [Result and configuration contracts](contracts.md) |
 | Know what a word means here, such as lane | [Terms](glossary.md) |
