@@ -146,13 +146,13 @@ targets:
 
 ## The allocation test
 
-Step 5 is tested, not left to review. `check_does_not_allocate_per_record`, in the
+A test checks step 5. `check_does_not_allocate_per_record`, in the
 [conformance kit](#the-conformance-kit), gives your check windows of 1,000 records and then of
 4,000, and counts the allocations of each. The counts have to be equal: what a window costs, such
 as the message that `finish` builds, is the same for both, and a record that costs an allocation
 shows as the difference. The first window of each size is not counted, so that what a check keeps
-between windows, such as the room of a set or the cache of a regular expression, is not held
-against it. All of this is done five times, each time with a new check, and the smallest count of
+between windows, such as the room of a set or the cache of a regular expression, does not make
+the test fail. All of this is done five times, each time with a new check, and the smallest count of
 each size is compared: other threads, such as that of the test harness, can only add to a count.
 
 The test is a file of its own, `tests/allocation.rs`, with one test in it. The counters are those
@@ -210,7 +210,7 @@ fn observe_does_not_allocate_per_record() {
 ```
 
 - **Give the values of a healthy stream.** Every window has to pass, and the kit fails if one does
-  not, so that a check which is given nothing it works with cannot pass for doing nothing. Mix the
+  not: a check that is given no value it can use allocates nothing, which would prove nothing. Mix the
   kinds of value as real records do, with some missing or null, and for a check that remembers
   values, give values that are all different: that is the most it has to remember.
 - **An exception is written down, with its reason.** If a check has to allocate for each record,

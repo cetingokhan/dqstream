@@ -352,8 +352,8 @@ Length is counted in Unicode scalar values, not UTF-8 bytes or grapheme clusters
 is matched without backtracking, so matching takes time linear in the length of the value for a
 fixed expression. The check borrows the text and keeps two counters for the window, and the
 matcher a cache of at most 2 MiB. An expression that needs a compiled program of more than
-2 MiB, or groups nested deeper than 100 levels, is refused when the check is built. Only the
-regular expression's own guarantee is claimed here; no benchmark of this check exists yet.
+2 MiB, or groups nested deeper than 100 levels, is refused when the check is built. What the check costs per record is in
+the [benchmarks](../../../docs/benchmarks.md#time-per-record-of-each-check).
 
 | Status | Severity | When |
 |---|---|---|
@@ -447,8 +447,8 @@ has bins: on a small window the index is high by chance alone. [Detecting
 drift](../../../docs/drift.md) walks through an example, from making the baseline to reading the
 results.
 
-- Numbers are counted, NaN included in neither; missing, null, text, boolean and composite values
-  are counted as `ignored`. A window with fewer numbers than `min_samples` has status `error`
+- Numbers are counted as `samples`; missing, null, text, boolean and composite values, and NaN, are
+  counted as `ignored`. A window with fewer numbers than `min_samples` has status `error`
   with severity `info`, which neither ends nor lengthens a row of
   [failing windows](../../../docs/running.md#alerts-after-several-failing-windows).
 - A bin that holds nothing, in the window or in the baseline, counts as a share of 0.0001, so
@@ -624,8 +624,8 @@ them if [`violations.max_records`](../../../docs/running.md#records-that-break-a
 - The HTTP output passes the conformance kit against a receiver of the tests: a success, `401`
   and `503`, and an address it refuses. The other statuses, timeouts, batches and TLS are in the
   provider's own tests. The notifier has no conformance kit; its own tests cover it.
-- The HTTP output returns only after every request was answered with a success, which is as much
-  as the receiver's answer is worth. A request is built in memory and holds at most
+- The HTTP output returns only after every request was answered with a success, so it relies on
+  the receiver to have stored them by then. A request is built in memory and holds at most
   `max_results_per_request` results. At most 64 KiB of an answer is read, and one connection to
   an endpoint is kept open between requests.
 - The HTTP output and notifier follow no redirect, use no proxy, and have no client

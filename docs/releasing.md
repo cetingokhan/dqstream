@@ -1,6 +1,6 @@
 # Releasing
 
-A release is a decision, not a side effect: merging publishes nothing. A maintainer prepares the
+Merging publishes nothing. A maintainer prepares the
 release in a pull request, tries it with a dry run, and then starts the publishing by hand.
 
 ## What a release publishes

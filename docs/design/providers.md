@@ -9,7 +9,7 @@ interfaces are in [`sdk/`](../../sdk/src/lib.rs), and how to implement them is i
 ## Goal
 
 Add a broker, a check, a destination, an alert channel or a metrics system **without changing
-DQStream itself**, in the spirit of Apache Airflow's providers. Every stream
+DQStream itself**, as Apache Airflow's providers do. Every stream
 broker is a provider, Kafka included.
 
 ## Core and providers
@@ -40,9 +40,8 @@ Rust has no stable ABI, so a plugin cannot simply be a Rust library that is load
 
 **A is used for sources and checks**, which sit on the path of every record. Outputs and
 notifiers carry little data, so they may also be separate containers fed over the network.
-It keeps the memory and safety goals. "Without changing DQStream" then means:
-write your own crate and build a binary with a few lines, instead of installing a package into a
-running system. D remains possible later, for checks only.
+This keeps the memory and safety goals. In practice you write your own crate and build a binary
+with a few lines of code; a package cannot be installed into a running system. D remains possible later, for checks only.
 
 ```rust
 use dqstream_provider_kafka::KafkaProvider;
@@ -134,7 +133,7 @@ Connections are declared once and reused, and secrets come from the environment:
 | Check | Report the error as that check's result; continue |
 
 `providers/standard` needs no external system. It serves tests, and as a second implementation of
-the source and output interfaces it shows early whether they are really broker independent.
+the source and output interfaces it shows early whether they depend on a broker.
 
 ## Rules
 

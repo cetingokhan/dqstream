@@ -24,9 +24,9 @@ committed offset starts at the earliest record of the topic.
 
 ### When partitions move
 
-The group moves partitions when an instance joins or leaves it, among them an instance that
-dropped out for being silent too long and two instances that overlap during a restart, and when
-partitions are added to the topic. What is taken away from an instance is dropped by it:
+The group moves partitions when an instance joins or leaves it, and when partitions are added to
+the topic. An instance that is silent for too long drops out of the group, and two instances that
+overlap during a restart move partitions too. An instance drops what is taken away from it:
 
 - Its open window, and completed windows that are not published yet, are neither published nor
   committed, and it is not closed as idle.
@@ -47,7 +47,7 @@ one: it reports the first, skips the rest, and still hands over a record that is
 reading goes on at the first poll after the brokers are back and the group is joined again, that
 is within one wait of 30 seconds plus the time the client needs to reconnect and rejoin; it does
 not depend on how long the brokers were away. The same holds while a commit or a publish waits
-and the consumer is only kept in its group. Errors that cannot get better still stop the
+and the consumer is only kept in its group. Permanent errors still stop the
 pipeline, as [below](#when-the-pipeline-stops).
 
 ## Output: `kafka`
@@ -100,7 +100,7 @@ once for several sources and sinks, declare a
 | `key_password` | Passphrase of `key_file`, if it has one |
 
 The brokers' certificate has to name the host that is connected to. Use `PLAIN` only with
-`sasl_ssl`: otherwise the password crosses the network as it is.
+`sasl_ssl`: otherwise the password crosses the network in plain text.
 
 ## When the pipeline stops
 

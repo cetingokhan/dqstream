@@ -111,9 +111,9 @@ How the current limit was chosen is in [decisions](decisions.md), and the design
 
 ## Allocation tests
 
-The rule that a record costs no allocation ([standards](standards.md#code)) is tested, not left to
-review. A test runs the same number of windows of 1,000 and of 4,000 records and compares the
-allocations in all: what a window costs is the same for both, and what a record costs shows as the
+Tests check the rule that a record costs no allocation ([standards](standards.md#code)). Each one
+runs the same number of windows of 1,000 and of 4,000 records and compares the total
+allocations: what a window costs is the same for both, and what a record costs shows as the
 difference. The kit is `dqstream_sdk::conformance`, see
 [writing a check](writing-a-check.md#the-allocation-test); it counts with
 [`stats_alloc`](https://docs.rs/stats_alloc), which only the kit and tests depend on.

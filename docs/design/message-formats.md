@@ -14,8 +14,8 @@ which order DQStream should add them without giving up its [memory rules](provid
   the payload with it. Never build a document tree.
 - **First step:** the interfaces, which are built. They change what the SDK promises, so they came
   before the SDK was published ([#43](https://github.com/cetingokhan/dqstream/issues/43)).
-- **Main risk:** not decoding speed but the registry: it brings network calls, failures and
-  untrusted schema ids onto the record path.
+- **Main risk:** the registry. It brings network calls, failures and untrusted schema ids onto the
+  record path.
 
 ## Which formats matter
 
@@ -32,7 +32,7 @@ deserializer (code search, 2026-12-22):
 | `KafkaJsonSchemaDeserializer` | 279 | JSON with a schema registry |
 
 This counts public code, not traffic. Private code, where Avro and Protobuf are
-common, is not in it. It suggests an order, not a ratio.
+common, is not in it. Use it for the order of the formats only.
 
 ## Related projects
 
@@ -85,8 +85,8 @@ One order of 15 fields with a nested record and a list of 8 items, the same cont
   skipped at once, and because the prototype checks UTF-8 only in the fields it reads. The Avro
   prototype walks every item and checks all text.
 - **Limits:** one record shape, one machine that was not otherwise idle, and no logical types,
-  recursive schemas, maps or merged messages tested. It shows the approach is worth building, not
-  what the finished decoder will reach.
+  recursive schemas, maps or merged messages tested. It shows that the approach is worth building.
+  The finished decoder may reach other figures.
 
 A finding for correctness: all 688 shortened versions of the Avro record were refused, but **22 of the
 740 shortened Protobuf records were accepted**. Protobuf cut between two fields is a valid message.
@@ -135,8 +135,8 @@ is a contract, so this needs [an issue first](../standards.md#behavior).
 - Formats start as a closed set inside the engine. They become an SDK extension point only when
   someone needs one that DQStream does not ship; that is easier to add than to take back.
 - Avro needs no reader's schema. Paths are looked up in each writer's schema, so a field that an
-  older producer did not have is `Missing`. That is what a quality check should see, not a default
-  filled in on the way.
+  older producer did not have is `Missing`. A quality check should see that, so no default is
+  filled in.
 - Whatever is left after an Avro record makes it malformed. It is the only sign of a wrong schema.
 
 ### When the schema is not known yet
@@ -157,7 +157,7 @@ the record. Fetching the schema is not.
 |---|---|
 | Registry down, slow or refusing for now | Pause and retry with backoff, commit nothing. **Never** count as malformed |
 | Registry refuses the credentials | Permanent error: stop the pipeline |
-| The id does not exist | Malformed. Remember the id for a short time, so that broken records do not become a flood of requests |
+| The id does not exist | Malformed. Remember the id for a short time, so that broken records do not cause a request each |
 | Schema cannot be parsed, or is too large or too deep | Malformed, logged once for each id |
 | A configured field is not in the schema | `Missing`, logged once for each schema |
 | Cache full | Drop the schema unused for longest. The limit is a setting |
@@ -204,14 +204,13 @@ Each step can be released alone and has a gate. A step that misses its gate is n
 |---|---|---|
 | **1. See the problem** | Share of unreadable records ([#84](https://github.com/cetingokhan/dqstream/issues/84)), built; tombstones counted apart, open | M3 |
 | **2. Interfaces** (built) | Stop signal in `RecordHandler`, headers and an optional payload in `Record`, exact integers in `Value`. Skip the 5 bytes of framed JSON | Before [#43](https://github.com/cetingokhan/dqstream/issues/43), in M4 |
-| **3. Text** ([#169](https://github.com/cetingokhan/dqstream/issues/169), [#170](https://github.com/cetingokhan/dqstream/issues/170), [#171](https://github.com/cetingokhan/dqstream/issues/171)) | The `format` setting and the decoder seam in the engine, which no other format needs before; `text`: the whole payload as one value; `regex` with named groups; then delimited text | First after v0.1 |
+| **3. Text** ([#169](https://github.com/cetingokhan/dqstream/issues/169), [#170](https://github.com/cetingokhan/dqstream/issues/170), [#171](https://github.com/cetingokhan/dqstream/issues/171)) | The `format` setting and the decoder interface in the engine, which no other format needs before; `text`: the whole payload as one value; `regex` with named groups; then delimited text | First after v0.1 |
 | **4. Avro from a file** ([#172](https://github.com/cetingokhan/dqstream/issues/172)) | Plan and walker with one schema from a file; no network | After v0.1 |
 | **5. Schema registry** ([#173](https://github.com/cetingokhan/dqstream/issues/173)) | Client as a provider, cache, failure rules above, both framings; Avro uses it | After v0.1 |
 | **6. Protobuf** ([#174](https://github.com/cetingokhan/dqstream/issues/174)) | Descriptor file first, then the registry, message indexes and imports | After v0.1 |
 | **7. On demand** ([#175](https://github.com/cetingokhan/dqstream/issues/175), [#176](https://github.com/cetingokhan/dqstream/issues/176)) | AWS Glue, MessagePack, CBOR, Avro single-object encoding | When someone asks |
 
-Step 4 comes before step 5 on purpose: the decoder is proven before failures of the network are
-added. A production Avro topic normally needs both.
+Step 4 comes before step 5 so that the decoder is tested before network failures are added. A production Avro topic normally needs both.
 
 ### Gates
 

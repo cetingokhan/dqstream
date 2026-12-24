@@ -71,8 +71,8 @@ What it proposes:
 | `null_ratio` | Every field | The same, from the share of records without a value |
 | `psi_drift` | Fields with at least 500 numbers, except those that only grow or are whole numbers that never repeat, as counters, times and identifiers do | `max_psi: 0.25`, against up to 10 bins that each hold about as many of the sampled numbers |
 
-**It is a start, not a finished configuration.** The thresholds say what the sample was like, which
-may be a bad day. Read them, and add what only you know: conditions between fields, patterns,
+**Review the file before you rely on it.** The thresholds follow the sample, which may be from a
+bad day. Check them, and add what only you know: conditions between fields, patterns,
 a [`state_file`](#alerts-after-several-failing-windows). The results go to the file
 `results.ndjson`. The file was checked as `dqstream check` does before it was written; its paths
 are relative to the folder that `profile` ran in.
@@ -245,16 +245,20 @@ several targets; each record is still read once.
 
 ## Records that break a rule
 
-Some checks judge single records: for [`null_ratio`](../providers/standard/docs/index.md#check-null_ratio),
-a record whose field is missing or `null`, and for
-[`duplicate_ratio`](../providers/standard/docs/index.md#check-duplicate_ratio), one whose value
-repeats an earlier one of its window, and for
-[`text_pattern`](../providers/standard/docs/index.md#check-text_pattern), a text value that
-breaks the pattern or the length bounds. For
-[`rule`](../providers/standard/docs/index.md#record-check-rule) it is a record that does not meet
-the condition, and for
-[`unreadable_ratio`](../providers/standard/docs/index.md#record-check-unreadable_ratio) one that
-could not be read. Their results count those records, as the
+Some checks judge single records. These records break the rule of:
+
+- [`null_ratio`](../providers/standard/docs/index.md#check-null_ratio): the field is missing or
+  `null`.
+- [`duplicate_ratio`](../providers/standard/docs/index.md#check-duplicate_ratio): the value repeats
+  an earlier one of its window.
+- [`text_pattern`](../providers/standard/docs/index.md#check-text_pattern): a text value breaks the
+  pattern or the length bounds.
+- [`rule`](../providers/standard/docs/index.md#record-check-rule): the record does not meet the
+  condition.
+- [`unreadable_ratio`](../providers/standard/docs/index.md#record-check-unreadable_ratio): the
+  record could not be read.
+
+The results count those records, as the
 [result contract](contracts.md#violations) describes. They name none of them unless the check is
 given a limit, which lists them by [position](glossary.md):
 
@@ -322,7 +326,7 @@ results that alert.
   from before what is left starts from zero.
 - After a restart, and after a partition was taken away, the count goes on only if reading
   resumes right behind a counted window. If it resumes further on, windows were missed, and the
-  count starts from zero: it rather alerts later than without cause.
+  count starts from zero: a late alert is better than a false one.
 - A topic whose offsets have gaps, through transaction markers or compaction, and a file with
   blank lines, can therefore start a count again at such a restart, although nothing was missed.
 - Records that are skipped while a partition is being read, such as those retention deletes
@@ -380,8 +384,8 @@ notifiers:
   which also takes the results of checks that could not decide (`status: error`). It works for
   every kind of sink. When nothing is left, the sink is not called: a window with only passing
   results is not written, and its position is committed as usual. The results keep their `id`.
-- A sink that takes only failures stays silent while everything passes; it does not say that all
-  is well. Watch the [health endpoint](#health) for that.
+- A sink that takes only failures writes nothing while everything passes, and nothing either when
+  DQStream has stopped. Watch the [health endpoint](#health) to tell the two apart.
 - It looks at `status`, not at `alert.firing`: with `alert_after`, a failed window that does not
   alert yet still reaches it. A notifier is still given only what fires.
 - An optional sink and a notifier are never waited for. Each has a queue of 8 batches of
