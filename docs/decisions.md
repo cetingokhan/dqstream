@@ -25,6 +25,34 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Where the search for the sustainable rate starts: a backlog vs the load test
+
+- **Date and version:** 2026-12-24, `0.1.0-rc.1` at commit `edec37b` (issue [#75](https://github.com/cetingokhan/dqstream/issues/75))
+- **Goal:** to find the highest rate of other tools without underrating them.
+- **Options:** (a) the search starts from 1.5 times what the tool reaches on a backlog of 3 million
+  records, or from what generator and broker carry in a burst; (b) it starts from 1.5 times the step
+  that the load test refused, or from 1.2 million if it refused none.
+- **Metrics:** whether the rate found agrees with the load test.
+- **Benchmark:** `sustainable` in `./dqdev compare`, on the server of the [comparison](comparison.md).
+- **Result:** with (a), Arroyo was searched below 464,000 records per second and ended at 449,000,
+  although it sustained 1,000,000 in the load test. With (b) it ended at 961,000. DQStream ended at
+  527,000 with (a) and 520,000 with (b).
+- **Chosen:** (b) for comparisons, with `--most`; (a) stays the default for DQStream alone, where the
+  backlog is not the limit.
+
+### Settings of the tools in the comparison: Deequ and Stream DaQ
+
+- **Date and version:** 2026-12-24, `0.1.0-rc.1` at commit `edec37b` (issue [#75](https://github.com/cetingokhan/dqstream/issues/75))
+- **Goal:** to measure each tool with the settings that suit it best.
+- **Options:** Deequ: a batch every 500 or 1,000 ms; with and without 60 s of warm-up. Stream DaQ:
+  200, 500 or 1,000 ms of waiting for late records.
+- **Metrics:** the highest step of the load test with only right results.
+- **Benchmark:** `load` in `./dqdev compare`, on the server of the [comparison](comparison.md).
+- **Result:** Deequ sustained 50,000 records per second with 1,000 ms and 25,000 with 500 ms;
+  without warm-up it did not keep up with 10,000. Stream DaQ sustained 25,000 with 200 ms and with
+  500 ms, but 200 ms gave a wrong result at 50,000; with 1,000 ms the last window never closed.
+- **Chosen:** Deequ: 1,000 ms, warm-up. Stream DaQ: 500 ms.
+
 ### Checks of several fields in the path of a record: inlined vs a function of their own
 
 - **Date and version:** 2026-12-23, `0.1.0-rc.1` at commit `5aee30a`, compared with `3c45ca6` (before

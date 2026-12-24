@@ -19,8 +19,8 @@ pub(crate) enum Window {
 pub(crate) struct Seen {
     /// Lane, counted over all topics.
     pub lane: u64,
-    /// Number of the field.
-    pub field: usize,
+    /// Number of the check, in the order given to [`Expectation::new`].
+    pub check: usize,
     /// Position of the window's first record.
     pub first: u64,
     /// Position of its last record.
@@ -29,8 +29,8 @@ pub(crate) struct Seen {
     pub record_count: u64,
     /// Records the result says could not be read.
     pub malformed: u64,
-    /// The null ratio the result reports.
-    pub observed: f64,
+    /// The value the result reports, if the check has one.
+    pub observed: Option<f64>,
 }
 
 /// Follows the results of a run and refuses the first one that is wrong.
@@ -40,9 +40,9 @@ pub(crate) struct Expectation {
     schedule: Schedule,
     /// How windows close.
     window: Window,
-    /// Checked fields.
-    fields: usize,
-    /// Per lane and field, the position the next window has to start at.
+    /// Every check: the number of its field, and its kind.
+    checks: Vec<(usize, &'static str)>,
+    /// Per lane and check, the position the next window has to start at.
     next: Vec<u64>,
     /// Per lane, how many of its records end up in a closed window.
     covered: Vec<u64>,
@@ -55,17 +55,21 @@ impl Expectation {
     ///
     /// * `schedule` - the records that are sent.
     /// * `window` - how the engine closes windows.
-    /// * `fields` - how many fields are checked.
-    pub(crate) fn new(schedule: Schedule, window: Window, fields: usize) -> Self {
+    /// * `checks` - every check, as the number of its field and its kind.
+    pub(crate) fn new(
+        schedule: Schedule,
+        window: Window,
+        checks: Vec<(usize, &'static str)>,
+    ) -> Self {
         let lanes = schedule.lanes();
         let mut expectation = Self {
             schedule,
             window,
-            fields,
+            checks,
             next: Vec::new(),
             covered: Vec::new(),
         };
-        expectation.next = vec![0; index(lanes) * fields];
+        expectation.next = vec![0; index(lanes) * expectation.checks.len()];
         expectation.covered = (0..lanes)
             .map(|lane| {
                 let mut first = 0;
@@ -119,7 +123,7 @@ impl Expectation {
     ///
     /// Returns what is wrong with it.
     pub(crate) fn take(&mut self, seen: Seen) -> Result<bool, String> {
-        let slot = index(seen.lane) * self.fields + seen.field;
+        let slot = index(seen.lane) * self.checks.len() + seen.check;
         let next = *self
             .next
             .get(slot)
@@ -140,10 +144,13 @@ impl Expectation {
         if seen.record_count != count || seen.malformed != 0 {
             return Err(format!("expected {count} readable records: {seen:?}"));
         }
-        let nulls = records::nulls(seen.lane, seen.field, seen.first, seen.last);
-        let ratio = crate::stats::float(nulls) / crate::stats::float(count);
-        if (seen.observed - ratio).abs() > 1e-9 {
-            return Err(format!("expected a null ratio of {ratio}: {seen:?}"));
+        let (field, kind) = self.checks[seen.check];
+        if let Some(expected) = observed(kind, seen.lane, field, seen.first, seen.last)
+            && seen
+                .observed
+                .is_none_or(|observed| (observed - expected).abs() > 1e-9)
+        {
+            return Err(format!("expected a {kind} of {expected}: {seen:?}"));
         }
         self.next[slot] = seen.last + 1;
         Ok(true)
@@ -154,24 +161,51 @@ impl Expectation {
         self.covered.iter().sum()
     }
 
-    /// The lanes whose windows have not all arrived: lane, the position reached by the field that
+    /// The lanes whose windows have not all arrived: lane, the position reached by the check that
     /// is furthest behind, and the position expected.
     pub(crate) fn behind(&self) -> Vec<(u64, u64, u64)> {
         (0..)
-            .zip(self.next.chunks(self.fields).zip(&self.covered))
-            .filter_map(|(lane, (fields, &covered))| {
-                let reached = fields.iter().copied().min().unwrap_or(0);
+            .zip(self.next.chunks(self.checks.len()).zip(&self.covered))
+            .filter_map(|(lane, (checks, &covered))| {
+                let reached = checks.iter().copied().min().unwrap_or(0);
                 (reached < covered).then_some((lane, reached, covered))
             })
             .collect()
     }
 
-    /// Every expected window of every field has arrived.
+    /// Every expected window of every check has arrived.
     pub(crate) fn complete(&self) -> bool {
         self.next
-            .chunks(self.fields)
+            .chunks(self.checks.len())
             .zip(&self.covered)
-            .all(|(fields, &covered)| fields.iter().all(|&next| next == covered))
+            .all(|(checks, &covered)| checks.iter().all(|&next| next == covered))
+    }
+}
+
+/// What a check has to observe on generated records; `None` if it reports no value, or one that
+/// is not worked out here.
+///
+/// # Arguments
+///
+/// * `kind` - of the check.
+/// * `lane` - the lane.
+/// * `field` - number of the field.
+/// * `first` - position of the window's first record.
+/// * `last` - position of its last record.
+fn observed(kind: &str, lane: u64, field: usize, first: u64, last: u64) -> Option<f64> {
+    let count = last - first + 1;
+    let nulls = records::nulls(lane, field, first, last);
+    let share = |part: u64, whole: u64| crate::stats::float(part) / crate::stats::float(whole);
+    match kind {
+        "null_ratio" => Some(share(nulls, count)),
+        "duplicate_ratio" => {
+            let values = count - nulls;
+            let distinct = records::distinct(lane, field, first, last);
+            (values > 0).then(|| share(values - distinct, values))
+        }
+        // Every generated text matches.
+        "text_pattern" => Some(0.0),
+        _ => None,
     }
 }
 
@@ -197,7 +231,11 @@ mod tests {
             seconds: 10,
             rate: 100,
         }];
-        Expectation::new(Schedule::new(phases, 2, false), window, 1)
+        Expectation::new(
+            Schedule::new(phases, 2, false),
+            window,
+            vec![(0, "null_ratio")],
+        )
     }
 
     #[expect(clippy::cast_precision_loss, reason = "a few hundred records")]
@@ -205,12 +243,12 @@ mod tests {
         let count = last - first + 1;
         Seen {
             lane,
-            field: 0,
+            check: 0,
             first,
             last,
             record_count: count,
             malformed: 0,
-            observed: records::nulls(lane, 0, first, last) as f64 / count as f64,
+            observed: Some(records::nulls(lane, 0, first, last) as f64 / count as f64),
         }
     }
 
@@ -232,10 +270,33 @@ mod tests {
         let mut expectation = expectation(Window::Count(200));
         assert!(expectation.take(right(0, 200, 399)).is_err());
         let wrong = Seen {
-            observed: 0.5,
+            observed: Some(0.5),
             ..right(0, 0, 199)
         };
         assert!(expectation.take(wrong).is_err());
+    }
+
+    #[test]
+    fn waits_for_every_check_and_compares_what_it_observed() {
+        let phases = vec![Phase {
+            seconds: 1,
+            rate: 100,
+        }];
+        let checks = vec![(0, "null_ratio"), (0, "duplicate_ratio")];
+        let mut expectation =
+            Expectation::new(Schedule::new(phases, 1, false), Window::Count(100), checks);
+        expectation.take(right(0, 0, 99)).expect("the right window");
+        assert!(!expectation.complete());
+        // 100 different numbers of which 5 are null.
+        let duplicates = |observed| Seen {
+            check: 1,
+            observed,
+            ..right(0, 0, 99)
+        };
+        assert!(expectation.take(duplicates(None)).is_err());
+        assert!(expectation.take(duplicates(Some(0.05))).is_err());
+        assert_eq!(expectation.take(duplicates(Some(0.0))), Ok(true));
+        assert!(expectation.complete());
     }
 
     #[test]

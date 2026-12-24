@@ -16,6 +16,8 @@ const NAMES: [&str; 5] = ["amount", "price", "currency", "segment", "items"];
 const TEMPLATES: u64 = 1000;
 /// One value in this many is null.
 const NULL_EVERY: u64 = 20;
+/// Different values of a numeric field, counting those that are null; [`TEMPLATES`] is a multiple.
+const VALUES: u64 = 500;
 /// How far the templates of neighboring lanes are apart.
 const LANE_SHIFT: u64 = 13;
 
@@ -72,6 +74,26 @@ pub(crate) fn nulls(lane: u64, field: usize, first: u64, last: u64) -> u64 {
     to / NULL_EVERY + 1 - from.div_ceil(NULL_EVERY)
 }
 
+/// How many different values, null left out, a field holds in a lane's records from `first` to
+/// `last`, both included.
+///
+/// # Arguments
+///
+/// * `lane` - the lane, counted over all topics.
+/// * `field` - number of the field.
+/// * `first` - position of the first record.
+/// * `last` - position of the last record, at least `first`.
+pub(crate) fn distinct(lane: u64, field: usize, first: u64, last: u64) -> u64 {
+    if holds_text(field) {
+        return u64::from(nulls(lane, field, first, last) < last - first + 1);
+    }
+    // The values start over after `VALUES` templates, nulls included.
+    let start = template(lane, first);
+    (start..=start + (last - first).min(VALUES - 1))
+        .filter(|template| !(template + salt(field)).is_multiple_of(NULL_EVERY))
+        .count() as u64
+}
+
 /// The prepared records.
 #[derive(Debug)]
 pub(crate) struct Records {
@@ -95,7 +117,7 @@ impl Records {
                     } else if holds_text(field) {
                         r#""standard""#.to_string()
                     } else {
-                        format!("{}.25", template % 500)
+                        format!("{}.25", template % VALUES)
                     };
                     format!(r#""{}":{value}"#, field_name(field))
                 };
@@ -127,7 +149,9 @@ impl Records {
 
 #[cfg(test)]
 mod tests {
-    use super::{RECORD_BYTES, Records, field_name, nulls};
+    use std::collections::HashSet;
+
+    use super::{RECORD_BYTES, Records, distinct, field_name, nulls};
 
     #[test]
     fn counts_the_nulls_that_the_records_hold() {
@@ -142,6 +166,30 @@ mod tests {
                 })
                 .count();
             assert_eq!(nulls(lane, field, first, last), counted as u64);
+        }
+    }
+
+    #[test]
+    fn counts_the_different_values_that_the_records_hold() {
+        let records = Records::new(5);
+        for (lane, field, first, last) in [
+            (0, 0, 0, 0),
+            (0, 0, 1, 40),
+            (2, 1, 700, 1_300),
+            (1, 4, 7, 5_000),
+            (0, 2, 3, 900),
+            (0, 2, 14, 14),
+        ] {
+            let name = field_name(field);
+            let values: HashSet<String> = (first..=last)
+                .filter_map(|number| {
+                    let record: serde_json::Value =
+                        serde_json::from_slice(records.payload(lane, number)).expect("JSON");
+                    let value = &record["payload"][&name];
+                    (!value.is_null()).then(|| value.to_string())
+                })
+                .collect();
+            assert_eq!(distinct(lane, field, first, last), values.len() as u64);
         }
     }
 

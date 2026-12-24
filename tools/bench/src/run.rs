@@ -25,14 +25,13 @@ use crate::{
     records::{Records, field_name},
     schedule::{Phase, Schedule},
     stats::{Latency, float, slope},
+    tool::{self, Limits, Tool},
 };
 
 /// GiB of input topics the broker keeps in a paced run unless the command line says otherwise.
 pub(crate) const KEPT_GIB: u64 = 12;
 /// How long the last results may take after the last record.
 const PATIENCE: Duration = Duration::from_secs(600);
-/// Time the engine gets to join its consumer group before the first record is due.
-const JOIN: Duration = Duration::from_secs(4);
 /// Lines of the engine's log that go with the error of a failed run; they often say why.
 const LOG_LINES: usize = 20;
 /// Unfinished lanes named in the error of a failed run.
@@ -125,6 +124,9 @@ pub(crate) struct Measured {
     pub waiting_seconds: f64,
     /// Peak resident memory of the engine.
     pub peak_mib: f64,
+    /// Most memory charged to the control group of a limited engine, cached files included.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub charged_mib: Option<f64>,
     /// Processor seconds per million records, after warm-up.
     pub cpu_seconds_per_million: f64,
     /// Cores in use on average, after warm-up.
@@ -142,6 +144,11 @@ pub(crate) struct Measured {
 pub(crate) struct CaughtUp {
     /// Records per second, from the start of the engine to the last result.
     pub rate: f64,
+    /// Records per second between the first and the last result, which leaves out what the engine
+    /// needs to start; 0 if all results came at once.
+    pub rate_once_started: f64,
+    /// Seconds from the start of the engine to its first result.
+    pub first_result_seconds: f64,
     /// Peak resident memory of the engine.
     pub peak_mib: f64,
 }
@@ -165,6 +172,12 @@ pub(crate) struct Setup {
     pub max_rss_mib: Option<u64>,
     /// GiB of input topics the broker keeps in a paced run, over all partitions written.
     pub kept_gib: u64,
+    /// What is measured.
+    pub tool: Tool,
+    /// What it may use; anything if `None`.
+    pub limits: Option<Limits>,
+    /// Processes of `dqstream` that share the work.
+    pub processes: usize,
 }
 
 /// The topics of one run.
@@ -186,8 +199,10 @@ struct Observer {
     expectation: Expectation,
     /// Partitions of each input topic.
     partitions: u64,
-    /// Field names, in their order.
-    fields: Vec<String>,
+    /// Every check, as the name of its field and its kind, in the order of the expectation.
+    checks: Vec<(String, &'static str)>,
+    /// When the first result was read, and the records covered at that time.
+    first: Option<(Instant, u64)>,
     /// Records covered so far.
     covered: u64,
     /// When the schedule starts, by the monotonic clock that paces the generator.
@@ -225,7 +240,7 @@ impl Observer {
         Ok(())
     }
 
-    /// Checks one result and, for the first field, notes its latency.
+    /// Checks one result and, for the first check, notes its latency.
     ///
     /// # Arguments
     ///
@@ -244,36 +259,35 @@ impl Observer {
             .and_then(|name| name.strip_prefix('p'))
             .and_then(|name| name.parse().ok())
             .context("a result of an unknown pipeline")?;
-        // Only `null_ratio` is compared with what was sent. The others have to have judged the
-        // values they read: a window they could not judge would say little about their cost.
-        let kind = result["check"]["kind"].as_str().unwrap_or_default();
-        if kind != "null_ratio" {
-            ensure!(
-                result["status"] == "passed",
-                "the run is void: {kind} did not pass on generated records: {result}"
-            );
-            return Ok(());
-        }
-        let field = self
-            .fields
+        // The generated records pass every check. A window that a check could not judge would say
+        // little about its cost.
+        ensure!(
+            result["status"] == "passed",
+            "the run is void: a check did not pass on generated records: {result}"
+        );
+        let check = self
+            .checks
             .iter()
-            .position(|name| result["target"] == name.as_str())
-            .context("a result of an unknown field")?;
+            .position(|(field, kind)| {
+                result["target"] == field.as_str() && result["check"]["kind"] == *kind
+            })
+            .context("a result of an unknown check")?;
         let seen = Seen {
             lane: pipeline * self.partitions + number(&window["lane"])?,
-            field,
+            check,
             first: number(&window["first_position"])?,
             last: number(&window["last_position"])?,
             record_count: number(&window["record_count"])?,
             malformed: number(&result["records"]["malformed"])?,
-            observed: result["observed"].as_f64().context("no observed value")?,
+            observed: result["observed"].as_f64(),
         };
         let new = self
             .expectation
             .take(seen)
             .map_err(|wrong| anyhow!("the run is void: {wrong}"))?;
-        if new && field == 0 {
+        if new && check == 0 {
             self.covered += seen.record_count;
+            self.first.get_or_insert((Instant::now(), self.covered));
             let end: jiff::Timestamp = window["end_time"]
                 .as_str()
                 .context("a result without an end time")?
@@ -292,6 +306,21 @@ fn now_ms() -> Result<i64> {
     Ok(i64::try_from(
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
     )?)
+}
+
+/// The latest time not after `at` at which a window of a duration starts, if windows are counted
+/// from the epoch, as other tools do. `dqstream` starts a window with its first record; with a
+/// record every millisecond in each lane, both mean the same windows.
+///
+/// # Arguments
+///
+/// * `at` - milliseconds since the Unix epoch.
+/// * `window` - how windows close; a number of records needs no alignment.
+fn aligned(at: i64, window: Window) -> Result<i64> {
+    Ok(match window {
+        Window::Count(_) => at,
+        Window::Duration(millis) => at - at.rem_euclid(i64::try_from(millis)?),
+    })
 }
 
 /// Kibibytes as mebibytes.
@@ -367,6 +396,20 @@ impl Setup {
     /// * `topics` - what it reads and writes.
     fn start(&self, load: &Load, topics: &Topics) -> Result<Engine> {
         let Broker { address } = &self.broker;
+        if let Some(adapter) = self.tool.adapter() {
+            let limits = self
+                .limits
+                .context("another tool is measured with limits: give --cores and --memory-mib")?;
+            let work = tool::work(
+                address,
+                &topics.inputs,
+                &topics.results,
+                load,
+                self.checks,
+                limits,
+            )?;
+            return Engine::adapter(&adapter, &self.directory, &work, limits);
+        }
         let processing = match load.window {
             Window::Count(records) => format!("window_size: {records}"),
             // A duration needs a size as well; this one is never reached.
@@ -396,7 +439,14 @@ impl Setup {
                 )?;
             }
         }
-        Engine::start(&self.engine, &self.directory, &yaml, load.cores)
+        Engine::start(
+            &self.engine,
+            &self.directory,
+            &yaml,
+            load.cores,
+            self.limits,
+            self.processes,
+        )
     }
 
     /// The observer of a run.
@@ -414,14 +464,24 @@ impl Setup {
         start: Instant,
         epoch_ms: i64,
     ) -> Result<Observer> {
+        let checks: Vec<(usize, &'static str)> = (0..load.fields)
+            .flat_map(|field| {
+                let kinds = self.checks.of(field).into_iter();
+                kinds.map(move |(kind, _)| (field, kind))
+            })
+            .collect();
         Ok(Observer {
             consumer: self.broker.reader(
                 std::slice::from_ref(&topics.results),
                 &format!("{}-watch", topics.run),
             )?,
-            expectation: Expectation::new(load.schedule(), load.window, load.fields),
             partitions: load.partitions,
-            fields: (0..load.fields).map(field_name).collect(),
+            checks: checks
+                .iter()
+                .map(|(field, kind)| (field_name(*field), *kind))
+                .collect(),
+            expectation: Expectation::new(load.schedule(), load.window, checks),
+            first: None,
             covered: 0,
             start,
             epoch_ms,
@@ -456,7 +516,8 @@ impl Setup {
     ///
     /// * `error` - why the run failed.
     pub(crate) fn with_log(&self, error: &anyhow::Error) -> anyhow::Error {
-        let log = fs::read_to_string(self.directory.join("engine.log")).unwrap_or_default();
+        let read = |file| fs::read_to_string(self.directory.join(file)).unwrap_or_default();
+        let log = read("engine.log") + &read("adapter.err");
         let lines: Vec<&str> = log.lines().collect();
         let last = lines[lines.len().saturating_sub(LOG_LINES)..].join("\n");
         anyhow!("{error:#}\nlast lines of the engine's log:\n{last}")
@@ -471,7 +532,7 @@ impl Setup {
         let topics = self.topics(load, None)?;
         let records = Records::new(load.fields);
         let schedule = load.schedule();
-        let epoch_ms = now_ms()? - i64::try_from(schedule.millis())?;
+        let epoch_ms = aligned(now_ms()? - i64::try_from(schedule.millis())?, load.window)?;
         Feed {
             broker: &self.broker,
             topics: &topics.inputs,
@@ -487,11 +548,33 @@ impl Setup {
         let peak =
             drain(&mut observer, &mut engine, start).map_err(|error| self.with_log(&error))?;
         let rate = float(observer.covered) / start.elapsed().as_secs_f64();
+        let (first, covered) = observer.first.context("no result")?;
+        let rest = float(observer.covered - covered);
+        let rate_once_started = if rest > 0.0 {
+            rest / first.elapsed().as_secs_f64()
+        } else {
+            0.0
+        };
         drop(engine);
         self.remove(topics)?;
         let peak_mib = mib(peak);
         within_limit(self.max_rss_mib, peak_mib)?;
-        Ok(CaughtUp { rate, peak_mib })
+        Ok(CaughtUp {
+            rate,
+            rate_once_started,
+            first_result_seconds: first.duration_since(start).as_secs_f64(),
+            peak_mib,
+        })
+    }
+
+    /// What is sent before a run when tools are compared: some seconds at a low rate, the same for
+    /// every tool. Spark compiles its queries when the first records arrive, for longer than a
+    /// tool may be behind. It counts for nothing but the peak of the memory.
+    fn lead_in(&self) -> Option<Phase> {
+        self.limits.map(|_| Phase {
+            seconds: 45,
+            rate: 5000,
+        })
     }
 
     /// Sends the load on its schedule and measures the engine while it takes it.
@@ -501,6 +584,15 @@ impl Setup {
     /// * `load` - what to send.
     /// * `warm_up` - share of the run, in percent, that is left out of the figures.
     pub(crate) fn paced(&self, load: &Load, warm_up: u64) -> Result<Measured> {
+        let lead_ms = u64::from(self.lead_in().map_or(0, |lead| lead.seconds)) * 1000;
+        let load = &Load {
+            phases: self
+                .lead_in()
+                .into_iter()
+                .chain(load.phases.clone())
+                .collect(),
+            ..load.clone()
+        };
         let schedule = load.schedule();
         let rate = load.phases.last().context("a load without a rate")?.rate;
         let busy = if load.skew {
@@ -511,8 +603,14 @@ impl Setup {
         let topics = self.topics(load, Some((self.kept_gib << 30) / busy))?;
         let records = Records::new(load.fields);
         let mut engine = self.start(load, &topics)?;
-        let start = Instant::now() + JOIN;
-        let epoch_ms = now_ms()? + i64::try_from(JOIN.as_millis())?;
+        let (now, now_ms) = (Instant::now(), now_ms()?);
+        let joined = now_ms + i64::try_from(self.tool.join().as_millis())?;
+        // The start of the next window, so that no time is due before the tool has joined.
+        let epoch_ms = match load.window {
+            Window::Count(_) => joined,
+            Window::Duration(millis) => aligned(joined + i64::try_from(millis)? - 1, load.window)?,
+        };
+        let start = now + Duration::from_millis(u64::try_from(epoch_ms - now_ms)?);
         let mut observer = self.observer(load, &topics, start, epoch_ms)?;
         let feed = Feed {
             broker: &self.broker,
@@ -528,7 +626,7 @@ impl Setup {
             Window::Duration(millis) => rate * millis / 1000,
         };
         let stop = AtomicBool::new(false);
-        let warm_up_ms = schedule.millis() * warm_up / 100;
+        let warm_up_ms = lead_ms + (schedule.millis() - lead_ms) * warm_up / 100;
         let watched = thread::scope(|scope| {
             let writer = scope.spawn(|| feed.run(Some(start), &stop));
             let watched = watch(
@@ -536,7 +634,7 @@ impl Setup {
                 &mut engine,
                 &schedule,
                 load.give_up_after.map(|seconds| seconds * rate + open),
-                (start, warm_up_ms),
+                (start, lead_ms, warm_up_ms),
             );
             stop.store(true, Ordering::Relaxed);
             let late = writer
@@ -572,11 +670,12 @@ impl Setup {
             latency_slope: slope(&after),
             waiting_seconds: float(waiting) / float(rate),
             peak_mib,
+            charged_mib: watched.used_at_end.charged_kib.map(mib),
             cpu_seconds_per_million: cpu * 1e6 / float(taken.max(1)),
             cores_busy: cpu / seconds,
             generator_late_ms,
             gave_up: watched.gave_up,
-            series: series(&observer.samples, watched.seconds),
+            series: series(&observer.samples, watched.seconds, lead_ms / 1000),
         })
     }
 }
@@ -646,15 +745,16 @@ struct Watched {
 /// * `engine` - the system under test.
 /// * `schedule` - what is being sent.
 /// * `most_waiting` - give up when more records than this wait.
-/// * `timing` - when the schedule starts, and how many milliseconds are warm-up.
+/// * `timing` - when the schedule starts, and by which of its milliseconds the lead-in and the
+///   warm-up are over.
 fn watch(
     observer: &mut Observer,
     engine: &mut Engine,
     schedule: &Schedule,
     most_waiting: Option<u64>,
-    timing: (Instant, u64),
+    timing: (Instant, u64, u64),
 ) -> Result<Watched> {
-    let (start, warm_up_ms) = timing;
+    let (start, lead_ms, warm_up_ms) = timing;
     let mut warm = None;
     let mut end = None;
     let mut peak_kib = 0;
@@ -684,7 +784,8 @@ fn watch(
         if end.is_none() && now >= schedule.millis() {
             end = Some((observer.covered, used));
         }
-        let gave_up = end.is_none() && most_waiting.is_some_and(|most| waiting > most);
+        let gave_up =
+            end.is_none() && now >= lead_ms && most_waiting.is_some_and(|most| waiting > most);
         let complete = end.is_some() && observer.expectation.complete();
         if gave_up || complete {
             let end = end.unwrap_or((observer.covered, used));
@@ -711,7 +812,8 @@ fn watch(
 ///
 /// * `samples` - event time in seconds and latency of every window.
 /// * `seconds` - records taken in and waiting, per second.
-fn series(samples: &[(f64, f64)], seconds: BTreeMap<u64, (u64, u64)>) -> Vec<Second> {
+/// * `lead` - seconds of the lead-in, which is left out.
+fn series(samples: &[(f64, f64)], seconds: BTreeMap<u64, (u64, u64)>, lead: u64) -> Vec<Second> {
     let mut latencies: BTreeMap<u64, (f64, u64)> = BTreeMap::new();
     for &(since, latency) in samples {
         #[expect(
@@ -725,8 +827,9 @@ fn series(samples: &[(f64, f64)], seconds: BTreeMap<u64, (u64, u64)>) -> Vec<Sec
     }
     seconds
         .into_iter()
+        .filter(|(second, _)| *second >= lead)
         .map(|(second, (taken_in, waiting))| Second {
-            at: second,
+            at: second - lead,
             latency_ms: latencies
                 .get(&second)
                 .map_or(0.0, |(sum, count)| sum / float(*count)),
@@ -738,7 +841,14 @@ fn series(samples: &[(f64, f64)], seconds: BTreeMap<u64, (u64, u64)>) -> Vec<Sec
 
 #[cfg(test)]
 mod tests {
-    use super::within_limit;
+    use super::{Window, aligned, within_limit};
+
+    #[test]
+    fn starts_windows_of_a_duration_on_their_multiples() {
+        let at = |window| aligned(12_345, window).expect("in range");
+        assert_eq!(at(Window::Duration(1000)), 12_000);
+        assert_eq!(at(Window::Count(1000)), 12_345);
+    }
 
     #[test]
     fn fails_only_above_the_memory_limit() {

@@ -15,8 +15,9 @@ use crate::{
 };
 
 /// The scenarios, in the order `all` runs them: the search comes before those that use its rate.
-pub(crate) const NAMES: [&str; 11] = [
+pub(crate) const NAMES: [&str; 12] = [
     "smoke",
+    "load",
     "reference",
     "soak",
     "catch-up",
@@ -31,10 +32,19 @@ pub(crate) const NAMES: [&str; 11] = [
 
 /// Records per second of the reference load.
 const REFERENCE: u64 = 100_000;
+/// Records per second of the steps of the load test.
+const STEPS: [u64; 13] = [
+    10_000, 25_000, 50_000, 100_000, 200_000, 300_000, 400_000, 500_000, 600_000, 700_000, 800_000,
+    900_000, 1_000_000,
+];
 /// Length of a measured run in seconds; a quarter of it is warm-up.
 const SECONDS: u32 = 160;
 /// Share of a run that is warm-up, in percent (Karimov et al.).
 const WARM_UP: u64 = 25;
+/// A backlog of windows of a duration: records per second of their timestamps.
+const BACKLOG_RATE: u64 = 100_000;
+/// Seconds that such a backlog covers.
+const BACKLOG_SECONDS: u32 = 30;
 /// Length of one step of the search for the sustainable rate.
 const PROBE_SECONDS: u32 = 60;
 /// Most the latency of a sustained rate grows, in milliseconds per second.
@@ -58,6 +68,25 @@ pub(crate) struct Options {
     pub runs: u32,
     /// Sustainable rate to use; found by `sustainable` if not given.
     pub rate: Option<u64>,
+    /// Records per second of `reference` and `windows`, those of the reference load if not given;
+    /// or the one step of `load` to measure.
+    pub load: Option<u64>,
+    /// Where the search for the sustainable rate starts from, instead of what the engine reaches
+    /// on a backlog. A tool may sustain more on live records than on a backlog.
+    pub most: Option<u64>,
+    /// How windows close; 1,000 records if not given. With a duration, `windows` and `catch-up`
+    /// try other durations instead of other sizes.
+    pub window: Option<Window>,
+}
+
+impl Options {
+    /// The reference load with the window that was asked for, without a rate.
+    fn base(&self) -> Load {
+        Load {
+            window: self.window.unwrap_or(Load::default().window),
+            ..Load::default()
+        }
+    }
 }
 
 /// The figures of several runs of one load.
@@ -101,6 +130,8 @@ struct Probe {
     generator_late_ms: u64,
     /// The run was stopped early.
     gave_up: bool,
+    /// Why the rate could not be measured, which counts as not sustained.
+    error: Option<String>,
 }
 
 /// The search for the sustainable rate.
@@ -108,8 +139,11 @@ struct Probe {
 struct Search {
     /// What generator and broker carry alone, in records per second.
     ceiling: f64,
-    /// What the engine reaches on a backlog.
-    catch_up: f64,
+    /// What the engine reaches on a backlog; with windows of a duration, half as much again.
+    /// Absent if the search was told where to start.
+    catch_up: Option<f64>,
+    /// The search was between 0 and this rate, which was not tried itself.
+    below: u64,
     /// The steps taken.
     probes: Vec<Probe>,
     /// The highest rate found that was sustained.
@@ -129,7 +163,8 @@ struct Search {
 /// * `name` - one of [`NAMES`].
 /// * `options` - runs and the sustainable rate; `sustainable` sets the latter.
 pub(crate) fn run(setup: &Setup, name: &str, options: &mut Options) -> Result<Value> {
-    let reference = Load::default();
+    let reference = options.base();
+    let steady = options.load.unwrap_or(REFERENCE);
     let value = match name {
         "smoke" => {
             let smoke = repeat(setup, &reference.at(10_000, 60), 1)?;
@@ -144,15 +179,12 @@ pub(crate) fn run(setup: &Setup, name: &str, options: &mut Options) -> Result<Va
             }
             json!(smoke)
         }
-        "reference" => json!(repeat(
-            setup,
-            &reference.at(REFERENCE, SECONDS),
-            options.runs
-        )?),
+        "load" => load_test(setup, &reference, options.load)?,
+        "reference" => json!(repeat(setup, &reference.at(steady, SECONDS), options.runs)?),
         "soak" => json!(repeat(setup, &reference.at(REFERENCE, 600), 1)?),
-        "catch-up" => catch_up(setup, options.runs)?,
+        "catch-up" => catch_up(setup, options)?,
         "sustainable" => {
-            let found = search(setup, &reference)?;
+            let found = search(setup, &reference, options.most)?;
             options.rate = Some(found.rate);
             let full = reference.at(found.rate, SECONDS);
             let most = reference.at(found.rate * 9 / 10, SECONDS);
@@ -162,7 +194,7 @@ pub(crate) fn run(setup: &Setup, name: &str, options: &mut Options) -> Result<Va
                 "at_90_percent": repeat(setup, &most, options.runs)?,
             })
         }
-        "windows" => windows(setup)?,
+        "windows" => windows(setup, options, steady)?,
         "skew" => {
             let twelve = Load {
                 partitions: 12,
@@ -177,8 +209,8 @@ pub(crate) fn run(setup: &Setup, name: &str, options: &mut Options) -> Result<Va
                 "one_partition": repeat(setup, &skewed.at(REFERENCE, SECONDS), 1)?,
             })
         }
-        "fluctuating" => fluctuating(setup, rate(options)?)?,
-        "overload" => overload(setup, rate(options)?)?,
+        "fluctuating" => fluctuating(setup, &reference, rate(options)?)?,
+        "overload" => overload(setup, &reference, rate(options)?)?,
         "dense" => {
             let dense = Load {
                 pipelines: 8,
@@ -186,7 +218,7 @@ pub(crate) fn run(setup: &Setup, name: &str, options: &mut Options) -> Result<Va
                 fields: 20,
                 ..reference
             };
-            let found = search(setup, &dense)?;
+            let found = search(setup, &dense, None)?;
             let full = dense.at(found.rate, SECONDS);
             json!({ "search": found, "at_100_percent": repeat(setup, &full, 1)? })
         }
@@ -272,32 +304,121 @@ fn repeat(setup: &Setup, load: &Load, runs: u32) -> Result<Repeated> {
     })
 }
 
+/// Raises the load step by step until the engine does not keep up: latency, memory and processor
+/// time at each step. One run of each.
+///
+/// # Arguments
+///
+/// * `setup` - broker, engine and working folder.
+/// * `load` - without rates.
+/// * `only` - the one step to measure, to repeat it; all steps if not given.
+fn load_test(setup: &Setup, load: &Load, only: Option<u64>) -> Result<Value> {
+    let mut steps = Vec::new();
+    for rate in only.map_or_else(|| STEPS.to_vec(), |rate| vec![rate]) {
+        let step = match repeat(setup, &load.at(rate, PROBE_SECONDS), 1) {
+            Ok(step) => step,
+            // The steps before still count.
+            Err(error) if !steps.is_empty() => {
+                println!("  {rate} records/s could not be measured: {error:#}");
+                steps.push(json!({ "rate": rate, "error": format!("{error:#}") }));
+                break;
+            }
+            Err(error) => return Err(error),
+        };
+        let sustained = step.kept_up && step.runs.iter().all(keeps_up);
+        println!(
+            "  {rate} records/s: {}",
+            if sustained {
+                "sustained"
+            } else {
+                "not sustained"
+            }
+        );
+        steps.push(json!({ "rate": rate, "sustained": sustained, "result": step }));
+        if !sustained {
+            break;
+        }
+    }
+    Ok(json!(steps))
+}
+
+/// Whether the engine sustained the rate of a run (Karimov et al., definition 5).
+///
+/// # Arguments
+///
+/// * `run` - what was measured.
+fn keeps_up(run: &Measured) -> bool {
+    !run.gave_up && run.latency_slope <= MOST_SLOPE && run.waiting_seconds <= MOST_WAITING
+}
+
 /// The engine works through a backlog, with small and with large windows.
 ///
 /// # Arguments
 ///
 /// * `setup` - broker, engine and working folder.
-/// * `runs` - how often each is measured.
-fn catch_up(setup: &Setup, runs: u32) -> Result<Value> {
+/// * `options` - how often each is measured, and whether windows are a duration.
+fn catch_up(setup: &Setup, options: &Options) -> Result<Value> {
     let mut windows = Vec::new();
-    for size in [1000, 100_000] {
+    // With a duration, the records have to be spread over several windows.
+    let loads = match options.window {
+        Some(Window::Duration(_)) => [Window::Duration(1000), Window::Duration(10_000)]
+            .map(|window| (window, BACKLOG_RATE, BACKLOG_SECONDS)),
+        _ => [Window::Count(1000), Window::Count(100_000)].map(|window| (window, 1_500_000, 1)),
+    };
+    for (window, rate, seconds) in loads {
+        let size = match window {
+            Window::Count(size) => json!(size),
+            Window::Duration(millis) => json!(format!("{} s", millis / 1000)),
+        };
         let load = Load {
-            window: Window::Count(size),
+            window,
             ..Load::default()
         }
-        .at(1_500_000, 1);
-        let measured: Vec<CaughtUp> = (0..runs.max(1))
+        .at(rate, seconds);
+        let measured: Vec<CaughtUp> = (0..options.runs.max(1))
             .map(|_| setup.catch_up(&load))
             .collect::<Result<_>>()?;
         let rate = Spread::of(measured.iter().map(|run| run.rate));
         let peak_mib = Spread::of(measured.iter().map(|run| run.peak_mib));
+        let started = Spread::of(measured.iter().map(|run| run.rate_once_started));
+        let first = Spread::of(measured.iter().map(|run| run.first_result_seconds));
         println!(
-            "  catching up, window {size}: {:.0} records/s, peak {:.0} MiB",
-            rate.median, peak_mib.median
+            "  catching up, window {size}: {:.0} records/s ({:.0} after the first result, which \
+             took {:.1} s), peak {:.0} MiB",
+            rate.median, started.median, first.median, peak_mib.median
         );
-        windows.push(json!({ "window": size, "rate": rate, "peak_mib": peak_mib }));
+        windows.push(json!({
+            "window": size,
+            "rate": rate,
+            "rate_once_started": started,
+            "first_result_seconds": first,
+            "peak_mib": peak_mib,
+        }));
     }
     Ok(json!(windows))
+}
+
+/// Measures one step of the search. A late generator says nothing about the engine, so such a run
+/// is repeated.
+///
+/// # Arguments
+///
+/// * `setup` - broker, engine and working folder.
+/// * `step` - the load of the step.
+/// * `rate` - its records per second.
+fn tried(setup: &Setup, step: &Load, rate: u64) -> Result<Measured> {
+    let mut run = setup.paced(step, WARM_UP)?;
+    for _ in 0..MOST_VOID {
+        if run.generator_late_ms <= MOST_LATE_MS {
+            break;
+        }
+        println!(
+            "  {rate} records/s: void, the generator fell {} ms behind",
+            run.generator_late_ms
+        );
+        run = setup.paced(step, WARM_UP)?;
+    }
+    Ok(run)
 }
 
 /// Bisects for the highest rate at which the latency does not keep growing (Karimov et al.,
@@ -307,11 +428,23 @@ fn catch_up(setup: &Setup, runs: u32) -> Result<Value> {
 ///
 /// * `setup` - broker, engine and working folder.
 /// * `load` - without rates.
-fn search(setup: &Setup, load: &Load) -> Result<Search> {
+/// * `most` - the upper bound of the search; measured with a backlog if not given.
+fn search(setup: &Setup, load: &Load, most: Option<u64>) -> Result<Search> {
     let ceiling = setup.ceiling(load)?;
     println!("  generator and broker alone: {ceiling:.0} records/s");
-    let catch_up = setup.catch_up(&load.at(3_000_000, 1))?.rate;
-    println!("  engine on a backlog: {catch_up:.0} records/s");
+    let catch_up = match (most, load.window) {
+        (Some(_), _) => None,
+        (None, Window::Count(_)) => Some(setup.catch_up(&load.at(3_000_000, 1))?.rate),
+        // What a tool needs to start says nothing about its rate, and some hold results back, so
+        // the search starts above the figure.
+        (None, Window::Duration(_)) => {
+            let run = setup.catch_up(&load.at(BACKLOG_RATE, BACKLOG_SECONDS))?;
+            Some(1.5 * run.rate.max(run.rate_once_started))
+        }
+    };
+    if let Some(rate) = catch_up {
+        println!("  engine on a backlog, highest rate to try: {rate:.0} records/s");
+    }
     let thousands = |rate: f64| {
         #[expect(
             clippy::cast_possible_truncation,
@@ -321,7 +454,11 @@ fn search(setup: &Setup, load: &Load) -> Result<Search> {
         let rate = rate as u64;
         rate / 1000 * 1000
     };
-    let (mut low, mut high) = (0, thousands(ceiling.min(catch_up)));
+    // A given bound may be above the ceiling, which is a short burst: the schedule of the
+    // generator shows whether a rate could be tried.
+    let below = most.unwrap_or_else(|| thousands(catch_up.map_or(ceiling, |c| c.min(ceiling))));
+    println!("  searching below {below} records/s");
+    let (mut low, mut high) = (0, below);
     let mut probes = Vec::new();
     let mut bounded_by_driver = false;
     while float(high - low) > 0.05 * float(high) {
@@ -333,22 +470,27 @@ fn search(setup: &Setup, load: &Load) -> Result<Search> {
             give_up_after: Some(GIVE_UP_SECONDS),
             ..load.at(rate, PROBE_SECONDS)
         };
-        let mut run = setup.paced(&step, WARM_UP)?;
-        let mut void = 0;
-        // A late generator says nothing about the engine: try again.
-        while run.generator_late_ms > MOST_LATE_MS && void < MOST_VOID {
-            void += 1;
-            println!(
-                "  {rate} records/s: void, the generator fell {} ms behind",
-                run.generator_late_ms
-            );
-            run = setup.paced(&step, WARM_UP)?;
-        }
+        let run = match tried(setup, &step, rate) {
+            Ok(run) => run,
+            // For example the broker dropped records that a tool far behind had not read.
+            Err(error) => {
+                println!("  {rate} records/s: not sustained ({error:#})");
+                probes.push(Probe {
+                    rate,
+                    sustained: false,
+                    latency_slope: 0.0,
+                    waiting_seconds: 0.0,
+                    generator_late_ms: 0,
+                    gave_up: true,
+                    error: Some(format!("{error:#}")),
+                });
+                high = rate;
+                bounded_by_driver = false;
+                continue;
+            }
+        };
         let late = run.generator_late_ms > MOST_LATE_MS;
-        let sustained = !late
-            && !run.gave_up
-            && run.latency_slope <= MOST_SLOPE
-            && run.waiting_seconds <= MOST_WAITING;
+        let sustained = !late && keeps_up(&run);
         println!(
             "  {rate} records/s: {} (latency +{:.1} ms/s, {:.2} s waiting, generator {} ms late)",
             if sustained {
@@ -367,6 +509,7 @@ fn search(setup: &Setup, load: &Load) -> Result<Search> {
             waiting_seconds: run.waiting_seconds,
             generator_late_ms: run.generator_late_ms,
             gave_up: run.gave_up,
+            error: None,
         });
         if sustained {
             low = rate;
@@ -379,9 +522,14 @@ fn search(setup: &Setup, load: &Load) -> Result<Search> {
     Ok(Search {
         ceiling,
         catch_up,
+        below,
         probes,
         rate: low,
-        bounded_by_broker: float(low) > BROKER_BOUND * ceiling,
+        // With a given bound: no rate was refused, so the engine may sustain more.
+        bounded_by_broker: match most {
+            Some(most) => high == most,
+            None => float(low) > BROKER_BOUND * ceiling,
+        },
         bounded_by_driver,
     })
 }
@@ -391,21 +539,33 @@ fn search(setup: &Setup, load: &Load) -> Result<Search> {
 /// # Arguments
 ///
 /// * `setup` - broker, engine and working folder.
-fn windows(setup: &Setup) -> Result<Value> {
+/// * `options` - whether to try durations only.
+/// * `rate` - records per second.
+fn windows(setup: &Setup, options: &Options, rate: u64) -> Result<Value> {
     let mut measured = Vec::new();
-    for (name, window) in [
+    let durations = [
+        ("1 s", Window::Duration(1000)),
+        ("10 s", Window::Duration(10_000)),
+        ("60 s", Window::Duration(60_000)),
+    ];
+    let all = [
         ("1000 records", Window::Count(1000)),
         ("100000 records", Window::Count(100_000)),
         ("1000000 records", Window::Count(1_000_000)),
         ("8 s", Window::Duration(8000)),
         ("60 s", Window::Duration(60_000)),
-    ] {
+    ];
+    let windows: &[_] = match options.window {
+        Some(Window::Duration(_)) => &durations,
+        _ => &all,
+    };
+    for &(name, window) in windows {
         println!("  window of {name}");
         let load = Load {
             window,
             ..Load::default()
         };
-        let runs = repeat(setup, &load.at(REFERENCE, SECONDS), 1)?;
+        let runs = repeat(setup, &load.at(rate, SECONDS), 1)?;
         measured.push(json!({ "window": name, "result": runs }));
     }
     Ok(json!(measured))
@@ -436,8 +596,9 @@ fn phase_latency(run: &Measured, from: u64, to: u64) -> Value {
 /// # Arguments
 ///
 /// * `setup` - broker, engine and working folder.
+/// * `base` - the load, without rates.
 /// * `sustained` - the sustainable rate.
-fn fluctuating(setup: &Setup, sustained: u64) -> Result<Value> {
+fn fluctuating(setup: &Setup, base: &Load, sustained: u64) -> Result<Value> {
     let high = Phase {
         seconds: 40,
         rate: sustained * 70 / 100,
@@ -448,7 +609,7 @@ fn fluctuating(setup: &Setup, sustained: u64) -> Result<Value> {
     };
     let load = Load {
         phases: vec![high, low, high],
-        ..Load::default()
+        ..base.clone()
     };
     let run = setup.paced(&load, 0)?;
     let phases = [
@@ -465,8 +626,9 @@ fn fluctuating(setup: &Setup, sustained: u64) -> Result<Value> {
 /// # Arguments
 ///
 /// * `setup` - broker, engine and working folder.
+/// * `base` - the load, without rates.
 /// * `sustained` - the sustainable rate.
-fn overload(setup: &Setup, sustained: u64) -> Result<Value> {
+fn overload(setup: &Setup, base: &Load, sustained: u64) -> Result<Value> {
     const OVERLOAD_SECONDS: u32 = 20;
     let over = Phase {
         seconds: OVERLOAD_SECONDS,
@@ -478,15 +640,20 @@ fn overload(setup: &Setup, sustained: u64) -> Result<Value> {
     };
     let load = Load {
         phases: vec![over, under],
-        ..Load::default()
+        ..base.clone()
     };
     let run = setup.paced(&load, 0)?;
     let from = u64::from(OVERLOAD_SECONDS);
-    // Caught up: no more waiting than one second of records, and the open windows.
+    // Caught up: no more waiting than one second of records, and the open windows. For windows of
+    // a duration, two seconds: other tools publish a second or so after a window ends, always.
+    let settled = match base.window {
+        Window::Count(_) => under.rate + 3000,
+        Window::Duration(millis) => under.rate * (2000 + millis) / 1000,
+    };
     let recovered = run
         .series
         .iter()
-        .find(|second| second.at >= from && second.waiting <= under.rate + 3000)
+        .find(|second| second.at >= from && second.waiting <= settled)
         .map(|second| second.at - from);
     let worst = run
         .series
@@ -521,7 +688,7 @@ fn scaling(setup: &Setup) -> Result<Value> {
             pipelines: 4,
             ..Load::default()
         };
-        let found = search(setup, &load)?;
+        let found = search(setup, &load, None)?;
         let full = repeat(setup, &load.at(found.rate, SECONDS), 1)?;
         measured.push(json!({ "cores": cores, "search": found, "at_100_percent": full }));
     }

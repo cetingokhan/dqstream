@@ -10,6 +10,7 @@
 - [Detecting drift](drift.md)
 - [Result and configuration contracts](contracts.md)
 - [Benchmarks](benchmarks.md)
+- [Comparison with other tools](comparison.md)
 
 # Providers
 

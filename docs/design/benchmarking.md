@@ -216,11 +216,25 @@ paper points to the Icewafl stream polluter for this.
 ## Comparing with other tools
 
 Because the driver only writes records and reads results, another tool can be measured the same
-way behind a small adapter that reads the input topic and writes results in our format. First
-candidates are those of the paper: Deequ on Spark, and Stream DaQ itself. A comparison is fair
-only with the same topic, checks, windows, machine and limits, and is published with the adapter
-and its settings. Figures from either paper are never put beside ours: the hardware and the work
-differ.
+way behind a small adapter that reads the input topic and writes results in the format of DQStream. The
+adapters are in [`tools/compare`](https://github.com/cetingokhan/dqstream/tree/main/tools/compare):
+Deequ on Spark and Stream DaQ, the candidates of the paper, and Flink and Arroyo, which are stream
+processors like the engine of DQStream. The results are in the [comparison](../comparison.md).
+
+A comparison is fair only with the same topic, checks, windows, machine and limits, and is
+published with the adapter and its settings. What this means for the driver:
+
+- `--checks compared` puts a limit on every statistic, so that every tool computes all of them, and
+  the driver checks each result.
+- The limits are a control group with processors and memory of its own. Memory is the sum of the
+  proportional set sizes of all processes in it, because some tools are several processes.
+- Windows are a duration of event time, which all tools have; windows of a number of records are not.
+- Every paced run starts with 45 s at 5,000 records per second, which are left out of the figures
+  except the peak memory. Tools that compile while they run would otherwise be measured doing that.
+- The search for the sustainable rate starts from a bound given with `--most`: 1.5 times the rate
+  that the load test refused. A backlog that fits the broker is too short to show what a tool sustains.
+
+Figures from either paper are never put beside those of DQStream: the hardware and the work differ.
 
 ## Targets
 

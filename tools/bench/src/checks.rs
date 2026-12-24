@@ -21,6 +21,13 @@ pub(crate) const EXTRA: [&str; 4] = [
 /// later runs stay comparable with them.
 const ALL_KINDS: [&str; 3] = ["duplicate_ratio", "text_pattern", "numeric_statistics"];
 
+/// The checks other tools are compared on: those of `all`, with a limit on each of the five
+/// statistics, so that every tool has to work all of them out.
+const COMPARED_KINDS: [&str; 3] = ["duplicate_ratio", "text_pattern", EVERY_STATISTIC];
+
+/// Stands for `numeric_statistics` with a limit on each statistic.
+const EVERY_STATISTIC: &str = "every_statistic";
+
 /// Numeric fields that the baseline of `psi_drift` describes, counted from the first field.
 const BASELINE_FIELDS: usize = 64;
 
@@ -52,7 +59,7 @@ impl Checks {
         Some(Self(&EXTRA[at..=at]))
     }
 
-    /// Reads the name given on the command line: `null_ratio`, `all`, or one of [`EXTRA`].
+    /// Reads the name given on the command line: `null_ratio`, `all`, `compared`, or one of [`EXTRA`].
     ///
     /// # Arguments
     ///
@@ -61,6 +68,7 @@ impl Checks {
         match name {
             "null_ratio" => Some(Self::NULL_RATIO),
             "all" => Some(Self::ALL),
+            "compared" => Some(Self(&COMPARED_KINDS)),
             kind => Self::with(kind),
         }
     }
@@ -70,6 +78,7 @@ impl Checks {
         match self.0 {
             [] => "null_ratio".to_string(),
             extra if extra == ALL_KINDS => "all".to_string(),
+            extra if extra == COMPARED_KINDS => "compared".to_string(),
             [kind] => format!("null_ratio + {kind}"),
             kinds => format!("null_ratio + {}", kinds.join(" + ")),
         }
@@ -86,6 +95,7 @@ impl Checks {
     pub(crate) fn of(self, field: usize) -> Vec<(&'static str, Value)> {
         let mut checks = vec![("null_ratio", json!({ "max_null_ratio": 0.1 }))];
         for kind in self.0 {
+            let mut name = *kind;
             let config = match *kind {
                 "duplicate_ratio" => {
                     json!({ "max_duplicate_ratio": 1.0, "max_distinct_values": 1000 })
@@ -97,12 +107,24 @@ impl Checks {
                 "numeric_statistics" if !holds_text(field) => {
                     json!({ "minimum_lower": 0, "maximum_upper": 1000 })
                 }
+                // Close to what the values are, evenly spread from 0.25 to 499.25: a tool that gets
+                // a statistic wrong does not pass. The sum depends on the size of the window.
+                EVERY_STATISTIC if !holds_text(field) => {
+                    name = "numeric_statistics";
+                    json!({
+                        "minimum_lower": 0.25, "minimum_upper": 25,
+                        "maximum_lower": 475, "maximum_upper": 499.25,
+                        "mean_lower": 225, "mean_upper": 275,
+                        "sum_lower": 1, "sum_upper": 1e12,
+                        "standard_deviation_lower": 135, "standard_deviation_upper": 155,
+                    })
+                }
                 "psi_drift" if !holds_text(field) => json!({
                     "baseline": baseline(), "baseline_field": field_name(field), "max_psi": 1.0,
                 }),
                 _ => continue,
             };
-            checks.push((kind, config));
+            checks.push((name, config));
         }
         checks
     }
@@ -193,6 +215,16 @@ mod tests {
             kinds(Checks::with("psi_drift").expect("a check"), 2),
             ["null_ratio"]
         );
+    }
+
+    #[test]
+    fn limits_every_statistic_when_tools_are_compared() {
+        let checks = Checks::parse("compared").expect("a set");
+        assert_eq!(checks.name(), "compared");
+        assert_eq!(kinds(checks, 0), kinds(Checks::ALL, 0));
+        assert_eq!(kinds(checks, 2), kinds(Checks::ALL, 2));
+        let (_, limits) = &checks.of(0)[2];
+        assert_eq!(limits.as_object().map(serde_json::Map::len), Some(10));
     }
 
     #[test]

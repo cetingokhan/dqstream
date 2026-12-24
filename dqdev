@@ -12,6 +12,8 @@ usage: ./dqdev <command> [-- <test arguments>]
   test           unit tests
   it             integration tests against a throwaway Kafka
   bench          speed and memory measurements against a throwaway Kafka
+  compare        the same measurements for other tools; see tools/compare/README.md
+  compare-down   stop what compare started and delete its data
   arch | fmt | clippy | doc | deny
   site           build the website into target/site and check its links
   format         rewrite files with rustfmt
@@ -38,6 +40,10 @@ require_docker() {
 
 compose() {
     docker compose -f dev/compose.yml "$@"
+}
+
+compare() {
+    docker compose -f tools/compare/compose.yml "$@"
 }
 
 start_kafka() {
@@ -67,6 +73,18 @@ case "$command" in
         require_docker
         start_kafka
         in_dev cargo xtask "$command" "$@"
+        ;;
+    compare)
+        require_docker
+        in_dev cargo build --quiet --release -p dqstream -p dqstream_bench
+        compare build --quiet compare
+        compare up --detach --wait kafka
+        [ "${1:-}" = "--" ] && shift
+        compare run --rm -T compare /target/release/dqstream_bench "$@"
+        ;;
+    compare-down)
+        require_docker
+        compare down --volumes
         ;;
     check | arch | test | fmt | format | clippy | doc | deny | site | release)
         require_docker
