@@ -276,6 +276,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), the [development guide](docs/development
 
 [Apache License 2.0](LICENSE).
 
-Apache, Apache Kafka, Kafka, Apache Iggy and Iggy are trademarks of
-[The Apache Software Foundation](https://www.apache.org/). DQStream is an independent project and is
-not affiliated with or endorsed by the foundation.
+## Trademarks
+
+Apache and the names of Apache projects are trademarks of
+[The Apache Software Foundation](https://www.apache.org/). DQStream is an independent project, not
+affiliated with or endorsed by the foundation.
