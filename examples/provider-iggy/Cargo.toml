@@ -1,0 +1,33 @@
+# Licensed under the Apache License, Version 2.0
+# See LICENSE file for details.
+
+[package]
+name = "dqstream_example_provider_iggy"
+description = "A starting point for an Apache Iggy provider for DQStream"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# A workspace of its own keeps this crate out of the build, the tests and the lock file of DQStream.
+# Remove this table when the crate moves to providers/iggy and joins the workspace.
+[workspace]
+
+[dependencies]
+dqstream_sdk = { path = "../../sdk" }
+iggy = "0.12"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["time"] }
+
+# The same as in the workspace, which this crate cannot inherit from.
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+missing_docs_in_private_items = "warn"
+unwrap_used = "warn"

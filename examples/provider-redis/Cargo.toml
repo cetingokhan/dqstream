@@ -1,0 +1,32 @@
+# Licensed under the Apache License, Version 2.0
+# See LICENSE file for details.
+
+[package]
+name = "dqstream_example_provider_redis"
+description = "A starting point for a Redis Streams provider for DQStream"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# A workspace of its own keeps this crate out of the build, the tests and the lock file of DQStream.
+# Remove this table when the crate moves to providers/redis and joins the workspace.
+[workspace]
+
+[dependencies]
+dqstream_sdk = { path = "../../sdk" }
+redis = { version = "1.8", default-features = false, features = ["streams", "tokio-comp"] }
+serde = { version = "1", features = ["derive"] }
+
+# The same as in the workspace, which this crate cannot inherit from.
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+missing_docs_in_private_items = "warn"
+unwrap_used = "warn"

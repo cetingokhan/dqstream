@@ -275,7 +275,9 @@ A provider outside this repository does the same in its own binary: see
 ### Sources and outputs
 
 The smallest examples are the file [source](../providers/standard/src/file_source.rs) and
-[output](../providers/standard/src/file_output.rs).
+[output](../providers/standard/src/file_output.rs). Starting points for a broker, not finished and not
+part of the build, are the sources for [Apache Iggy](../examples/provider-iggy) and
+[Redis Streams](../examples/provider-redis).
 
 - A **source** lends each payload to the engine. A record has a [`lane`](glossary.md) (an ordered part, such as a
   partition) and a `position` that only grows and can be read again. `commit` stores how far the
