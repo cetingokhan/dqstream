@@ -35,8 +35,9 @@ an output or both, [compiled into the binary](docs/standards.md#extension-model)
 |---|---|---|
 | [`kafka`](providers/kafka/docs/index.md) | Source and output for Apache Kafka topics | Works |
 | [`standard`](providers/standard/docs/index.md) | The built-in checks, a file source and a file output (newline delimited JSON), an HTTP output and notifier | Works |
-| Apache Iggy | Source and output | Planned, after v0.1 |
-| Other stream brokers, such as Redis Streams or Google Cloud Pub/Sub | Source and output | Open to contributions: one provider crate each |
+| Apache Iggy | Source and output | Planned, after v0.1; [a starting point](examples/provider-iggy) is there |
+| Redis Streams | Source and output | Open to contributions ([#219](https://github.com/cetingokhan/dqstream/issues/219)); [a starting point](examples/provider-redis) is there |
+| Other stream brokers, such as Google Cloud Pub/Sub | Source and output | Open to contributions: one provider crate each |
 
 A system can become a source when its stream splits into ordered parts that can be read again
 from a known position. DQStream calls these parts [lanes](docs/glossary.md): a partition in
@@ -255,6 +256,7 @@ The `kafka-publisher` service is configured in `docker-compose.yml`.
 | `tools/bench` | [Benchmarks](docs/benchmarks.md) |
 | `tools/xtask` | Checks run by contributors and CI |
 | [`examples/custom-build`](examples/custom-build) | A build of your own, with one check added |
+| [`examples/provider-iggy`](examples/provider-iggy), [`examples/provider-redis`](examples/provider-redis) | Starting points for two providers; not part of the build |
 | `deploy` | The Helm chart, the systemd unit and what a release package is made of |
 | `fuzz` | Fuzz targets |
 | `site` | The landing page of the website |
