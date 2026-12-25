@@ -104,14 +104,15 @@ The brokers' certificate has to name the host that is connected to. Use `PLAIN` 
 
 ## When the pipeline stops
 
-Most errors are tried again. These stop the pipeline, with a message that names the topic:
+Most errors are tried again. These stop the pipeline, with a message that names the topic; it is
+[started again](../../../docs/running.md#when-a-pipeline-stops) after a wait:
 
-- **The source or the sink is refused:** authentication or authorization fails. The source stops
-  at the first failed authentication. The sink stops when authentication is refused twice, some
-  seconds apart, with no result delivered in between, so that one failure during a rolling restart
-  or a change of password does not stop it. The Kafka client reports a refusal that goes on only
-  about every 30 seconds: a wrong password stops the pipeline after one to two minutes of trying
-  to publish. A sink publishes nothing before its first window completes, so the pipeline runs
+- **The source or the sink is refused:** authentication or authorization fails. Both stop when
+  authentication is refused twice, 5 to 90 seconds apart, for the sink with no result delivered in
+  between, so that one failure during a rolling restart or a change of password does not stop
+  them. The source counts the refusals of all brokers together, also while records arrive from one
+  of them. The Kafka client reports a refusal that goes on only about every 30 seconds: a wrong
+  password stops the pipeline after up to two minutes of trying. A sink publishes nothing before its first window completes, so the pipeline runs
   until then. A TLS connection that cannot be set up, for example because the brokers'
   certificate is not trusted, is tried again. A client certificate that the brokers reject arrives
   as a TLS error and is tried again too.

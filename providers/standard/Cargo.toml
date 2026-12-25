@@ -25,6 +25,7 @@ dqstream_sdk = { workspace = true, features = ["conformance"] }
 dqstream_processor = { workspace = true }
 proptest = { workspace = true }
 stats_alloc = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

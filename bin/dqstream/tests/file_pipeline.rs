@@ -388,6 +388,18 @@ async fn refuses_two_parts_that_write_the_same_file() {
         check([pipeline("a", "in.ndjson", "o1"), pipeline("b", "p2", "o2")]).expect_err("refused");
     assert!(error.contains("is the input"), "{input}: {error}");
 
+    // Its own input is refused, that of another pipeline is not.
+    fs::copy(&input, path("o3")).expect("a results file");
+    let reads_o3 = pipeline("b", "p2", "o2").replace(&input, &path("o3"));
+    assert_eq!(check([pipeline("a", "p1", "o3"), reads_o3.clone()]), Ok(()));
+    let error = check([
+        pipeline("a", "p1", "o1"),
+        reads_o3.replace(&path("o2.all"), &spelled_otherwise.replace("/o1", "/o3")),
+    ])
+    .expect_err("refused");
+    assert!(error.contains("its own results"), "{error}");
+    assert!(error.contains("sinks[1]"), "{error}");
+
     let started = engine
         .start(
             &oneyaml::from_str(&format!(

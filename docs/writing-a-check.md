@@ -296,6 +296,9 @@ The smallest examples are the file [source](../providers/standard/src/file_sourc
 - A source or output that writes files returns every one of them from `writes`, temporary files
   too, so that the engine can refuse two parts that write the same file. The default is none. An
   output that wraps another passes its files on.
+- A source says what it reads with `reads_from` and an output where it writes with `writes_to`, in
+  the same words, so that the engine can refuse a pipeline that would check its own results. An
+  output that wraps another passes this on too.
 
 Return `Error::Transient` for a failure that trying again may fix, and `Error::Permanent`
 otherwise.

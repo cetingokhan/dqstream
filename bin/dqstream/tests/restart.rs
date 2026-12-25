@@ -218,6 +218,42 @@ fn killed_during_a_publish() {
     assert_eq!(by_id(&setup.results()), expected);
 }
 
+/// A pipeline that cannot write its position stops, and works once the cause is gone, without a
+/// new start of the process.
+#[test]
+fn a_stopped_pipeline_is_started_again() {
+    let setup = Setup::new("again");
+    setup.append(0..10);
+    let file = fs::read_to_string(setup.path("pipelines.yaml")).expect("read");
+    let (head, broken) = file.split_once("  - name").expect("a pipeline");
+    let healthy = broken
+        .replace(": restart", ": healthy")
+        .replace("/position", "/healthy-position")
+        .replace("/out.ndjson", "/healthy.ndjson");
+    let broken = broken.replace("/position", "/missing/position");
+    fs::write(
+        setup.path("pipelines.yaml"),
+        format!("{head}  - name{broken}  - name{healthy}"),
+    )
+    .expect("written");
+    let log = || fs::read_to_string(setup.path("log")).unwrap_or_default();
+
+    let _running = Process(
+        Command::new(env!("CARGO_BIN_EXE_dqstream"))
+            .current_dir(&setup.0)
+            .env("DQSTREAM_PIPELINES_PATH", setup.path("pipelines.yaml"))
+            .env("RUST_LOG", "info")
+            .stdout(fs::File::create(setup.path("log")).expect("a log"))
+            .spawn()
+            .expect("dqstream starts"),
+    );
+    wait_for(|| log().contains("Starting the pipeline again"));
+    assert_eq!(setup.results().len(), 0);
+    fs::create_dir(setup.path("missing")).expect("created");
+
+    wait_for(|| setup.results().len() == 1);
+}
+
 /// The failing windows in a row and whether it alerts, by the first position of the window.
 fn alerts(results: &BTreeMap<String, Value>) -> BTreeMap<u64, (u64, bool)> {
     results

@@ -137,6 +137,14 @@ pub trait Source: Send {
         Vec::new()
     }
 
+    /// Names exactly what is read, such as a resolved path, or brokers and topic. The engine refuses
+    /// a sink of the same pipeline and kind that gives the same text from
+    /// [`Output::writes_to`](crate::Output::writes_to), since it would read its own results. `None`,
+    /// the default, if it does not say.
+    fn reads_from(&self) -> Option<String> {
+        None
+    }
+
     /// Name of the topic or stream being read, as results report it.
     fn stream(&self) -> &str;
 

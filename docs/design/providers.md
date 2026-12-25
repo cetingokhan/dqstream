@@ -125,7 +125,7 @@ Connections are declared once and reused, and secrets come from the environment:
 
 | Part | When it fails |
 |---|---|
-| Source | Transient: retry. Permanent: stop the pipeline |
+| Source | Transient: retry. Permanent: stop the pipeline, and [start it again](../running.md#when-a-pipeline-stops) after a wait |
 | Required output | Pause consumption, retry, commit nothing |
 | Optional output | Bounded queue, tried once per batch; what does not fit or fails is dropped and logged; never blocks commit. When the pipeline stops it gets a few seconds to finish |
 | Notifier | The same, and it is given only the results of checks that alert |

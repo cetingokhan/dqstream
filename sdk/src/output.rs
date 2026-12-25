@@ -15,6 +15,13 @@ pub trait Output: Send {
         Vec::new()
     }
 
+    /// Names exactly where results go, in the words of
+    /// [`Source::reads_from`](crate::Source::reads_from) of the same kind. `None`, the default, if it
+    /// does not say.
+    fn writes_to(&self) -> Option<String> {
+        None
+    }
+
     /// The most memory the output holds, in bytes, as far as its settings decide it, not
     /// counting the results it is given and one copy of them as they are written. `None`, the
     /// default, if it does not say. It is added up for the memory budget and enforces nothing.

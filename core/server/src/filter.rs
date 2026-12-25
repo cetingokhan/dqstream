@@ -36,6 +36,10 @@ impl Output for Filtered {
         self.inner.writes()
     }
 
+    fn writes_to(&self) -> Option<String> {
+        self.inner.writes_to()
+    }
+
     fn memory_bound(&self) -> Option<usize> {
         self.inner.memory_bound()
     }

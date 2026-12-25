@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
     sync::Arc,
+    time::Duration,
 };
 
 use dqstream_processor::{
@@ -19,6 +20,7 @@ use oneyaml::Mapping;
 use tokio::{
     net::TcpListener,
     task::{JoinError, JoinHandle, JoinSet},
+    time::Instant,
 };
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
@@ -39,6 +41,10 @@ use crate::{
     state::{self, FileStateStore},
     variables::Variables,
 };
+
+/// How long a pipeline that stopped waits before it is started again: at first, and at most as the
+/// wait doubles. One that ran for the longest wait begins with the first again.
+const RESTART: (Duration, Duration) = (Duration::from_secs(10), Duration::from_secs(300));
 
 /// Collects the providers of a DQStream binary.
 #[derive(Debug, Default)]
@@ -376,6 +382,15 @@ impl Engine {
                     self.registry.create_output(&sink.kind, own)
                 })
                 .map_err(|e| within(&place, e))?;
+            // Without what they name, which may be what a variable held.
+            if sink.kind == config.source.kind
+                && let Some(target) = output.writes_to()
+                && source.reads_from() == Some(target)
+            {
+                return Err(Error::Config(format!(
+                    "{place}: writes to what the pipeline reads, so it would check its own results"
+                )));
+            }
             writes.extend(named(&place, output.writes()));
             // What the sink is given; by default, everything.
             let output: Box<dyn Output> = match sink.publish {
@@ -637,7 +652,20 @@ impl Engine {
 
         info!(pipelines = running.len(), "Pipelines started");
 
-        supervise(running, &cancel, shutdown_signal()).await?;
+        // The files are not compared with those of the other pipelines again, and there is no
+        // warning about more lanes than the budget holds: both were done at the first start.
+        let restart = |name: &str| {
+            let config = file.pipelines.iter().find(|config| config.name == name)?;
+            let alone = PipelinesFile {
+                pipelines: vec![config.clone()],
+                ..file.clone()
+            };
+            self.start_observed(&alone, &cancel, &health)
+                .inspect_err(|e| error!(pipeline = %name, error = %e, "Cannot start again"))
+                .ok()?
+                .pop()
+        };
+        supervise(running, &cancel, shutdown_signal(), restart).await?;
 
         info!("dqstream engine shut down.");
         Ok(())
@@ -646,23 +674,45 @@ impl Engine {
 
 /// Waits for `shutdown`, then stops the pipelines.
 ///
-/// A pipeline that stops by itself does not stop the others, but once none is left there is
-/// nothing to wait for, and the process has to fail so that its supervisor notices.
+/// A pipeline that stops by itself does not stop the others and is started again after a wait, see
+/// [`RESTART`]. Once none is running there is nothing to wait for, and the process has to fail so
+/// that its supervisor notices and starts them all again.
 ///
 /// # Arguments
 ///
 /// * `running` - the started pipelines.
 /// * `cancel` - cancelled when `shutdown` resolves, to stop the pipelines.
 /// * `shutdown` - resolves when the process is told to stop.
+/// * `restart` - starts the pipeline of that name again, or logs why it cannot.
 async fn supervise(
     running: Vec<Running>,
     cancel: &CancellationToken,
     shutdown: impl Future<Output = std::io::Result<()>>,
+    restart: impl Fn(&str) -> Option<Running>,
 ) -> Result<(), Error> {
     let mut pipelines = JoinSet::new();
-    for (name, handle) in running {
+    let watch = |pipelines: &mut JoinSet<Ended>, (name, handle): Running| {
         pipelines.spawn(async move { (name, handle.await) });
+    };
+    for started in running {
+        watch(&mut pipelines, started);
     }
+    // The stopped pipelines, each sleeping until it is its turn.
+    let mut waiting = JoinSet::new();
+    // The wait of each pipeline that stopped before, and when that wait was over.
+    let mut waits: HashMap<String, (Duration, Instant)> = HashMap::new();
+    let mut wait_for = |waiting: &mut JoinSet<String>, name: String| {
+        let wait = match waits.get(&name) {
+            Some((wait, since)) if since.elapsed() < RESTART.1 => (*wait * 2).min(RESTART.1),
+            _ => RESTART.0,
+        };
+        waits.insert(name.clone(), (wait, Instant::now() + wait));
+        info!(pipeline = %name, seconds = wait.as_secs(), "Starting the pipeline again after a wait");
+        waiting.spawn(async move {
+            tokio::time::sleep(wait).await;
+            name
+        });
+    };
 
     tokio::pin!(shutdown);
     while !pipelines.is_empty() {
@@ -676,7 +726,17 @@ async fn supervise(
                 }
                 return Ok(());
             }
-            Some(ended) = pipelines.join_next() => report(ended),
+            Some(ended) = pipelines.join_next() => {
+                let stopped = ended.as_ref().ok().map(|(name, _)| name.clone());
+                report(ended);
+                if let Some(name) = stopped && !pipelines.is_empty() {
+                    wait_for(&mut waiting, name);
+                }
+            }
+            Some(Ok(name)) = waiting.join_next() => match restart(&name) {
+                Some(started) => watch(&mut pipelines, started),
+                None => wait_for(&mut waiting, name),
+            },
         }
     }
     Err(Error::Permanent("no pipeline is left running".into()))
@@ -823,10 +883,10 @@ mod tests {
     use std::future::pending;
 
     use dqstream_sdk::Error;
-    use tokio::sync::oneshot;
+    use tokio::{sync::oneshot, time::Instant};
     use tokio_util::sync::CancellationToken;
 
-    use super::{Running, supervise};
+    use super::{RESTART, Running, supervise};
 
     fn failing(name: &str) -> Running {
         let task = tokio::spawn(async { Err(Error::Permanent("broken".into())) });
@@ -836,9 +896,55 @@ mod tests {
     #[tokio::test]
     async fn fails_when_no_pipeline_is_left() {
         for running in [Vec::new(), vec![failing("a"), failing("b")]] {
-            let outcome = supervise(running, &CancellationToken::new(), pending()).await;
+            let outcome = supervise(running, &CancellationToken::new(), pending(), |_| None).await;
             assert!(matches!(outcome, Err(Error::Permanent(_))), "{outcome:?}");
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn starts_a_stopped_pipeline_again_after_growing_waits() {
+        let healthy = ("healthy".into(), tokio::spawn(pending()));
+        let begun = Instant::now();
+        let tries = std::cell::RefCell::new(Vec::new());
+        let (signal, received) = oneshot::channel::<()>();
+        let signal = std::cell::Cell::new(Some(signal));
+
+        let outcome = supervise(
+            vec![failing("broken"), healthy],
+            &CancellationToken::new(),
+            async {
+                received.await.map_err(std::io::Error::other)?;
+                // Ends the test without waiting for the healthy pipeline.
+                Err(std::io::Error::other("enough"))
+            },
+            |name| {
+                assert_eq!(name, "broken");
+                let mut tries = tries.borrow_mut();
+                tries.push(begun.elapsed().as_secs());
+                match tries.len() {
+                    // It cannot even be built.
+                    2 => None,
+                    // It works for long, so the wait starts over.
+                    7 => Some((
+                        name.into(),
+                        tokio::spawn(async {
+                            tokio::time::sleep(RESTART.1).await;
+                            Err(Error::Permanent("broken later".into()))
+                        }),
+                    )),
+                    8 => {
+                        let _ = signal.take().expect("once").send(());
+                        Some(failing(name))
+                    }
+                    _ => Some(failing(name)),
+                }
+            },
+        )
+        .await;
+
+        assert!(outcome.is_err(), "{outcome:?}");
+        // Waits of 10, 20, 40, 80, 160, 300 and 300 seconds, then 300 of work and 10 of waiting.
+        assert_eq!(tries.into_inner(), [10, 30, 70, 150, 310, 610, 910, 1220]);
     }
 
     #[tokio::test]
@@ -862,9 +968,12 @@ mod tests {
             let _ = has_failed.await;
             let _ = signal.send(());
         });
-        let outcome = supervise(running, &cancel, async {
-            received.await.map_err(std::io::Error::other)
-        })
+        let outcome = supervise(
+            running,
+            &cancel,
+            async { received.await.map_err(std::io::Error::other) },
+            |_| None,
+        )
         .await;
 
         assert!(outcome.is_ok(), "{outcome:?}");
