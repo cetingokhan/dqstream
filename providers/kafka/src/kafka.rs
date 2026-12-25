@@ -9,7 +9,7 @@
 use std::{
     future::Future,
     sync::{Arc, Mutex, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use dqstream_sdk::{
@@ -20,12 +20,14 @@ use crate::{
     KafkaOutput, Security,
     absence::{Absence, ask},
     errors::classify,
+    output::Refusals,
     rebalance::Rebalances,
 };
 use rdkafka::{
     ClientConfig, Message, Offset, TopicPartitionList,
     consumer::{CommitMode, Consumer, StreamConsumer},
     message::{BorrowedMessage, Headers as _, OwnedMessage},
+    types::RDKafkaErrorCode as Code,
 };
 use serde::Deserialize;
 use tracing::{info, warn};
@@ -93,18 +95,36 @@ impl Provider for KafkaProvider {
     }
 }
 
+/// Names a topic of some brokers, so that a source and a sink on the same one can be told. Brokers
+/// that are listed differently, as `b1` and `b1,b2`, look like different ones.
+///
+/// # Arguments
+///
+/// * `brokers` - the broker list; its order does not matter.
+/// * `topic` - the topic.
+pub(crate) fn endpoint(brokers: &str, topic: &str) -> String {
+    let mut brokers: Vec<&str> = brokers.split(',').map(str::trim).collect();
+    brokers.sort_unstable();
+    format!("{}/{topic}", brokers.join(","))
+}
+
 /// A Kafka source backed by an `rdkafka` [`StreamConsumer`].
 pub struct KafkaSource {
     /// The subscribed consumer; its context notes what a rebalance takes away.
     consumer: Arc<StreamConsumer<Rebalances>>,
     /// The topic that is read, as results report it.
     topic: String,
+    /// Which topic of which brokers that is, see [`endpoint`].
+    endpoint: String,
     /// The topic has been subscribed, which makes the consumer join its group.
     subscribed: bool,
     /// Partitions were paused by [`Source::stand_by`] and have to be resumed.
     paused: bool,
     /// Whether the brokers have said that they do not know the topic.
     absence: Absence,
+    /// Failed authentications. Records do not clear them: they can come from one broker while
+    /// another, whose partitions are then not read, refuses the consumer.
+    refusals: Refusals,
     /// The message the handler did not take, copied out of the buffer of `librdkafka`, to be
     /// handed over first by the next poll.
     kept: Mutex<Option<OwnedMessage>>,
@@ -186,10 +206,12 @@ impl KafkaSource {
 
         Ok(Self {
             consumer: Arc::new(consumer),
+            endpoint: endpoint(&config.connection, &config.topic),
             topic: config.topic,
             subscribed: false,
             paused: false,
             absence: Absence::default(),
+            refusals: Refusals::new(),
             kept: Mutex::new(None),
         })
     }
@@ -203,12 +225,22 @@ impl KafkaSource {
     /// An error of the consumer, saying whether it may pass. One about an unknown topic is
     /// also noted, for [`KafkaSource::check_topic`].
     ///
+    /// The client also calls it a failed authentication when the connection breaks during the
+    /// handshake, and does not tell the consumer which it was. So one may pass, and only
+    /// refusals that go on are permanent, as for the sink.
+    ///
     /// # Arguments
     ///
     /// * `error` - what the Kafka client reported.
     fn consume_error(&self, error: &rdkafka::error::KafkaError) -> Error {
         self.absence.note(error);
-        classify(&format!("Kafka error on topic '{}'", self.topic), error)
+        let failed = classify(&format!("Kafka error on topic '{}'", self.topic), error);
+        if error.rdkafka_error_code() == Some(Code::Authentication)
+            && !self.refusals.record(error.to_string(), Instant::now())
+        {
+            return Error::Transient(failed.to_string());
+        }
+        failed
     }
 
     /// Asks the brokers whether the topic is still there, if there is a doubt and it is time.
@@ -509,6 +541,10 @@ async fn wait_serving<T>(
 }
 
 impl Source for KafkaSource {
+    fn reads_from(&self) -> Option<String> {
+        Some(self.endpoint.clone())
+    }
+
     fn stream(&self) -> &str {
         &self.topic
     }
@@ -676,7 +712,7 @@ impl Source for KafkaSource {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use dqstream_sdk::{Flow, Record, RecordHandler, Source};
+    use dqstream_sdk::{Error, Flow, Record, RecordHandler, Source};
     use rdkafka::{
         ClientConfig, Offset, TopicPartitionList,
         consumer::{Consumer, ConsumerContext, Rebalance},
@@ -687,7 +723,42 @@ mod tests {
         types::RDKafkaErrorCode,
     };
 
-    use super::{KafkaSource, KafkaSourceConfig, Security, wait_serving};
+    use super::{KafkaSource, KafkaSourceConfig, Security, endpoint, wait_serving};
+
+    #[tokio::test]
+    async fn gives_up_only_when_authentication_keeps_failing() {
+        let source = || {
+            KafkaSource::new(KafkaSourceConfig {
+                connection: "127.0.0.1:1".into(),
+                topic: "t".into(),
+                group_id: "g".into(),
+                security: Security::default(),
+            })
+            .expect("a source")
+        };
+        let refused = KafkaError::MessageConsumption(RDKafkaErrorCode::Authentication);
+
+        // As from a broker that restarts while the connection is set up.
+        let restarted = source();
+        for _ in 0..2 {
+            let error = restarted.consume_error(&refused);
+            assert!(matches!(error, Error::Transient(_)), "{error:?}");
+        }
+
+        let source = source();
+        let earlier = Instant::now()
+            .checked_sub(Duration::from_secs(30))
+            .expect("the clock has run that long");
+        source.refusals.record("earlier".into(), earlier);
+        let error = source.consume_error(&refused);
+        assert!(matches!(error, Error::Permanent(_)), "{error:?}");
+    }
+
+    #[test]
+    fn the_order_of_the_brokers_does_not_make_another_endpoint() {
+        assert_eq!(endpoint("b:1, a:1", "t"), endpoint("a:1,b:1", "t"));
+        assert_ne!(endpoint("a:1", "t"), endpoint("a:1", "u"));
+    }
 
     /// Ignores what it is shown.
     struct Ignore;

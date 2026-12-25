@@ -168,6 +168,12 @@ impl Output for FileOutput {
         vec![self.path.clone()]
     }
 
+    fn writes_to(&self) -> Option<String> {
+        // A file that does not exist yet is nobody's input.
+        let path = self.path.canonicalize().ok()?;
+        Some(path.display().to_string())
+    }
+
     fn memory_bound(&self) -> Option<usize> {
         // The lines are the one copy of the results that the engine counts for every output.
         Some(0)

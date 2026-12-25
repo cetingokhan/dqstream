@@ -68,7 +68,7 @@ Yukarıda olmayan her şey v0.1 sonrasını bekler, örneğin:
 | Bozuk mesaj | Say ve raporla, devam et |
 | Kaynak ya da çıkışta geçici hata, örneğin erişilemeyen bir broker | Bekleyerek yeniden dene |
 | Sonuçlar yayınlanamıyor | Okumayı duraklat, yeniden dene, hiçbir şey commit etme |
-| Kalıcı hata (kimlik doğrulama, yetki, yok olan topic ya da akış) | O pipeline'ı durdur ve logla |
+| Kalıcı hata (kimlik doğrulama, yetki, yok olan topic ya da akış) | O pipeline'ı durdur, logla ve giderek uzayan beklemelerle yeniden başlat |
 | Çalışan pipeline kalmadı | Sıfırdan farklı kodla çık; böylece süreci yöneten araç yeniden başlatır ya da uyarır |
 | Geçersiz konfigürasyon | Başlamayı reddet |
 

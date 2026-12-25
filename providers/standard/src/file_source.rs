@@ -5,7 +5,8 @@
 //!
 //! The file is one lane, and the position of a record is its line number, counted from 0, so it
 //! can be read again. A line counts once it ends with a newline. The file is expected to only
-//! grow; one that turns out shorter than the saved position is refused.
+//! grow; one that turns out shorter than the saved position is refused, and one that is replaced or
+//! cut short while it is read is reported.
 
 use std::{
     path::{Path, PathBuf},
@@ -16,7 +17,7 @@ use dqstream_sdk::{BoxFuture, Error, Flow, Record, RecordHandler, Source};
 use serde::Deserialize;
 use tokio::{
     fs,
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncSeekExt, AsyncWriteExt, BufReader},
 };
 
 /// How long a poll waits when there is nothing new.
@@ -46,6 +47,13 @@ pub struct FileSourceConfig {
 pub struct FileSource {
     /// The path, as results report it.
     stream: String,
+    /// The path, to see whether it still leads to the file that is open.
+    path: PathBuf,
+    /// Which file is open, see [`identity`].
+    identity: (u64, u64),
+    /// The file was cut short. Stays set: it can grow again beyond the place that was read, and
+    /// reading on there would start inside a line.
+    cut_short: bool,
     /// The file, read line by line.
     reader: BufReader<fs::File>,
     /// Where the last committed line number is kept, if anywhere.
@@ -74,6 +82,9 @@ impl FileSource {
     pub fn new(config: FileSourceConfig) -> Result<Self, Error> {
         let file = std::fs::File::open(&config.path)
             .map_err(|e| Error::Config(format!("cannot open '{}': {e}", config.path.display())))?;
+        let metadata = file
+            .metadata()
+            .map_err(|e| Error::Config(format!("cannot open '{}': {e}", config.path.display())))?;
         // Saving the position would replace the input.
         if let Some(position) = &config.position_file
             && [position.clone(), temporary(position)]
@@ -91,6 +102,9 @@ impl FileSource {
         };
         Ok(Self {
             stream: config.path.display().to_string(),
+            path: config.path,
+            identity: identity(&metadata),
+            cut_short: false,
             reader: BufReader::with_capacity(READ_BLOCK, fs::File::from_std(file)),
             position_file: config.position_file,
             line: Vec::new(),
@@ -194,6 +208,50 @@ impl FileSource {
         Ok(count)
     }
 
+    /// Finds out, once everything was read, whether the path still leads to the file that is open
+    /// and the file did not get shorter. Otherwise nothing more would arrive, and nobody would
+    /// know. A file that was only renamed is still read, for lines that are added late.
+    ///
+    /// It is a passing error although it does not pass, so that the pipeline is reported as
+    /// retrying and is not started again by itself: with a position file it would then skip the
+    /// first lines of the new file.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Transient`] if the file was replaced or cut short, or cannot be looked at.
+    async fn check_replaced(&mut self) -> Result<(), Error> {
+        if !self.cut_short {
+            // Nothing is buffered, so this is how far the lines were read.
+            let read = self.reader.get_mut().stream_position().await;
+            let read =
+                read.map_err(|e| Error::Transient(format!("cannot read '{}': {e}", self.stream)))?;
+            let mut metadata = self.metadata().await?;
+            if metadata.len() < read {
+                // Perhaps it is being written again as a whole, with more at its end.
+                tokio::time::sleep(IDLE_WAIT).await;
+                metadata = self.metadata().await?;
+            }
+            if identity(&metadata) == self.identity {
+                self.cut_short = metadata.len() < read;
+                if !self.cut_short {
+                    return Ok(());
+                }
+            }
+        }
+        Err(Error::Transient(format!(
+            "'{}' was replaced or cut short, and what is in it now is not read; restart to \
+             read it, and move the position file away first if there is one",
+            self.stream
+        )))
+    }
+
+    /// Looks at the file that the path leads to now.
+    async fn metadata(&self) -> Result<std::fs::Metadata, Error> {
+        fs::metadata(&self.path)
+            .await
+            .map_err(|e| Error::Transient(format!("cannot read '{}': {e}", self.stream)))
+    }
+
     /// The refusal for an input that ends before the saved position.
     fn shortened(&self) -> Error {
         let position = self
@@ -256,6 +314,27 @@ fn same_file(first: &Path, second: &Path) -> bool {
     )
 }
 
+/// Tells files apart, also when one takes the name of another.
+///
+/// # Arguments
+///
+/// * `metadata` - of the file.
+#[cfg(unix)]
+fn identity(metadata: &std::fs::Metadata) -> (u64, u64) {
+    use std::os::unix::fs::MetadataExt as _;
+    (metadata.dev(), metadata.ino())
+}
+
+/// The same for every file: only one that got shorter is noticed here.
+///
+/// # Arguments
+///
+/// * `metadata` - of the file.
+#[cfg(not(unix))]
+fn identity(_metadata: &std::fs::Metadata) -> (u64, u64) {
+    (0, 0)
+}
+
 /// The folder that a file is in.
 ///
 /// # Arguments
@@ -311,6 +390,11 @@ impl Source for FileSource {
             .collect()
     }
 
+    fn reads_from(&self) -> Option<String> {
+        let path = self.path.canonicalize().ok()?;
+        Some(path.display().to_string())
+    }
+
     fn stream(&self) -> &str {
         &self.stream
     }
@@ -330,8 +414,16 @@ impl Source for FileSource {
                 self.probe()?;
                 self.probed = true;
             }
+            if self.cut_short {
+                tokio::time::sleep(IDLE_WAIT).await;
+                return self.check_replaced().await.map(|()| 0);
+            }
             let count = self.read_lines(max, handler).await?;
             if count == 0 && max > 0 {
+                // With something left in the buffer, the handler took nothing.
+                if self.reader.buffer().is_empty() {
+                    self.check_replaced().await?;
+                }
                 tokio::time::sleep(IDLE_WAIT).await;
             }
             Ok(count)
@@ -411,6 +503,83 @@ mod tests {
             position_file: position_file.then(|| directory.path("position")),
         })
         .expect("a source")
+    }
+
+    #[tokio::test]
+    async fn says_that_the_file_was_replaced_or_cut_short() {
+        let directory = TestDir::new("replaced");
+        let input = directory.path("in.ndjson");
+        let changes: &[(&str, &dyn Fn())] = &[
+            ("cut short", &|| {
+                std::fs::write(&input, "c\n").expect("written");
+            }),
+            #[cfg(unix)]
+            ("replaced", &|| {
+                std::fs::rename(&input, directory.path("in.1")).expect("renamed");
+                std::fs::write(&input, "c\nd\ne\n").expect("written");
+            }),
+        ];
+        for (what, change) in changes {
+            std::fs::write(&input, "a\nb\n").expect("written");
+            let mut source = open(&directory, false);
+            assert_eq!(poll(&mut source, 9).await, records(&[(0, "a"), (1, "b")]));
+            assert_eq!(poll(&mut source, 9).await, records(&[]), "{what}");
+
+            change();
+            // Also after the file has grown beyond the place that was read.
+            for more in ["", "and more\n"] {
+                let mut file = std::fs::OpenOptions::new()
+                    .append(true)
+                    .open(&input)
+                    .expect("the file");
+                write!(file, "{more}").expect("written");
+                let error = source
+                    .poll(9, &mut Seen::default())
+                    .await
+                    .expect_err("reported");
+                assert!(matches!(error, Error::Transient(_)), "{what}: {error:?}");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reads_what_is_added_late_to_a_renamed_file() {
+        let directory = TestDir::new("renamed");
+        let (input, renamed) = (directory.path("in.ndjson"), directory.path("in.1"));
+        std::fs::write(&input, "a\n").expect("written");
+        let mut source = open(&directory, false);
+        assert_eq!(poll(&mut source, 9).await, records(&[(0, "a")]));
+        std::fs::rename(&input, &renamed).expect("renamed");
+        std::fs::write(&input, "new\n").expect("written");
+        let reported = source.poll(9, &mut Seen::default()).await;
+        assert!(matches!(reported, Err(Error::Transient(_))), "{reported:?}");
+
+        std::fs::write(&renamed, "a\nlate\n").expect("written");
+        assert_eq!(poll(&mut source, 9).await, records(&[(1, "late")]));
+        let reported = source.poll(9, &mut Seen::default()).await;
+        assert!(matches!(reported, Err(Error::Transient(_))), "{reported:?}");
+    }
+
+    // The clock is paused and moves on only while nothing else runs, so not while a file is read.
+    #[tokio::test(start_paused = true)]
+    async fn follows_a_file_that_is_written_again_with_more_at_its_end() {
+        let directory = TestDir::new("rewritten");
+        let input = directory.path("in.ndjson");
+        std::fs::write(&input, "a\nb\n").expect("written");
+        let mut source = open(&directory, false);
+        assert_eq!(poll(&mut source, 9).await, records(&[(0, "a"), (1, "b")]));
+
+        // Caught while it is empty.
+        std::fs::write(&input, "").expect("written");
+        let mut seen = Seen::default();
+        let mut idle = source.poll(9, &mut seen);
+        let caught = tokio::time::timeout(super::IDLE_WAIT / 4, &mut idle).await;
+        assert!(caught.is_err(), "{caught:?}");
+        std::fs::write(&input, "a\nb\nc\n").expect("written");
+        assert!(matches!(idle.await, Ok(0)));
+
+        assert_eq!(poll(&mut source, 9).await, records(&[(2, "c")]));
     }
 
     #[tokio::test]

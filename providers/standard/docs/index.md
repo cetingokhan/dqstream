@@ -27,6 +27,12 @@ pipeline stops with an error instead of skipping what is there; move the positio
 read the file from its start. A line that is still being written does not count. Records have no timestamp, so
 `window_duration` never closes a window of this source.
 
+If the file is replaced, as by a log rotation, or cut short while DQStream reads it, the pipeline
+logs that and is reported as `retrying` until DQStream is restarted. Lines that
+are still added to a renamed file are read. The records of the window that was not complete are not
+checked, also with `idle_timeout`. If there is a position file, move it away before the restart: it
+counts the lines of the old file.
+
 ## Output: `file`
 
 Appends one result per line, in the format of the [result contract](../../../docs/contracts.md).
@@ -39,7 +45,7 @@ sinks:
 
 | Key | Required | Meaning |
 |---|---|---|
-| `path` | yes | The file to append to; created if it does not exist. No two sinks, position files or state files may be the same file, and DQStream refuses to start if they are |
+| `path` | yes | The file to append to; created if it does not exist. No two sinks, position files or state files may be the same file, and DQStream refuses to start if they are, or if it is the file that the pipeline reads |
 
 ## Output: `http`
 
@@ -87,7 +93,7 @@ then loses what it queued loses results. The body of the answer is not looked at
 | Any `2xx` | Stored | The position is committed | Done |
 | No answer: not reachable, connection refused or lost, TLS failure, timeout | Passing error | Waits, and sends again | What was sent is dropped and logged |
 | `408`, `425`, `429` and every `5xx` | Passing error | Waits, and sends again | What was sent is dropped and logged |
-| `401`, `403`, `404`, `410` and every other `4xx`, `3xx` or status | Permanent error | **The pipeline stops** | What was sent is dropped and logged |
+| `401`, `403`, `404`, `410` and every other `4xx`, `3xx` or status | Permanent error | **The pipeline [stops](../../../docs/running.md#when-a-pipeline-stops)** | What was sent is dropped and logged |
 
 - Waiting follows the engine: nothing is read or committed meanwhile, and the wait grows to a
   limit. A `Retry-After` header is not read.
@@ -639,8 +645,11 @@ them if [`violations.max_records`](../../../docs/running.md#records-that-break-a
 - The position file is replaced in one step, and on Unix its folder is synced too, so that a power
   loss does not leave an empty one. Elsewhere the folder is not synced.
 - An input with fewer lines than the position file says were committed stops the pipeline at
-  start, since it is not the file that was read before. This is checked only when the pipeline
-  starts: an input that is cut short while it runs is not noticed.
+  start, since it is not the file that was read before.
+- An input that is replaced or cut short while it is read is noticed at its end, when nothing new
+  arrives. One that has grown beyond the place that was read by then is not noticed, and outside of Unix
+  neither is one that is replaced by a file that is not shorter. While the pipeline is stopped,
+  only a file with fewer lines than were committed is noticed.
 - A check keeps no records. `null_ratio` and `text_pattern` keep two counters per window,
   `duplicate_ratio` a [bounded](#memory-limit) set of hashes, `numeric_statistics` a fixed
   set of running statistics, `rule` five counters, `unreadable_ratio` two, and `psi_drift` one counter per bin of its baseline, at most 1,000.

@@ -188,7 +188,7 @@ closes; `window_size` must be set, and the other keys close it earlier.
 |---|---|
 | The source cannot be read | Tried again, waiting from half a second up to 30 seconds |
 | Results cannot be published | Nothing more is read or committed until they are; the source stays connected |
-| An error that trying again cannot fix, such as a refused login | That pipeline stops; the others go on |
+| An error that trying again cannot fix, such as a refused login | That pipeline stops and is [started again](docs/running.md#when-a-pipeline-stops) after a growing wait; the others go on |
 | No pipeline is left | The process exits with a non-zero code |
 | A record that is not valid JSON, or has no payload | Counted in `records.malformed`, never fatal |
 

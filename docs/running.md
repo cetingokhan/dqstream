@@ -355,7 +355,8 @@ stays in its consumer group.
 
 No two parts may write the same file: DQStream refuses to start when file sinks, position files,
 state files or their `.tmp` files of one or several pipelines resolve to one path. It does not see
-hard links.
+hard links. A sink may not write to the file, or the Kafka topic, that its own pipeline reads
+either. Kafka brokers that are listed differently in the two places are not recognized as the same.
 
 `sinks` is a list, and a pipeline writes every result to each of its sinks. A sink is
 **required** unless it says `required: false`:
@@ -473,6 +474,21 @@ What a variable held is kept out of messages like this:
 - A value written into the file itself, rather than taken from a variable, can be quoted by a
   message that refuses it.
 
+## When a pipeline stops
+
+An error that trying again cannot fix, such as a refused login, stops the pipeline it happens in. The
+others go on, and it is started again from its last committed position after 10 seconds. If it stops
+again, the wait doubles each time, up to 5 minutes. After it ran for 5 minutes, the wait begins at
+10 seconds again.
+
+- Each start may write results again, with the same `id`. A `file` source without a `position_file`
+  reads its file from the beginning each time.
+- Once no pipeline is running, the process exits with code 1, so that its supervisor starts it again.
+- A refused login is tried again too. Where failed logins lock an account, a wrong password can keep it
+  locked, for whoever else uses it as well: correct it or stop DQStream.
+- A pipeline whose Kafka client cannot be created when DQStream starts is skipped, and not tried
+  again.
+
 ## Health
 
 With `health_address` set, for example `0.0.0.0:9000`, DQStream answers over HTTP:
@@ -484,7 +500,7 @@ With `health_address` set, for example `0.0.0.0:9000`, DQStream answers over HTT
 
 The body of `/readyz` names each pipeline and its state: `running`, `retrying` (a read, a publish
 or writing the state file failed and is tried again, or three commits of positions in a row
-failed) or `stopped`.
+failed) or `stopped`, also while it waits to be [started again](#when-a-pipeline-stops).
 
 ```json
 {"pipelines":{"orders-quality":"running","payments-quality":"retrying"}}

@@ -462,12 +462,6 @@ impl Processor {
         self.failure.take()
     }
 
-    /// How long a lane may be quiet before its window closes, if that is configured.
-    #[must_use]
-    pub fn idle_timeout(&self) -> Option<Duration> {
-        self.limits.idle
-    }
-
     /// Closes the windows of lanes that have had no record for the idle timeout.
     ///
     /// Call it regularly; a lane counts as quiet from the first call that finds nothing new.

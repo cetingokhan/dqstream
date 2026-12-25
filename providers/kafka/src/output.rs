@@ -23,6 +23,7 @@ use crate::{
     Security,
     absence::{Absence, ask},
     errors::classify,
+    kafka::endpoint,
 };
 
 /// How long a result may wait to be delivered before the publish fails.
@@ -87,9 +88,9 @@ fn is_refusal(error: &KafkaError, reason: &str) -> bool {
         && matches!(classify("", error), Error::Permanent(_))
 }
 
-/// What the producer was refused with since a result was last delivered.
+/// What the brokers refused a client with since it last got through.
 #[derive(Debug, Clone)]
-struct Refused {
+pub(crate) struct Refused {
     /// When the first of these refusals was reported.
     first: Instant,
     /// When the latest one was.
@@ -98,24 +99,32 @@ struct Refused {
     why: String,
 }
 
-/// The context of the producer. A failed authentication is reported only here: the messages
-/// waiting to be sent just time out.
+impl Refused {
+    /// Whether the refusals go on, and are not a broker that is restarting.
+    fn persists(&self) -> bool {
+        self.latest.duration_since(self.first) >= REFUSED_FOR
+    }
+}
+
+/// The refusals of one client, and the context of the producer. A failed authentication of the
+/// producer is reported only here: the messages waiting to be sent just time out.
 #[derive(Debug, Clone)]
-struct Refusals(Arc<watch::Sender<Option<Refused>>>);
+pub(crate) struct Refusals(Arc<watch::Sender<Option<Refused>>>);
 
 impl Refusals {
     /// Nothing refused yet.
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(Arc::new(watch::Sender::new(None)))
     }
 
-    /// Takes note of a refusal.
+    /// Takes note of a refusal, and says whether they go on: this one came [`REFUSED_FOR`] or
+    /// more after the first.
     ///
     /// # Arguments
     ///
     /// * `why` - what the client said.
     /// * `now` - when it said so.
-    fn record(&self, why: String, now: Instant) {
+    pub(crate) fn record(&self, why: String, now: Instant) -> bool {
         self.0.send_modify(|refused| {
             let first = match refused {
                 Some(before) if now.duration_since(before.latest) < REFUSAL_EXPIRES => before.first,
@@ -127,6 +136,7 @@ impl Refusals {
                 why,
             });
         });
+        self.0.borrow().as_ref().is_some_and(Refused::persists)
     }
 
     /// Waits until the brokers keep refusing the producer, and says why: a refusal is reported
@@ -138,10 +148,9 @@ impl Refusals {
     async fn persisting(&self, since: Instant) -> String {
         let mut reported = self.0.subscribe();
         let persisting = |refused: &Option<Refused>| {
-            refused.as_ref().is_some_and(|refused| {
-                refused.latest >= since
-                    && refused.latest.duration_since(refused.first) >= REFUSED_FOR
-            })
+            refused
+                .as_ref()
+                .is_some_and(|refused| refused.latest >= since && refused.persists())
         };
         let refused = reported.wait_for(persisting).await.ok();
         match refused.and_then(|refused| refused.clone()) {
@@ -192,6 +201,8 @@ pub struct KafkaOutput {
     absence: Absence,
     /// Topic the results go to.
     topic: String,
+    /// Which topic of which brokers that is, see [`endpoint`].
+    endpoint: String,
 }
 
 impl std::fmt::Debug for KafkaOutput {
@@ -247,6 +258,7 @@ impl KafkaOutput {
             refusals,
             failing: false,
             absence: Absence::default(),
+            endpoint: endpoint(&config.connection, &config.topic),
             topic: config.topic,
         })
     }
@@ -364,6 +376,10 @@ impl KafkaOutput {
 }
 
 impl Output for KafkaOutput {
+    fn writes_to(&self) -> Option<String> {
+        Some(self.endpoint.clone())
+    }
+
     fn memory_bound(&self) -> Option<usize> {
         // The client holds a copy of the messages of one group until they are acknowledged.
         Some(GROUP_BYTES)

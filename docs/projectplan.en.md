@@ -68,7 +68,7 @@ Anything that is not listed above waits until after v0.1, among it:
 | Malformed message | Count and report it, continue |
 | Transient source or output error, such as a broker that is down | Retry with backoff |
 | Results cannot be published | Pause consumption, keep retrying, commit nothing |
-| Permanent error (authentication, authorization, a topic or stream that is gone) | Stop that pipeline and log it |
+| Permanent error (authentication, authorization, a topic or stream that is gone) | Stop that pipeline, log it, and start it again after a growing wait |
 | No pipeline left running | Exit with a non-zero code, so the supervisor can restart or alert |
 | Invalid configuration | Refuse to start |
 
