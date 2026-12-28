@@ -367,6 +367,45 @@ the [benchmarks](../../../docs/benchmarks.md#time-per-record-of-each-check).
 | `failed` | `warning` | The invalid text ratio is above it |
 | `error` | `critical` | No text value in the window could be checked |
 
+## Check: `value_type`
+
+The share of values that have another type than expected, for example after a producer starts to
+send an amount as text.
+
+```yaml
+checks:
+  - kind: value_type
+    config:
+      expected: [number]
+      max_violation_ratio: 0.01
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `expected` | yes | The accepted types, at least one: `boolean`, `integer`, `number`, `text` and `composite` |
+| `max_violation_ratio` | yes | The largest share of values of another type that still passes, from 0 to 1 |
+
+| Type | Values |
+|---|---|
+| `boolean` | `true` and `false` |
+| `integer` | Whole numbers, also those written with a fraction of zero, such as `5.0`: JSON has one type of number, and some producers write whole numbers that way |
+| `number` | Every number, whole or not |
+| `text` | Strings, also those that hold a number, such as `"5"` |
+| `composite` | Objects and lists, which are not told apart |
+
+**A missing or null value has no type.** It is left out of the share and never breaks the rule;
+[`null_ratio`](#check-null_ratio) limits how many there may be. `details` has the number of values
+of each type. There, `number` counts only those with a fraction, since the others are `integer`.
+
+| Status | Severity | When |
+|---|---|---|
+| `passed` | `info` | The share is at most `max_violation_ratio` |
+| `failed` | `warning` | The share is above it |
+| `error` | `critical` | No value of the window has a type: all were missing or null, or no record could be read |
+
+A record whose value has another type breaks the rule of this check, so the result counts it, see
+[records that break a rule](../../../docs/running.md#records-that-break-a-rule).
+
 ## Check: `numeric_statistics`
 
 Checks lower and upper limits for the minimum, maximum, mean, sum and population standard
@@ -585,6 +624,82 @@ An expression has at most 4,096 bytes and 64 levels of brackets, signs and compu
 loops, so the time for a record is bounded by its length and by the texts of the record that it
 compares or measures, and it allocates nothing.
 
+## Record check: `schema_drift`
+
+The share of records whose fields are not the listed ones: a required field is gone, or there is a
+field that nobody listed. When a producer renames `amount` to `total_amount`, one result reports both.
+
+```yaml
+targets:
+  - record: order
+    checks:
+      - kind: schema_drift
+        config:
+          object: $.payload
+          required: [id, amount, currency]
+          optional: [note]
+          max_violation_ratio: 0
+          max_names: 20
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `object` | yes | The object whose fields are compared: `$` for the record itself, or a path such as `$.payload` |
+| `required` | yes | The fields that every record has to have; `[]` for none |
+| `optional` | no | Fields that a record may have. A field in neither list is unexpected. Both lists together have at most 1,000 fields |
+| `max_violation_ratio` | yes | The largest share of records with other fields that still passes, from 0 to 1 |
+| `max_names` | no | How many different unexpected fields of a window the result names, from 0 to 100. The default is 0: they are counted and not named. **A name comes from the data**, so ask for names only if they hold nothing personal |
+
+It needs no `fields`; `record` is a name of your choice, which results report as `target`.
+
+- **Only names are compared.** A field that holds `null` is there; how many nulls are fine is the
+  job of [`null_ratio`](#check-null_ratio), and the type that of [`value_type`](#check-value_type).
+- **One object, one level.** For a nested object add another check with its own `object`. Two checks
+  of a pipeline cannot compare the same object.
+- **An object that is absent**, `null` or something else than an object breaks the rule if any field
+  is required. It is counted apart, not as a lack of each field.
+- A name in the lists is a key, not a path, so a dot in it has no special meaning.
+- Its keys are read, as they are when another check looks at one of its fields. So a record with a key
+  in it that is not valid UTF-8 counts as malformed. The values are not read for this check.
+- It says what is missing and what is new, not that one was renamed to the other.
+- Do not use it on an object whose keys are data, such as `{ "user@example.com": 3 }`: every record
+  would break the rule.
+
+`details` has these numbers of records:
+
+| Key | Records |
+|---|---|
+| `object_absent` | Without the object |
+| `missing` | Without each required field, for those that were missing at least once |
+| `with_unexpected` | With at least one unexpected field |
+| `unexpected` | With each unexpected field that is named |
+| `unexpected_not_named` | With an unexpected field that is not in `unexpected` |
+
+For the rename above, in a window of 5,000 records:
+
+```json
+{
+  "object_absent": 0,
+  "missing": { "amount": 5000 },
+  "with_unexpected": 5000,
+  "unexpected": { "total_amount": 5000 },
+  "unexpected_not_named": 0
+}
+```
+
+The first `max_names` unexpected fields of a window are named. One with a name of more than 100
+bytes is not, and of one record at most the first 32 are looked at. If a record has more, the number
+of a named field can be too low, and the record counts in `unexpected_not_named`.
+
+| Status | Severity | When |
+|---|---|---|
+| `passed` | `info` | The share is at most `max_violation_ratio` |
+| `failed` | `warning` | The share is above it |
+| `error` | `critical` | No record of the window could be read |
+
+A record with other fields breaks the rule of this check, so the result counts it, see
+[records that break a rule](../../../docs/running.md#records-that-break-a-rule).
+
 ## Record check: `unreadable_ratio`
 
 The share of records in a window that could not be read, for example because a producer sends broken
@@ -652,7 +767,8 @@ them if [`violations.max_records`](../../../docs/running.md#records-that-break-a
   only a file with fewer lines than were committed is noticed.
 - A check keeps no records. `null_ratio` and `text_pattern` keep two counters per window,
   `duplicate_ratio` a [bounded](#memory-limit) set of hashes, `numeric_statistics` a fixed
-  set of running statistics, `rule` five counters, `unreadable_ratio` two, and `psi_drift` one counter per bin of its baseline, at most 1,000.
+  set of running statistics, `value_type` and `rule` five counters, `unreadable_ratio` two, `schema_drift`
+  one per required field and up to 100 names, and `psi_drift` one counter per bin of its baseline, at most 1,000.
 - No check allocates for each record: windows of 1,000 and of 4,000 records of a healthy stream
   make as many allocations, which the [allocation test](../../../docs/writing-a-check.md#the-allocation-test)
   of each check shows. A window costs a few, for its message and details.

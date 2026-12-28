@@ -242,6 +242,9 @@ pipelines:
     <li><b>Several fields at once.</b> <code>rule</code> judges each record by a condition such as
     <code>currency != "EUR" || amount &gt; 0</code>, and <code>unreadable_ratio</code> limits the share of
     records that are not valid JSON.</li>
+    <li><b>The shape of a record.</b> <code>value_type</code> finds values of another type than
+    expected, and <code>schema_drift</code> reports required fields that are gone and fields that nobody
+    listed.</li>
     <li><b>Records that break a rule.</b> Results count them, and list them by position when you set
     <code>violations.max_records</code>. Values are added only with <code>include_values</code>.</li>
     <li><b>Undecided windows.</b> A window that could not be judged has the status
@@ -617,7 +620,8 @@ pipelines:
         <li>File source and output</li>
         <li>Results and alerts over HTTP, to a program of your own</li>
         <li>Checks: <code>null_ratio</code>, <code>duplicate_ratio</code>, <code>text_pattern</code>,
-        <code>numeric_statistics</code>, <code>rule</code>, <code>unreadable_ratio</code>, and
+        <code>value_type</code>, <code>numeric_statistics</code>, <code>rule</code>,
+        <code>schema_drift</code>, <code>unreadable_ratio</code>, and
         <code>psi_drift</code> against a baseline file</li>
         <li><code>dqstream profile</code>: a pipeline and a baseline proposed from a sample</li>
         <li>Count, duration and idle windows per partition</li>

@@ -1,0 +1,15 @@
+version: 1
+pipelines:
+  - name: shapes
+    source: { kind: file, path: orders.ndjson }
+    sinks: [{ kind: file, path: results.ndjson }]
+    processing: { window_size: 100 }
+    targets:
+      - field: amount
+        extract: { mode: json_root, rule: $.payload.amount }
+        checks:
+          - { kind: value_type, config: { expected: [integer, text], max_violation_ratio: 0.01 } }
+      - record: order
+        checks:
+          - kind: schema_drift
+            config: { object: $.payload, required: [id, amount], optional: [note], max_violation_ratio: 0, max_names: 20 }

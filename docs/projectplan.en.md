@@ -112,7 +112,8 @@ Done. What works is in the [README](../README.md#what-works-today), what changed
 ### M3 - Checks and drift
 - [x] Duplicate check (`duplicate_ratio`)
 - [x] Groundwork for rules: records that break a rule are reported
-- [ ] Type/schema, range, set, volume and freshness checks ([#30](https://github.com/cetingokhan/dqstream/issues/30), [#31](https://github.com/cetingokhan/dqstream/issues/31), [#32](https://github.com/cetingokhan/dqstream/issues/32), [#33](https://github.com/cetingokhan/dqstream/issues/33), [#34](https://github.com/cetingokhan/dqstream/issues/34))
+- [x] Type of a field, and missing or unexpected fields of a record ([#30](https://github.com/cetingokhan/dqstream/issues/30), [#221](https://github.com/cetingokhan/dqstream/issues/221))
+- [ ] Range, set, volume and freshness checks ([#31](https://github.com/cetingokhan/dqstream/issues/31), [#32](https://github.com/cetingokhan/dqstream/issues/32), [#33](https://github.com/cetingokhan/dqstream/issues/33), [#34](https://github.com/cetingokhan/dqstream/issues/34))
 - [x] Rules across the fields of a record, with a built-in check for conditions and comparisons ([#81](https://github.com/cetingokhan/dqstream/issues/81), [#82](https://github.com/cetingokhan/dqstream/issues/82))
 - [x] Unreadable record check ([#84](https://github.com/cetingokhan/dqstream/issues/84))
 - [x] Text pattern and length check ([#85](https://github.com/cetingokhan/dqstream/issues/85))

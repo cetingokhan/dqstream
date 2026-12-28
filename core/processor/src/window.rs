@@ -248,6 +248,8 @@ pub struct Processor {
     records: Vec<RecordSpec>,
     /// Reads the fields of `targets`, and after them those of `records`, from a record.
     extractor: Extractor,
+    /// For each check of `records`, which object of the extractor it asked for, if it did.
+    objects: Vec<Option<usize>>,
     /// The open window of each lane seen so far.
     lanes: BTreeMap<u32, Lane>,
     /// Failing windows in a row, of the checks that alert only after several.
@@ -364,15 +366,31 @@ impl Processor {
                 )));
             }
         }
-        let extractor = Extractor::new(
+        build_checks(targets.iter().flat_map(|target| &target.checks))?;
+        let record_checks = build_checks(records.iter().flat_map(|record| &record.checks))?;
+        let mut requests = Vec::new();
+        let mut objects = Vec::with_capacity(record_checks.len());
+        let names = records.iter().flat_map(|record| {
+            let checks = record.checks.iter();
+            checks.map(|check| (record.name.as_str(), check.name.as_str()))
+        });
+        for (check, (record, name)) in record_checks.iter().zip(names) {
+            objects.push(check.object().is_some().then_some(requests.len()));
+            if let Some(object) = check.object() {
+                Extractor::with_objects([], &[object]).map_err(|e| {
+                    Error::Config(format!("check '{name}' of record '{record}': {e}"))
+                })?;
+                requests.push(object);
+            }
+        }
+        let extractor = Extractor::with_objects(
             targets.iter().map(|t| t.path.as_str()).chain(
                 records
                     .iter()
                     .flat_map(|record| record.fields.iter().map(|(_, path)| path.as_str())),
             ),
+            &requests,
         )?;
-        build_checks(targets.iter().flat_map(|target| &target.checks))?;
-        build_checks(records.iter().flat_map(|record| &record.checks))?;
 
         Ok(Self {
             pipeline,
@@ -381,6 +399,7 @@ impl Processor {
             targets,
             records,
             extractor,
+            objects,
             lanes: BTreeMap::new(),
             alerts: Alerts::default(),
             closed: Vec::new(),
@@ -580,6 +599,7 @@ impl Processor {
                 observe_records(
                     &self.records,
                     &self.extractor,
+                    &self.objects,
                     self.targets.len(),
                     lane,
                     record.position,
@@ -730,6 +750,7 @@ const MAX_NAME_BYTES: usize = 100;
 ///
 /// * `records` - which fields each check is given.
 /// * `extractor` - has read the record.
+/// * `objects` - for each check, which object of the extractor it asked for, if it did.
 /// * `first` - index of the first field of `records` in the extractor.
 /// * `lane` - the open window.
 /// * `position` - position of the record.
@@ -740,13 +761,14 @@ const MAX_NAME_BYTES: usize = 100;
 fn observe_records(
     records: &[RecordSpec],
     extractor: &Extractor,
+    objects: &[Option<usize>],
     first: usize,
     lane: &mut Lane,
     position: u128,
     payload: &[u8],
 ) {
     let mut index = first;
-    let mut checks = lane.record_checks.iter_mut();
+    let mut checks = lane.record_checks.iter_mut().zip(objects);
     let mut counts = lane.record_fields.iter_mut();
     for record in records {
         // On the stack, so that a record allocates nothing.
@@ -758,8 +780,16 @@ fn observe_records(
             index += 1;
         }
         let observation = RecordObservation::new(position, values);
-        for check in checks.by_ref().take(record.checks.len()) {
-            check.observe(observation);
+        for (check, object) in checks.by_ref().take(record.checks.len()) {
+            if let Some(object) = *object {
+                extractor.object(object, payload, |keys| {
+                    let mut observation = observation;
+                    observation.object = Some(keys);
+                    check.observe(observation);
+                });
+            } else {
+                check.observe(observation);
+            }
         }
     }
 }

@@ -8,14 +8,15 @@
 //! This file has one test and no other: the counters of the allocator are those of the whole
 //! process, so a test running at the same time would add its allocations to the count.
 
-use std::alloc::System;
+use std::{alloc::System, sync::LazyLock};
 
 use dqstream_processor::{
     CheckSpec, Processor, RecordCheckSpec, RecordSpec, TargetSpec, ViolationSettings, WindowLimits,
 };
 use dqstream_sdk::{
-    Check, Flow, Observation, Outcome, Record, RecordCheck, RecordHandler, RecordObservation,
-    RecordVerdict, Severity, Status, Value, conformance::windows_do_not_allocate_per_record,
+    Check, Flow, ObjectRequest, Observation, Outcome, Record, RecordCheck, RecordHandler,
+    RecordObservation, RecordVerdict, Severity, Status, Value,
+    conformance::windows_do_not_allocate_per_record,
 };
 use stats_alloc::{INSTRUMENTED_SYSTEM, StatsAlloc};
 
@@ -57,10 +58,20 @@ impl Check for Tally {
     }
 }
 
-/// The same for all the fields of [`RULES`] at once.
+/// The keys that are looked for in the payload.
+static NAMES: LazyLock<Vec<String>> = LazyLock::new(|| vec!["amount".into(), "currency".into()]);
+
+/// The same for all the fields of [`RULES`] at once, and the keys of the payload.
 impl RecordCheck for Tally {
+    fn object(&self) -> Option<ObjectRequest<'_>> {
+        Some(ObjectRequest::new("$.payload", &NAMES, true))
+    }
+
     fn observe(&mut self, observation: RecordObservation<'_>) -> RecordVerdict {
         assert_eq!(observation.values.len(), RULES.len());
+        let keys = observation.object.expect("the keys of the payload");
+        assert!(keys.present && keys.seen[0] & 1 == 1);
+        assert_eq!(keys.unexpected as usize, keys.names.len());
         self.0 += 1;
         if observation.values.contains(&Value::Null) {
             RecordVerdict::Violation

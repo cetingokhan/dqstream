@@ -6,6 +6,7 @@
 use std::{fs, path::Path};
 
 use dqstream_processor::Extractor;
+use dqstream_sdk::{ObjectRequest, Value};
 use proptest::{collection::vec, prelude::*, sample::select};
 
 #[path = "../../../fuzz/harness/extraction.rs"]
@@ -101,6 +102,62 @@ proptest! {
             payload[at] = byte;
         }
         harness::run(&payload);
+    }
+}
+
+/// More names than one word has bits, in the order of the list and in others, with and without some
+/// of them.
+#[test]
+fn compares_many_keys_in_any_order() {
+    let names: Vec<String> = (0..200).map(|n| format!("field_{n}")).collect();
+    let objects = [ObjectRequest::new("$", &names, true)];
+    let mut extractor = Extractor::with_objects(["$.field_7"], &objects).expect("an object");
+    // Each step is coprime with 200, so it visits every name once.
+    for step in [1, 7, 199, 3] {
+        for left_out in [0, 63, 64, 65, 199] {
+            let fields: Vec<String> = (0..200)
+                .map(|n| n * step % 200)
+                .filter(|n| *n != left_out)
+                .map(|n| format!(r#""field_{n}":{n}"#))
+                .collect();
+            let payload = format!(r#"{{{},"zz":1,"\u007az":2}}"#, fields.join(","));
+            assert!(extractor.extract(payload.as_bytes()));
+            assert_eq!(extractor.value(0, payload.as_bytes()), Value::Integer(7));
+            extractor.object(0, payload.as_bytes(), |keys| {
+                let seen = |n: usize| keys.seen[n / 64] >> (n % 64) & 1 == 1;
+                assert!((0..200).all(|n| seen(n) == (n != left_out)));
+                assert_eq!((keys.unexpected, keys.names), (2, &["zz", "zz"][..]));
+            });
+        }
+    }
+}
+
+/// A record with more unexpected keys than are handed on still counts all of them.
+#[test]
+fn hands_on_a_limited_number_of_names() {
+    let objects = [ObjectRequest::new("$.p", &[], true)];
+    let mut extractor = Extractor::with_objects([], &objects).expect("an object");
+    let fields: Vec<String> = (0..500).map(|n| format!(r#""k{n}":{n}"#)).collect();
+    let payload = format!(r#"{{"p":{{{}}}}}"#, fields.join(","));
+    assert!(extractor.extract(payload.as_bytes()));
+    extractor.object(0, payload.as_bytes(), |keys| {
+        assert_eq!((keys.unexpected, keys.names.len()), (500, 32));
+        assert_eq!(keys.names[31], "k31");
+    });
+}
+
+/// The value of a listed key is not read, so listing it cannot make a record malformed.
+#[test]
+fn a_listed_key_does_not_change_which_records_are_malformed() {
+    let names = ["a".to_string()];
+    let objects = [ObjectRequest::new("$", &names, false)];
+    for payload in [&b"{\"a\":\"\xff\"}"[..], b"{\"a\":1e999}"] {
+        for (rule, read) in [("$.b", true), ("$.a", false)] {
+            let mut plain = Extractor::new([rule]).expect("a rule");
+            let mut comparing = Extractor::with_objects([rule], &objects).expect("an object");
+            assert_eq!(plain.extract(payload), read);
+            assert_eq!(comparing.extract(payload), read);
+        }
     }
 }
 

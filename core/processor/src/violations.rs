@@ -7,8 +7,8 @@
 //! A record that passes costs nothing here: nothing is allocated until a check reports one.
 
 use dqstream_sdk::{
-    Check, Error, Observation, Outcome, RecordCheck, RecordObservation, RecordVerdict, Value,
-    Violation, Violations,
+    Check, Error, ObjectRequest, Observation, Outcome, RecordCheck, RecordObservation,
+    RecordVerdict, Value, Violation, Violations,
 };
 use serde::{Deserialize, Serialize};
 
@@ -62,6 +62,11 @@ pub(crate) trait Judged {
     ///
     /// * `records` - most records of a window.
     fn holds(&self, records: u64) -> Option<usize>;
+
+    /// The object whose keys the check asks for, see [`RecordCheck::object`].
+    fn object(&self) -> Option<ObjectRequest<'_>> {
+        None
+    }
 }
 
 impl Judged for dyn Check {
@@ -82,6 +87,10 @@ impl Judged for dyn RecordCheck {
     fn holds(&self, records: u64) -> Option<usize> {
         self.memory_bound(records)
     }
+
+    fn object(&self) -> Option<ObjectRequest<'_>> {
+        RecordCheck::object(self)
+    }
 }
 
 /// One check of an open window, with the records that broke its rule so far.
@@ -97,6 +106,11 @@ pub(crate) struct Judge<C: ?Sized = dyn Check> {
 }
 
 impl<C: Judged + ?Sized> Judge<C> {
+    /// The object whose keys the check asks for, if it does.
+    pub(crate) fn object(&self) -> Option<ObjectRequest<'_>> {
+        self.check.object()
+    }
+
     /// Starts with no record.
     ///
     /// # Arguments

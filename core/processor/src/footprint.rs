@@ -27,6 +27,11 @@ const RESULT_BYTES: usize = 4096;
 /// [`RESULT_BYTES`].
 const EXTRACTION_BYTES: usize = 1024;
 
+/// What the details of a check that compares the keys of an object can take, as a multiple of what
+/// the check holds: a result can repeat every name with a number, and a map takes more room for
+/// them than the check does.
+const NAMES_FACTOR: usize = 3;
+
 const _: () = assert!(size_of::<CheckResult>() < RESULT_BYTES / 2);
 
 /// The listed records of one check.
@@ -116,8 +121,14 @@ impl Footprint {
         for spec in specs {
             self.results = self.results.saturating_add(RESULT_BYTES + extraction);
             self.lane = self.lane.saturating_add(2 * size_of::<Judge<C>>());
-            match (spec.build)()?.holds(records) {
-                Some(bytes) => self.lane = self.lane.saturating_add(bytes),
+            let check = (spec.build)()?;
+            match check.holds(records) {
+                Some(bytes) => {
+                    self.lane = self.lane.saturating_add(bytes);
+                    if check.object().is_some() {
+                        self.results = self.results.saturating_add(NAMES_FACTOR * bytes);
+                    }
+                }
                 None => {
                     if !self.unknown.contains(&spec.kind) {
                         self.unknown.push(spec.kind.clone());

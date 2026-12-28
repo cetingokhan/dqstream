@@ -112,7 +112,8 @@ Tamamlandı. Çalışanlar [README](../README.md#what-works-today) dosyasında, 
 ### M3 - Kontroller ve drift
 - [x] Tekrar eden kayıt kontrolü (`duplicate_ratio`)
 - [x] Kurallar için temel: kurala uymayan kayıtlar raporlanır
-- [ ] Tip/şema, aralık, küme, hacim ve tazelik kontrolleri ([#30](https://github.com/cetingokhan/dqstream/issues/30), [#31](https://github.com/cetingokhan/dqstream/issues/31), [#32](https://github.com/cetingokhan/dqstream/issues/32), [#33](https://github.com/cetingokhan/dqstream/issues/33), [#34](https://github.com/cetingokhan/dqstream/issues/34))
+- [x] Bir alanın tipi, ve bir kaydın eksik ya da beklenmeyen alanları ([#30](https://github.com/cetingokhan/dqstream/issues/30), [#221](https://github.com/cetingokhan/dqstream/issues/221))
+- [ ] Aralık, küme, hacim ve tazelik kontrolleri ([#31](https://github.com/cetingokhan/dqstream/issues/31), [#32](https://github.com/cetingokhan/dqstream/issues/32), [#33](https://github.com/cetingokhan/dqstream/issues/33), [#34](https://github.com/cetingokhan/dqstream/issues/34))
 - [x] Bir kaydın alanları arasındaki kurallar; koşul ve karşılaştırma için yerleşik kontrol ([#81](https://github.com/cetingokhan/dqstream/issues/81), [#82](https://github.com/cetingokhan/dqstream/issues/82))
 - [x] Okunamayan kayıt kontrolü ([#84](https://github.com/cetingokhan/dqstream/issues/84))
 - [x] Metin deseni ve uzunluk kontrolü ([#85](https://github.com/cetingokhan/dqstream/issues/85))

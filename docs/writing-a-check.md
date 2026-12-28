@@ -82,6 +82,16 @@ are given to `unreadable`, which ignores them unless you implement it. The engin
 violations as for other checks, without values. The [allocation test](#the-allocation-test) of such a check
 uses `windows_do_not_allocate_per_record`.
 
+### A check of the keys of an object
+
+A `RecordCheck` can also ask which keys an object of the record has. It implements `object`, which
+returns an `ObjectRequest`: the path of the object, the names to look for, and whether the names of the
+other keys are wanted. `observe` then finds the answer in `observation.object`: whether the object
+is there, one bit for each listed name, how many other keys it has, and the first 32 of their names. No
+value is read for this. A key comes from the data, so put it into a result only if the user asks for
+it, and keep a limited number. The built-in example is
+[`schema_drift.rs`](../providers/standard/src/schema_drift.rs).
+
 ## A check, step by step
 
 **1. Name it.** The `kind` is what users write in the pipeline file, in `snake_case`. Open an

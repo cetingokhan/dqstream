@@ -46,6 +46,10 @@ fn checks(baseline: &Path) -> Vec<(&'static str, Json)> {
     vec![
         ("null_ratio", json!({ "max_null_ratio": 0.5 })),
         (
+            "value_type",
+            json!({ "expected": ["text"], "max_violation_ratio": 0.5 }),
+        ),
+        (
             "numeric_statistics",
             json!({ "minimum_lower": 0.0, "mean_upper": 10.0 }),
         ),
@@ -188,6 +192,66 @@ fn records_stay_within_the_estimate(registry: &'static Registry) {
             "records with many fields",
             held(&region),
             footprint.open_windows(1) + footprint.results(1),
+        );
+    }
+}
+
+/// Compares fields where as many as possible are listed, missing, unexpected and named, both in an
+/// open window and in results.
+fn compared_fields_stay_within_the_estimate(registry: &'static Registry) {
+    let required: Vec<String> = (0..1000).map(|n| format!("field_{n}")).collect();
+    let settings = json!({
+        "object": "$", "required": required, "max_violation_ratio": 0, "max_names": 100,
+    });
+    let payloads: Vec<String> = (0..1000)
+        .map(|n| {
+            let fields: Vec<String> = (0..30)
+                .map(|i| format!("\"{:0>100}\":1", (n * 30 + i) % 120))
+                .collect();
+            format!("{{{}}}", fields.join(","))
+        })
+        .collect();
+    for window in [4, 1001] {
+        let settings = settings.clone();
+        let record = RecordSpec {
+            name: "all".into(),
+            fields: vec![],
+            checks: vec![RecordCheckSpec {
+                name: "fields".into(),
+                kind: "schema_drift".into(),
+                violations: ViolationSettings::default(),
+                alert_after: None,
+                build: Box::new(move || {
+                    let settings = Settings::new(settings.clone());
+                    registry.create_record_check("schema_drift", &settings, &[])
+                }),
+            }],
+        };
+        let limits = WindowLimits {
+            records: Some(window),
+            ..WindowLimits::default()
+        };
+        let mut processor =
+            Processor::with_records("memory", "orders", limits, vec![], vec![record])
+                .expect("valid");
+        let footprint = processor.footprint(1000).expect("the checks build");
+        // The map of lanes has room for several from the first one on, which is not what is measured.
+        feed(&mut processor, 1, 0, &payloads[..1]);
+
+        let region = Region::new(GLOBAL);
+        feed(&mut processor, 0, 0, &payloads);
+        let closed = processor.take_closed();
+
+        assert_eq!(closed.len() as u64, 1000 / window);
+        let results = if closed.is_empty() {
+            0
+        } else {
+            footprint.results(1)
+        };
+        assert_within(
+            "compared fields",
+            held(&region),
+            footprint.open_windows(1) + results,
         );
     }
 }
@@ -402,6 +466,7 @@ fn memory_held_stays_within_what_the_budget_counts() {
     rules_hold_no_more_than_they_say(registry);
     the_share_of_unreadable_records_takes_no_more_than_it_says(registry);
     records_stay_within_the_estimate(registry);
+    compared_fields_stay_within_the_estimate(registry);
     large_results_stay_within_the_estimate(registry, &baseline);
     alert_counters_stay_within_the_estimate(registry);
 

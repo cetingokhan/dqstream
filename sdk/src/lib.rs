@@ -18,8 +18,8 @@ mod result;
 mod source;
 
 pub use check::{
-    Check, MAX_RECORD_FIELDS, Observation, Outcome, RecordCheck, RecordObservation, RecordVerdict,
-    Value,
+    Check, MAX_OBJECT_NAMES, MAX_RECORD_FIELDS, ObjectKeys, ObjectRequest, Observation, Outcome,
+    RecordCheck, RecordObservation, RecordVerdict, Value,
 };
 pub use error::Error;
 pub use notifier::Notifier;

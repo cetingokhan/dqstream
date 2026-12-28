@@ -167,6 +167,57 @@ async fn judges_unreadable_records_with_no_other_target_and_when_none_can_be_rea
     fs::remove_dir_all(&directory).expect("cleanup");
 }
 
+/// A producer renames a field in the middle of a window.
+#[tokio::test]
+async fn reports_a_renamed_field_and_a_value_of_another_type() {
+    let directory = std::env::temp_dir().join(format!("dqstream-shapes-{}", std::process::id()));
+    fs::create_dir_all(&directory).expect("a temporary directory");
+    let order = |name: &str, amount: &str| {
+        format!("{{\"payload\":{{\"id\":1,\"{name}\":{amount},\"note\":null}}}}\n")
+    };
+    let records = [
+        order("amount", "5.5").repeat(10),
+        order("amount", "\"5.5\"").repeat(4),
+        order("total_amount", "5.5").repeat(5),
+        "{\"payload\":null}\n".into(),
+    ];
+    fs::write(directory.join("in.ndjson"), records.concat()).expect("written");
+
+    let targets = "{ field: amount, extract: { mode: json_root, rule: $.payload.amount }, checks: [{ \
+                   kind: value_type, config: { expected: [number], max_violation_ratio: 0.5 } }] }, \
+                   { record: order, checks: [{ kind: schema_drift, violations: { max_records: 1 }, \
+                   config: { object: $.payload, required: [id, amount], optional: [note], \
+                   max_violation_ratio: 0, max_names: 5 } }] }";
+    let results = run_target(&directory, 4, targets).await;
+    let found: Vec<_> = results
+        .iter()
+        .map(|result| (result["status"].as_str(), result["observed"].as_f64()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (Some("passed"), Some(0.0)),
+            (Some("passed"), Some(0.0)),
+            // All four that have the field at all.
+            (Some("failed"), Some(1.0)),
+            (Some("failed"), Some(0.6)),
+        ]
+    );
+    let details = &results[3]["details"];
+    assert_eq!(details["object_absent"], 1);
+    assert_eq!(details["missing"], serde_json::json!({ "amount": 5 }));
+    assert_eq!(
+        details["unexpected"],
+        serde_json::json!({ "total_amount": 5 })
+    );
+    assert_eq!(
+        results[3]["violations"],
+        serde_json::json!({ "count": 6, "records": [{ "position": "14" }] })
+    );
+
+    fs::remove_dir_all(&directory).expect("cleanup");
+}
+
 #[tokio::test]
 async fn writes_every_result_to_each_sink() {
     let directory = std::env::temp_dir().join(format!("dqstream-sinks-{}", std::process::id()));

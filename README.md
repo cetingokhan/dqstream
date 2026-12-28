@@ -52,6 +52,7 @@ and the [conformance tests](sdk/src/conformance.rs) every source and output must
 | File source and output (newline delimited JSON), without any external system | Works |
 | [Results](providers/standard/docs/index.md#output-http) and [alerts](providers/standard/docs/index.md#notifier-http) over HTTP, to a program of your own | Works |
 | [`rule` check](providers/standard/docs/index.md#record-check-rule): conditions over several fields of a record, written as expressions | Works |
+| [`schema_drift` check](providers/standard/docs/index.md#record-check-schema_drift): required fields that are gone, and fields that nobody listed | Works |
 | [`unreadable_ratio` check](providers/standard/docs/index.md#record-check-unreadable_ratio): records that are not valid JSON | Works |
 | [`dqstream profile`](docs/running.md#proposing-a-pipeline): samples a stream, proposes a pipeline file and writes a baseline | Works |
 | `json_root` field extraction, without building a document tree | Works |
@@ -59,6 +60,7 @@ and the [conformance tests](sdk/src/conformance.rs) every source and output must
 | [`null_ratio` check](providers/standard/docs/index.md#check-null_ratio): the share of missing and null values | Works |
 | [`duplicate_ratio` check](providers/standard/docs/index.md#check-duplicate_ratio): repeated values within one window, in bounded memory | Works |
 | [`text_pattern` check](providers/standard/docs/index.md#check-text_pattern): text that breaks a regular expression or length bounds | Works |
+| [`value_type` check](providers/standard/docs/index.md#check-value_type): values of another type than expected | Works |
 | [`numeric_statistics` check](providers/standard/docs/index.md#check-numeric_statistics): limits on the minimum, maximum, mean, sum and standard deviation of a window | Works |
 | [`psi_drift` check](providers/standard/docs/index.md#check-psi_drift): drift of a numeric distribution from a [baseline file](docs/contracts.md#baseline-file), as PSI | Works |
 | Positions committed only after results are published (at-least-once), tested by killing the process | Works |
