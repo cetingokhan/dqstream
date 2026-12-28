@@ -102,15 +102,18 @@ The last step of a tool, the one it did not sustain, is marked by how it ended:
 | 200,000 | 5 ms, 25 MiB, 0.56 | 6 ms, 16 MiB, 0.54 | 80 ms, 3,398 MiB, 1.72 | 498 ms, 168 MiB, 2.45 |  |  |
 | 300,000 | 6 ms, 28 MiB, 0.78 | 8 ms, 29 MiB, 0.81 | 98 ms, 3,687 MiB, 2.43 | 476 ms, 232 MiB, 3.47 |  |  |
 | 400,000 | 6 ms, 29 MiB, 1.00 | 10 ms, 54 MiB, 1.08 | 115 ms, 3,605 MiB, 3.17 | stopped |  |  |
-| 500,000 | 7 ms, 32 MiB, 1.21 | not sustained: 1,060 ms, 50 MiB, 1.42 | 1,480 ms, 3,692 MiB, 3.93 |  |  |  |
+| 500,000 | 7 ms, 32 MiB, 1.21 | not sustained: 1,060 ms, 50 MiB, 1.42 | 728 ms, 3,554 MiB, 3.94 |  |  |  |
 | 600,000 | 7 ms, 30 MiB, 1.44 |  | stopped |  |  |  |
 | 700,000 | 7 ms, 31 MiB, 1.68 |  |  |  |  |  |
 | 800,000 | 7 ms, 40 MiB, 1.91 |  |  |  |  |  |
 | 900,000 | 7 ms, 32 MiB, 2.15 |  |  |  |  |  |
 | 1,000,000 | 7 ms, 51 MiB, 2.44 |  |  |  |  |  |
 
-The steps are single runs, so a rate at the edge can differ from the search above: Flink sustained
-500,000 here, with a latency that had already grown to 1.5 s, and did not sustain 487,000 there.
+The steps are single runs, except Flink at 500,000. Its first run there had a median of 1,480 ms, far
+above the step before, so it was run five times more: the medians were 151 to 912 ms, and the table
+has the median of these five. All six runs were sustained, with almost all four processors in use, so
+little is left to work off what waits at the start of a run; that may be why the latency differs so
+much. The search above ended lower: Flink did not sustain 487,000 there.
 
 With 1,728 MiB for its task manager instead of the rest of the limit, at 400,000 records per
 second, one run:
