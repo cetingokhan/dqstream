@@ -83,8 +83,8 @@ The highest rate at which latency does not keep growing, by the
 
 ## Load test
 
-The load raised step by step until a tool does not keep up. One run of 60 s per step: median latency,
-peak memory and cores in use.
+The load raised step by step until a tool does not keep up. One run of 60 s per step, for
+Flink at least three: median latency, peak memory and cores in use.
 
 The last step of a tool, the one it did not sustain, is marked by how it ended:
 
@@ -95,25 +95,36 @@ The last step of a tool, the one it did not sustain, is marked by how it ended:
 
 | Records/s | DQStream, 3 processes | DQStream, 1 process | Flink | Arroyo | Stream DaQ | Deequ |
 |---|---|---|---|---|---|---|
-| 10,000 | 4 ms, 21 MiB, 0.12 | 4 ms, 13 MiB, 0.09 | 38 ms, 3,229 MiB, 0.37 | 592 ms, 155 MiB, 0.42 | 668 ms, 560 MiB, 1.29 | 1,549 ms, 3,192 MiB, 3.23 |
-| 25,000 | 5 ms, 22 MiB, 0.16 | 5 ms, 14 MiB, 0.13 | 42 ms, 3,230 MiB, 0.48 | 593 ms, 155 MiB, 0.59 | stopped | 2,071 ms, 3,162 MiB, 3.39 |
-| 50,000 | 5 ms, 22 MiB, 0.21 | 5 ms, 14 MiB, 0.18 | 47 ms, 3,225 MiB, 0.66 | 565 ms, 167 MiB, 0.83 |  | stopped |
-| 100,000 | 5 ms, 23 MiB, 0.33 | 6 ms, 15 MiB, 0.30 | 59 ms, 3,289 MiB, 1.05 | 585 ms, 165 MiB, 1.37 |  |  |
-| 200,000 | 5 ms, 25 MiB, 0.56 | 6 ms, 16 MiB, 0.54 | 80 ms, 3,398 MiB, 1.72 | 498 ms, 168 MiB, 2.45 |  |  |
-| 300,000 | 6 ms, 28 MiB, 0.78 | 8 ms, 29 MiB, 0.81 | 98 ms, 3,687 MiB, 2.43 | 476 ms, 232 MiB, 3.47 |  |  |
-| 400,000 | 6 ms, 29 MiB, 1.00 | 10 ms, 54 MiB, 1.08 | 115 ms, 3,605 MiB, 3.17 | stopped |  |  |
-| 500,000 | 7 ms, 32 MiB, 1.21 | not sustained: 1,060 ms, 50 MiB, 1.42 | 728 ms, 3,554 MiB, 3.94 |  |  |  |
+| 10,000 | 4 ms, 21 MiB, 0.12 | 4 ms, 13 MiB, 0.09 | 38 ms, 3,253 MiB, 0.36 | 592 ms, 155 MiB, 0.42 | 668 ms, 560 MiB, 1.29 | 1,549 ms, 3,192 MiB, 3.23 |
+| 25,000 | 5 ms, 22 MiB, 0.16 | 5 ms, 14 MiB, 0.13 | 42 ms, 3,209 MiB, 0.47 | 593 ms, 155 MiB, 0.59 | stopped | 2,071 ms, 3,162 MiB, 3.39 |
+| 50,000 | 5 ms, 22 MiB, 0.21 | 5 ms, 14 MiB, 0.18 | 47 ms, 3,269 MiB, 0.67 | 565 ms, 167 MiB, 0.83 |  | stopped |
+| 100,000 | 5 ms, 23 MiB, 0.33 | 6 ms, 15 MiB, 0.30 | 56 ms, 3,236 MiB, 1.01 | 585 ms, 165 MiB, 1.37 |  |  |
+| 200,000 | 5 ms, 25 MiB, 0.56 | 6 ms, 16 MiB, 0.54 | 80 ms, 3,293 MiB, 1.71 | 498 ms, 168 MiB, 2.45 |  |  |
+| 300,000 | 6 ms, 28 MiB, 0.78 | 8 ms, 29 MiB, 0.81 | 97 ms, 3,671 MiB, 2.44 | 476 ms, 232 MiB, 3.47 |  |  |
+| 400,000 | 6 ms, 29 MiB, 1.00 | 10 ms, 54 MiB, 1.08 | 116 ms, 3,649 MiB, 3.14 | stopped |  |  |
+| 500,000 | 7 ms, 32 MiB, 1.21 | not sustained: 1,060 ms, 50 MiB, 1.42 | 788 ms, 3,560 MiB, 3.92 |  |  |  |
 | 600,000 | 7 ms, 30 MiB, 1.44 |  | stopped |  |  |  |
 | 700,000 | 7 ms, 31 MiB, 1.68 |  |  |  |  |  |
 | 800,000 | 7 ms, 40 MiB, 1.91 |  |  |  |  |  |
 | 900,000 | 7 ms, 32 MiB, 2.15 |  |  |  |  |  |
 | 1,000,000 | 7 ms, 51 MiB, 2.44 |  |  |  |  |  |
 
-The steps are single runs, except Flink at 500,000. Its first run there had a median of 1,480 ms, far
-above the step before, so it was run five times more: the medians were 151 to 912 ms, and the table
-has the median of these five. All six runs were sustained, with almost all four processors in use, so
-little is left to work off what waits at the start of a run; that may be why the latency differs so
-much. The search above ended lower: Flink did not sustain 487,000 there.
+The steps are single runs, except those of Flink. Its first run at 500,000 had a median of 1,480 ms, far
+above the step before, so all its steps were run at least three times more, and the table has the
+medians of these repeats. Up to 400,000 they were close to the first runs. The steps near its limit, with
+three more rates and the lowest and highest run:
+
+| Records/s | Runs | p50 | p99 | Cores |
+|---|---|---|---|---|
+| 400,000 | 5 | 116 ms (115–118) | 194 ms (160–263) | 3.14 |
+| 425,000 | 3 | 122 ms (116–129) | 185 ms (176–241) | 3.34 |
+| 450,000 | 3 | 125 ms (124–129) | 217 ms (197–237) | 3.49 |
+| 475,000 | 3 | 131 ms (129–147) | 549 ms (399–561) | 3.68 |
+| 500,000 | 8 | 788 ms (151–1,796) | 1,124 ms (587–1,909) | 3.92 |
+
+At 500,000 almost all four processors are in use, and the highest median is twelve times the
+lowest, so a single run says little there. All runs in this table were sustained, but the search above
+ended lower: there Flink did not sustain 487,000.
 
 With 1,728 MiB for its task manager instead of the rest of the limit, at 400,000 records per
 second, one run:
