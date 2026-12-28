@@ -133,11 +133,13 @@ Unless said otherwise: 1 pipeline, 3 partitions, 5 fields, 1 KiB records, window
 `null_ratio` check on each field, one value in twenty null.
 
 `--checks` changes the checks of every field: `all` adds `duplicate_ratio` to every field,
-`text_pattern` to the two fields that hold text and `numeric_statistics` to the three that hold
-numbers, and `duplicate_ratio`, `text_pattern` or `numeric_statistics` adds just that one. The
-settings let the generated records pass, and a run is void if one of these checks does not pass
-on a window, so that what is measured is the work of checking and not of reporting errors. Only
-`null_ratio` is compared with what was sent. The report says which checks were used.
+`text_pattern` to the two fields that hold text, `numeric_statistics` to the three that hold
+numbers, `value_type` to every field, and `schema_drift` to the object that holds them. The name of
+a check adds just that one. The settings let the generated records pass, and a run is void if one of
+these checks does not pass on a window, so that what is measured is the work of checking and not of
+reporting errors. The observed values are compared with what was sent, except those of
+`numeric_statistics` and `psi_drift`. The report says which checks were used. Until 2026-12-27 `all`
+was without the two checks of the schema.
 
 | Scenario | Load | Answers | From |
 |---|---|---|---|

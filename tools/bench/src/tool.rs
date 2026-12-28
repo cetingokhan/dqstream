@@ -11,7 +11,12 @@ use std::{path::PathBuf, time::Duration};
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 
-use crate::{checks::Checks, expect::Window, records::field_name, run::Load};
+use crate::{
+    checks::{Checks, DRIFT, RECORD},
+    expect::Window,
+    records::field_name,
+    run::Load,
+};
 
 /// A system under test.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -135,6 +140,9 @@ pub(crate) fn work(
         "cores": limits.cores,
         "memory_mib": limits.memory_mib,
         "fields": fields,
+        "object": checks.drift(load.fields).map(|config| json!({
+            "target": RECORD, "checks": [{ "kind": DRIFT, "config": config }],
+        })),
     }))
 }
 
@@ -170,6 +178,7 @@ mod tests {
         assert_eq!(work["fields"][2]["name"], "currency");
         assert_eq!(work["fields"][2]["text"], true);
         assert_eq!(work["fields"][0]["checks"][2]["kind"], "numeric_statistics");
+        assert_eq!(work["object"]["checks"][0]["kind"], "schema_drift");
     }
 
     #[test]

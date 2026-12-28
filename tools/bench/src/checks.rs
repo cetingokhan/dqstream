@@ -1,7 +1,8 @@
 // Licensed under the Apache License, Version 2.0
 // See LICENSE file for details.
 
-//! The checks a benchmark puts on each field: `null_ratio` always, and others on top of it.
+//! The checks a benchmark puts on each field: `null_ratio` always, and others on top of it. One of
+//! them, `schema_drift`, is a check of the record.
 
 use std::{path::PathBuf, sync::OnceLock};
 
@@ -10,20 +11,40 @@ use serde_json::{Value, json};
 use crate::records::{field_name, holds_text};
 
 /// Checks that can be added to `null_ratio`, by the kind they have in the pipeline file.
-pub(crate) const EXTRA: [&str; 4] = [
+pub(crate) const EXTRA: [&str; 6] = [
     "duplicate_ratio",
     "text_pattern",
     "numeric_statistics",
     "psi_drift",
+    "value_type",
+    DRIFT,
 ];
 
 /// The checks of the set called `all`: those the published figures were measured with, so that
 /// later runs stay comparable with them.
-const ALL_KINDS: [&str; 3] = ["duplicate_ratio", "text_pattern", "numeric_statistics"];
+const ALL_KINDS: [&str; 5] = [
+    "duplicate_ratio",
+    "text_pattern",
+    "numeric_statistics",
+    "value_type",
+    DRIFT,
+];
 
 /// The checks other tools are compared on: those of `all`, with a limit on each of the five
 /// statistics, so that every tool has to work all of them out.
-const COMPARED_KINDS: [&str; 3] = ["duplicate_ratio", "text_pattern", EVERY_STATISTIC];
+const COMPARED_KINDS: [&str; 5] = [
+    "duplicate_ratio",
+    "text_pattern",
+    EVERY_STATISTIC,
+    "value_type",
+    DRIFT,
+];
+
+/// The check of the record, which compares the names of its fields with a list.
+pub(crate) const DRIFT: &str = "schema_drift";
+
+/// The record in the pipeline file that [`DRIFT`] belongs to.
+pub(crate) const RECORD: &str = "order";
 
 /// Stands for `numeric_statistics` with a limit on each statistic.
 const EVERY_STATISTIC: &str = "every_statistic";
@@ -122,11 +143,33 @@ impl Checks {
                 "psi_drift" if !holds_text(field) => json!({
                     "baseline": baseline(), "baseline_field": field_name(field), "max_psi": 1.0,
                 }),
+                "value_type" => json!({
+                    "expected": [if holds_text(field) { "text" } else { "number" }],
+                    "max_violation_ratio": 0,
+                }),
                 _ => continue,
             };
             checks.push((name, config));
         }
         checks
+    }
+
+    /// The settings of [`DRIFT`] on the object that holds the fields, if the set has it. Every
+    /// generated record has exactly the listed fields.
+    ///
+    /// # Arguments
+    ///
+    /// * `fields` - how many fields are checked.
+    pub(crate) fn drift(self, fields: usize) -> Option<Value> {
+        self.0.contains(&DRIFT).then(|| {
+            let names: Vec<String> = std::iter::once("pad".to_string())
+                .chain((0..fields).map(field_name))
+                .collect();
+            json!({
+                "object": "$.payload", "required": names,
+                "max_violation_ratio": 0, "max_names": 20,
+            })
+        })
     }
 
     /// The `checks` of a field as a flow sequence of the pipeline file.
@@ -186,12 +229,32 @@ mod tests {
         // Fields 2 and 3 of the generated records hold text, the others numbers.
         assert_eq!(
             kinds(Checks::ALL, 0),
-            ["null_ratio", "duplicate_ratio", "numeric_statistics"]
+            [
+                "null_ratio",
+                "duplicate_ratio",
+                "numeric_statistics",
+                "value_type"
+            ]
         );
         assert_eq!(
             kinds(Checks::ALL, 2),
-            ["null_ratio", "duplicate_ratio", "text_pattern"]
+            [
+                "null_ratio",
+                "duplicate_ratio",
+                "text_pattern",
+                "value_type"
+            ]
         );
+    }
+
+    #[test]
+    fn lists_every_field_for_the_check_of_the_record() {
+        let config = Checks::ALL.drift(2).expect("a check");
+        assert_eq!(
+            config["required"],
+            serde_json::json!(["pad", "amount", "price"])
+        );
+        assert_eq!(Checks::NULL_RATIO.drift(2), None);
     }
 
     #[test]
@@ -231,6 +294,6 @@ mod tests {
     fn writes_a_list_the_pipeline_file_reads() {
         let text = Checks::ALL.yaml(2);
         let parsed: serde_json::Value = serde_json::from_str(&text).expect("JSON");
-        assert_eq!(parsed.as_array().map(Vec::len), Some(3));
+        assert_eq!(parsed.as_array().map(Vec::len), Some(4));
     }
 }

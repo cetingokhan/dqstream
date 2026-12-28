@@ -39,9 +39,8 @@ use. The adapter reads the input topic from the start and publishes a result mes
 check of every window, as [contracts](../../docs/contracts.md) describes them.
 
 The driver checks every message: each window of each partition once, with the right records, the
-right observed value of `null_ratio`, `duplicate_ratio` and `text_pattern`, and the status
-`passed` with narrow limits on all five statistics. A run with a wrong or missing result has no
-figures.
+right observed value of every check but `numeric_statistics`, and the status `passed` with narrow
+limits on all five statistics. A run with a wrong or missing result has no figures.
 
 ## Settings
 
@@ -75,5 +74,13 @@ The adapters make up for these differences, so that all tools answer the same qu
 | `duplicate_ratio` | 1 − `Distinctness`, which leaves out null | `DistinctCount` counts null as a value; taken off again | `count(DISTINCT field)` |
 | `text_pattern` | `PatternMatch` divides by all rows; filtered to those with a text | `RegexFraction` fails on null and divides by all; null becomes empty, then divided by the texts | regular expression and `character_length` |
 | `numeric_statistics` | its five analyzers | a measure of our own: its own take no null | `min`, `max`, `avg`, `sum`, `stddev_pop` |
+| `value_type` | a function of ours says which values fit, `satisfies` counts them: its own check of types reads the text `"5"` as a number | a function of ours, and `Sum` | Flink: `flink/Look.java`, and sums; Arroyo: the first character of the value as JSON text |
+| `schema_drift` | the same function, and `satisfies` | the same function, and `Sum` | Flink: the same function; Arroyo: `json_object_keys` |
+
+How often a record is parsed for the last two checks differs. The function for Flink reads all
+fields, types and names in one pass, because the SQL functions for JSON parse the record again for
+each field. Deequ parses twice, once for the values and once for types and names. Arroyo has no
+such function here and parses again for each field, which is a part of its cost. None of them names
+an unexpected field, as DQStream can.
 
 None of the other tools reports records it could not read; the adapters publish 0 for them.

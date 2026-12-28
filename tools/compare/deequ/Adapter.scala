@@ -18,6 +18,7 @@ import com.amazon.deequ.VerificationSuite
 import com.amazon.deequ.analyzers._
 import com.amazon.deequ.checks.{Check, CheckLevel, CheckStatus}
 import com.amazon.deequ.metrics.DoubleMetric
+import com.fasterxml.jackson.core.{JsonFactory, JsonProcessingException, JsonToken}
 import org.apache.kafka.clients.producer.{KafkaProducer, ProducerRecord}
 import org.apache.kafka.common.serialization.StringSerializer
 import org.apache.spark.sql.functions._
@@ -51,6 +52,50 @@ object Adapter {
     def merge(other: Span): Span = Span(
       first.min(other.first), last.max(other.last), records + other.records,
       malformed + other.malformed, start.min(other.start), end.max(other.end))
+  }
+
+  /** Looks at the types and names of a payload while Jackson reads it once. */
+  private object Look {
+    private val factory = new JsonFactory()
+
+    /** Per field 1 for the right type, 0 for another, null for no value; at last 1 if no name is
+      * missing or unexpected. Null for what is no JSON. */
+    def apply(value: Array[Byte], fields: Seq[(String, Boolean)], required: Set[String])
+      : Array[Integer] = {
+      val found = new Array[Integer](fields.length + 1)
+      found(fields.length) = 0
+      val parser = factory.createParser(value)
+      try {
+        if (parser.nextToken() == JsonToken.START_OBJECT) {
+          while (parser.nextToken() == JsonToken.FIELD_NAME) {
+            val payload = parser.getCurrentName == "payload"
+            if (parser.nextToken() == JsonToken.START_OBJECT && payload) {
+              val names = mutable.Set[String]()
+              while (parser.nextToken() == JsonToken.FIELD_NAME) {
+                val name = parser.getCurrentName
+                names += name
+                val token = parser.nextToken()
+                val at = fields.indexWhere(_._1 == name)
+                if (at >= 0) {
+                  val right =
+                    if (fields(at)._2) token == JsonToken.VALUE_STRING else token.isNumeric
+                  found(at) = if (token == JsonToken.VALUE_NULL) null else if (right) 1 else 0
+                }
+                parser.skipChildren()
+              }
+              found(fields.length) = if (names == required) 1 else 0
+            } else {
+              parser.skipChildren()
+            }
+          }
+        }
+        found
+      } catch {
+        case _: JsonProcessingException => null
+      } finally {
+        parser.close()
+      }
+    }
   }
 
   /** One of our checks on one field. */
@@ -92,13 +137,19 @@ object Adapter {
     val fields = (work \ "fields").children.map { field =>
       ((field \ "name").extract[String], (field \ "text").extract[Boolean])
     }
-    val wanted = for {
+    val names = (work \ "object" \ "checks").children.headOption
+      .map(check => (check \ "config" \ "required").extract[Set[String]])
+    val wanted = (for {
       field <- (work \ "fields").children
       check <- (field \ "checks").children
     } yield Wanted(
       (field \ "name").extract[String],
       (check \ "kind").extract[String],
-      (check \ "config").extract[Map[String, Any]])
+      (check \ "config").extract[Map[String, Any]])) ++
+      (work \ "object" \ "checks").children.map(check => Wanted(
+        (work \ "object" \ "target").extract[String],
+        (check \ "kind").extract[String],
+        (check \ "config").extract[Map[String, Any]]))
 
     val spark = SparkSession.builder()
       .master(s"local[$cores]")
@@ -113,8 +164,13 @@ object Adapter {
       .getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
 
+    // What only the older checks need is left out if they are not asked for.
+    val valued = wanted.filter(one => !Set("value_type", "schema_drift")(one.kind)).map(_.field).toSet
+    val typed = fields.filter { case (name, _) => valued(name) }
+    val drifting = wanted.filter(_.kind == "schema_drift").map(_.field)
+
     // Only what is checked is parsed.
-    val payload = StructType(fields.map { case (name, isText) =>
+    val payload = StructType(typed.map { case (name, isText) =>
       StructField(name, if (isText) StringType else DoubleType)
     })
     val records = spark.readStream
@@ -125,18 +181,27 @@ object Adapter {
       .option("maxOffsetsPerTrigger", sys.env.getOrElse("DEEQU_MOST_PER_BATCH", "1000000"))
       .load()
 
+    // For the schema checks: whether each value has the right type, and all names are right.
+    // Deequ's own check of types reads a text such as "5" as a number, and it has none of names.
+    val look = names.map { required =>
+      udf((value: Array[Byte]) => Look(value, fields, required)).asNondeterministic()
+    }
     // The checked fields, and where and when a record was written.
     def read(table: DataFrame): DataFrame = table
       .select(
-        col("partition"), col("offset"), unix_millis(col("timestamp")).as("at"),
-        from_json(col("value").cast(StringType), new StructType().add("payload", payload))
-          .as("record"))
+        Seq(col("partition"), col("offset"), unix_millis(col("timestamp")).as("at")) ++
+          (if (typed.isEmpty) None else Some(
+            from_json(col("value").cast(StringType), new StructType().add("payload", payload))
+              .as("record"))) ++
+          look.map(_(col("value")).as("seen")): _*)
       .select(
         col("partition") +: col("offset") +: col("at") +:
           floor(col("at") / length).as("slot") +:
           concat_ws("/", col("partition"), floor(col("at") / length)).as("window") +:
-          col("record").isNotNull.as("readable") +:
-          fields.map { case (name, _) => col(s"record.payload.$name").as(name) }: _*)
+          col(if (typed.isEmpty) "seen" else "record").isNotNull.as("readable") +:
+          (typed.map { case (name, _) => col(s"record.payload.$name").as(name) } ++
+            look.toSeq.flatMap(_ => (fields.map(_._1 + "_right") ++ drifting).zipWithIndex
+              .map { case (name, at) => col("seen")(at).as(name) })): _*)
 
     val publisher = new Publisher(text("brokers"), text("results"), text("pipeline"), text("input"))
     val way = sys.env.getOrElse("DEEQU_WAY", "rows")
@@ -264,6 +329,7 @@ object Adapter {
           case "null_ratio" => Some(one.number("max_null_ratio"))
           case "duplicate_ratio" => Some(one.number("max_duplicate_ratio"))
           case "text_pattern" => Some(one.number("max_invalid_ratio"))
+          case "value_type" | "schema_drift" => Some(one.number("max_violation_ratio"))
           case _ => None
         }
         val verdict =
@@ -297,6 +363,12 @@ object Adapter {
         val pattern = s"""\\A(?=(?s:.{$least,$longest})\\z)(?:${one.config("pattern")})\\z""".r
         empty.hasPattern(column, pattern, 1.0 - _ <= most)
           .where(s"$column IS NOT NULL")
+      case "value_type" | "schema_drift" =>
+        val most = one.number("max_violation_ratio")
+        // The column says whether the record is right; null where there is no value to look at.
+        val right = if (one.kind == "value_type") s"${column}_right" else column
+        empty.satisfies(s"$right = 1", s"$column/${one.kind}", 1.0 - (_: Double) <= most)
+          .where(s"$right IS NOT NULL")
       case "numeric_statistics" =>
         def within(statistic: String): Double => Boolean = {
           val low = one.config.get(s"${statistic}_lower").map(_ => one.number(s"${statistic}_lower"))

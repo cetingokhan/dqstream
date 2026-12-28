@@ -18,7 +18,7 @@ use rdkafka::{Message, consumer::BaseConsumer};
 use serde::Serialize;
 
 use crate::{
-    checks::Checks,
+    checks::{Checks, DRIFT, RECORD},
     engine::{Engine, Usage},
     expect::{Expectation, Seen, Window},
     kafka::{self, Broker, Feed},
@@ -438,6 +438,12 @@ impl Setup {
                     self.checks.yaml(number)
                 )?;
             }
+            if let Some(config) = self.checks.drift(load.fields) {
+                writeln!(
+                    yaml,
+                    "  - {{ record: {RECORD}, fields: {{}}, checks: [{{ kind: {DRIFT}, config: {config} }}] }}"
+                )?;
+            }
         }
         Engine::start(
             &self.engine,
@@ -469,6 +475,8 @@ impl Setup {
                 let kinds = self.checks.of(field).into_iter();
                 kinds.map(move |(kind, _)| (field, kind))
             })
+            // The check of the record comes after those of the fields.
+            .chain(self.checks.drift(load.fields).map(|_| (load.fields, DRIFT)))
             .collect();
         Ok(Observer {
             consumer: self.broker.reader(
@@ -478,7 +486,15 @@ impl Setup {
             partitions: load.partitions,
             checks: checks
                 .iter()
-                .map(|(field, kind)| (field_name(*field), *kind))
+                .map(|(field, kind)| {
+                    let of_record = *field == load.fields;
+                    let target = if of_record {
+                        RECORD.into()
+                    } else {
+                        field_name(*field)
+                    };
+                    (target, *kind)
+                })
                 .collect(),
             expectation: Expectation::new(load.schedule(), load.window, checks),
             first: None,

@@ -700,6 +700,41 @@ of a named field can be too low, and the record counts in `unexpected_not_named`
 A record with other fields breaks the rule of this check, so the result counts it, see
 [records that break a rule](../../../docs/running.md#records-that-break-a-rule).
 
+### Why it does not compare the whole record
+
+The check looks at the objects you name and at nothing below them. That is on purpose:
+
+- **You pay for what you ask for.** The rest of a record is skipped without comparing its names. With
+  every level compared, each key of each record would cost time, also in parts that nobody relies on.
+- **Some keys are data.** An object such as `{ "user@example.com": 3 }` has other keys in every record.
+  A check of the whole record would report each of them as a change, and no list could name them all.
+- **Each object has its own limit.** `customer` may be absent in some records while `$.payload` never
+  changes. With one check for each, both have their own `max_violation_ratio`, and the result says
+  which object changed.
+- **The lists are yours.** The check does not learn the shape of a record from the first ones it
+  sees: if those were already wrong, it would take the mistake for the rule.
+
+So name the objects whose fields somebody depends on. This notices when `$.payload.customer.surname`
+becomes `$.payload.customer.lastname`, which a check of `$.payload` alone does not:
+
+```yaml
+targets:
+  - record: payload_fields
+    checks:
+      - kind: schema_drift
+        config: { object: $.payload, required: [id, amount, customer], max_violation_ratio: 0 }
+  - record: customer_fields
+    checks:
+      - kind: schema_drift
+        config:
+          object: $.payload.customer
+          required: [name, surname]
+          max_violation_ratio: 0
+          max_names: 20
+```
+
+Objects inside a list, such as each entry of `$.payload.items`, cannot be compared.
+
 ## Record check: `unreadable_ratio`
 
 The share of records in a window that could not be read, for example because a producer sends broken
