@@ -196,7 +196,7 @@ pipelines:
 <section class="wrap" id="checks">
   <h2>Checks that say which records</h2>
   <p class="intro">Each check keeps a summary of the window and nothing more, and a window can pass
-  while its results still count the records that broke the rule. Three of the nine:</p>
+  while its results still count the records that broke the rule. Five of the nine:</p>
 
   <div class="checks">
     <article class="check-card">
@@ -234,6 +234,65 @@ pipelines:
     </article>
   </div>
 
+  <h3 id="shape">Has the shape of the records changed?</h3>
+  <p class="shape-intro">A producer renames a field, drops one, or starts to send a number as text. Two checks notice it,
+  without a schema registry: you write down what you expect.</p>
+  <div class="split">
+    <article class="check-card">
+      <h3><code>value_type</code></h3>
+      <p>The share of values of one field that have another type than expected. Here <code>amount</code> has to be a
+      <code>number</code>.</p>
+      <ol class="ids" aria-label="Ten values of the field amount; the sixth is the text 9, the others are numbers">
+        <li>12</li><li>7.5</li><li>40</li><li>3</li><li>18</li><li class="dup">"9"</li><li>25</li><li>6</li><li>31</li><li>8.2</li>
+      </ol>
+      <p class="meter"><span>observed <b>0.10</b></span><span>threshold <b>0.01</b></span><span class="bad">failed</span></p>
+      <p class="small">The types are <code>boolean</code>, <code>integer</code>, <code>number</code>, <code>text</code> and
+      <code>composite</code>. A missing or <code>null</code> value has no type and is left to <code>null_ratio</code>.
+      Memory: five counters.</p>
+    </article>
+    <article class="check-card">
+      <h3><code>schema_drift</code></h3>
+      <p>The share of records in which a required field is gone, or which have a field that nobody listed. Here
+      <code>id</code>, <code>amount</code> and <code>currency</code> are required.</p>
+      <ul class="keys"><li class="expected"><code>id</code><small>there</small></li><li class="gone"><code>amount</code><small>missing</small></li><li class="new"><code>total_amount</code><small>not listed</small></li><li class="expected"><code>currency</code><small>there</small></li></ul>
+      <p class="meter"><span>observed <b>1.00</b></span><span>threshold <b>0</b></span><span class="bad">failed</span></p>
+      <p class="small">It compares the fields of the one object you name, and nothing below it;
+      <a href="docs/providers/standard/index.html#why-it-does-not-compare-the-whole-record">here is why</a>. The result counts
+      each missing field. It names the new ones only if you ask for it.</p>
+    </article>
+  </div>
+
+  <h3 id="guess">How <code>schema_drift</code> guesses the next field</h3>
+  <p class="shape-intro">Records of one producer nearly always have their fields in the same order. So after each field DQStream
+  expects the one that followed it last time, and looks a name up only if the guess was wrong.</p>
+  <ol class="guess">
+    <li>
+      <h4>The first record</h4>
+      <ul class="keys"><li class="looked"><code>id</code><small>looked up</small></li><li class="expected"><code>amount</code><small>as expected</small></li><li class="looked"><code>currency</code><small>looked up</small></li></ul>
+      <p>Nothing is remembered yet, so a guess is right only by chance. The others are looked up in a table, and the order is remembered: first <code>id</code>, then <code>amount</code>, then <code>currency</code>.</p>
+    </li>
+    <li>
+      <h4>Another one like it</h4>
+      <ul class="keys"><li class="expected"><code>id</code><small>as expected</small></li><li class="expected"><code>amount</code><small>as expected</small></li><li class="expected"><code>currency</code><small>as expected</small></li></ul>
+      <p>Every guess is right. Each name is compared once and nothing is looked up.</p>
+    </li>
+    <li>
+      <h4>A field was renamed</h4>
+      <ul class="keys"><li class="expected"><code>id</code><small>as expected</small></li><li class="new"><code>total_amount</code><small>not listed</small></li><li class="looked"><code>currency</code><small>looked up</small></li></ul>
+      <p><code>total_amount</code> is not the expected <code>amount</code>, and the table does not have it: an unexpected field. No <code>amount</code> came, so it is missing. From now on <code>currency</code> is expected after <code>id</code>.</p>
+    </li>
+    <li>
+      <h4>The next renamed one</h4>
+      <ul class="keys"><li class="expected"><code>id</code><small>as expected</small></li><li class="new"><code>total_amount</code><small>not listed</small></li><li class="expected"><code>currency</code><small>as expected</small></li></ul>
+      <p>Only <code>total_amount</code> is looked up again. The record still breaks the rule: what is guessed is the order, never the list.</p>
+    </li>
+  </ol>
+  <p class="note"><b>A guess never decides a result.</b> Every name is compared in full, letter by letter, and one that
+  differs is looked up in the list you wrote. A wrong guess costs a little time and nothing else, as with a producer that
+  shuffles its fields. Nothing is sampled, and the list is never learned from the data. In the
+  <a href="docs/benchmarks.html#time-per-record-of-each-check">benchmark</a> the check adds 56 ns to a record.
+  <a href="docs/design/schema-checks.html">The design and its measurements</a>.</p>
+
   <ul class="facts">
     <li><b>Text, numbers and their shape.</b> <code>text_pattern</code> finds text that breaks a
     regular expression or length bounds, <code>numeric_statistics</code> sets limits on the minimum,
@@ -242,9 +301,6 @@ pipelines:
     <li><b>Several fields at once.</b> <code>rule</code> judges each record by a condition such as
     <code>currency != "EUR" || amount &gt; 0</code>, and <code>unreadable_ratio</code> limits the share of
     records that are not valid JSON.</li>
-    <li><b>The shape of a record.</b> <code>value_type</code> finds values of another type than
-    expected, and <code>schema_drift</code> reports required fields that are gone and fields that nobody
-    listed.</li>
     <li><b>Records that break a rule.</b> Results count them, and list them by position when you set
     <code>violations.max_records</code>. Values are added only with <code>include_values</code>.</li>
     <li><b>Undecided windows.</b> A window that could not be judged has the status

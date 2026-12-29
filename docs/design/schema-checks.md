@@ -318,6 +318,9 @@ For each key of the object:
 3. If found and listed, set its bit. If not, count the key as unexpected.
 4. Skip the value unless a check reads it.
 
+The guide has [an example, record by
+record](../../providers/standard/docs/index.md#how-it-guesses-the-next-field).
+
 A key is accepted only after its whole name was compared. A wrong expectation or two names with
 the same hash cost time, never a wrong result.
 

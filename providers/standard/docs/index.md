@@ -704,6 +704,45 @@ of a named field can be too low, and the record counts in `unexpected_not_named`
 A record with other fields breaks the rule of this check, so the result counts it, see
 [records that break a rule](../../../docs/running.md#records-that-break-a-rule).
 
+### How it guesses the next field
+
+Looking up every name of every record would be the slow part of this check. But records of one
+producer nearly always have their fields in the same order. So DQStream remembers which field
+followed which, and expects the same again:
+
+1. It takes the field that followed the last known one the time before, and compares its name with
+   the one in the record. If they are equal, the field is found, without a search.
+2. If not, it looks the name up in a table of the listed names. If the name is there, that field is
+   expected in this place from now on.
+3. If the table does not have it either, nobody listed the field: it is unexpected. What is expected
+   next does not change.
+4. At the end of the object, each required field that did not come is missing.
+
+With `required: [id, amount, currency]`, for records that come one after the other:
+
+| Record | Its fields | What happens |
+|---|---|---|
+| 1 | `id`, `amount`, `currency` | Nothing is remembered yet, so a guess is right only by chance; the other names are looked up. The order is remembered |
+| 2 | `id`, `amount`, `currency` | Every guess is right: one comparison for each field, no lookup |
+| 3 | `id`, `total_amount`, `currency` | `total_amount` is not the expected `amount` and not in the table: unexpected. `currency` is looked up, and expected after `id` from now on. `amount` is missing |
+| 4 | `id`, `total_amount`, `currency` | `currency` is found with the first comparison. `total_amount` is looked up again, and is still unexpected |
+| 5 | `id`, `amount`, `currency` | `amount` is looked up once, and expected after `id` again |
+
+**A guess never decides a result.** A field counts as found only after its whole name was compared,
+and the list is the one you wrote: records 3 and 4 both break the rule, however often they come. The
+check does not sample, does not estimate, and does not get used to a change. Only the time depends
+on the guess:
+
+- Records in the usual order are the fast case. One record with other fields among a hundred costs a
+  lookup or two, there and in the record after it.
+- A producer that writes its fields in another order each time makes most guesses wrong. With 100
+  fields the check then took about 660 ns for a record instead of about 130; the results are the same.
+- What is remembered is one number for each configured field. It is not saved: after a restart the
+  first record fills it again.
+
+How this was chosen, and what else was measured, is in the
+[design of the schema checks](../../../docs/design/schema-checks.md#ways-to-look-a-key-up).
+
 ### Why it does not compare the whole record
 
 The check looks at the objects you name and at nothing below them. That is on purpose:
