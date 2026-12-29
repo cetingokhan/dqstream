@@ -4,7 +4,10 @@ The extension model, providers compiled in, is [enforced](../standards.md#extens
 interfaces are in [`sdk/`](../../sdk/src/lib.rs), and how to implement them is in
 [writing a check or a provider](../writing-a-check.md). This page explains why they are as they are.
 
-**Telemetry is planned and not part of the SDK yet**, so a provider cannot register it.
+**Telemetry is not part of the SDK**, so a provider cannot register it. The engine will serve
+Prometheus metrics itself ([#50](https://github.com/cetingokhan/dqstream/issues/50)): they are
+only read from it, so it connects to nothing. An extension point is added once a system needs
+measurements sent to it, such as OpenTelemetry.
 
 ## Goal
 
@@ -23,7 +26,7 @@ system. A provider is a Rust crate that depends on the SDK and registers what it
 | Check | Accumulates values, gives a verdict per window | `null_ratio`, PSI, a company rule |
 | Output | Receives every result | Kafka topic, S3, a database |
 | Notifier | Receives alerts only | webhook, Slack, PagerDuty |
-| Telemetry (planned) | Receives engine events and measurements | Prometheus, OpenTelemetry |
+| Telemetry (later) | Receives engine events and measurements | OpenTelemetry |
 
 Decoders (Avro, Protobuf) and extractors (`regex`) can become extension points later.
 
@@ -129,7 +132,7 @@ Connections are declared once and reused, and secrets come from the environment:
 | Required output | Pause consumption, retry, commit nothing |
 | Optional output | Bounded queue, tried once per batch; what does not fit or fails is dropped and logged; never blocks commit. When the pipeline stops it gets a few seconds to finish |
 | Notifier | The same, and it is given only the results of checks that alert |
-| Telemetry (planned) | Bounded queue; drop and log; never blocks the pipeline |
+| Telemetry (later) | Bounded queue; drop and log; never blocks the pipeline |
 | Check | Report the error as that check's result; continue |
 
 `providers/standard` needs no external system. It serves tests, and as a second implementation of

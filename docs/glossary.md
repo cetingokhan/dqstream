@@ -75,4 +75,4 @@ Positions of different lanes cannot be compared with each other.
 | Stand by | What a source does while results cannot be published or the state cannot be saved: stay connected without handing out records |
 | Notifier | Where alerts go, such as an HTTP endpoint: it is given the results of checks that alert, and is never waited for. Listed under `notifiers` in a pipeline |
 | Required sink | A sink the pipeline waits for. Listed under `sinks`; one that says `required: false` is optional and is fed from a queue, like a notifier. `publish: failed` or `publish: problems` gives it only the results that did not pass, see [running](running.md) |
-| Telemetry, engine event | Planned: a way to observe the engine with metrics. **Not in the SDK yet** |
+| Telemetry, engine event | Later: a way to send the engine's measurements to another system. **Not in the SDK**; [metrics for Prometheus](https://github.com/cetingokhan/dqstream/issues/50) will come from the engine itself |

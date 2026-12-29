@@ -47,7 +47,8 @@ Anything that is not listed above waits until after v0.1, among it:
 - Sliding windows, and joins between streams
 - SASL GSSAPI and OAUTHBEARER for Kafka
 - Blocking or rerouting messages: DQStream observes and reports
-- Alerts in the format of particular services, such as Slack, and metrics (Prometheus)
+- Alerts in the format of particular services, such as Slack
+- Metrics for Prometheus ([#50](https://github.com/cetingokhan/dqstream/issues/50)), unless they are ready in time: v0.1 does not wait for them
 - Web UI, ML-based anomaly detection, data transformation
 
 ## 5. Behavior Contract
@@ -139,7 +140,7 @@ Done. What works is in the [README](../README.md#what-works-today), what changed
 ### After v0.1
 [Message formats](design/message-formats.md) other than JSON: the `format` setting ([#169](https://github.com/cetingokhan/dqstream/issues/169)), then plain and delimited text ([#170](https://github.com/cetingokhan/dqstream/issues/170), [#171](https://github.com/cetingokhan/dqstream/issues/171)), Avro ([#172](https://github.com/cetingokhan/dqstream/issues/172)), the schema registry ([#173](https://github.com/cetingokhan/dqstream/issues/173)) and Protobuf ([#174](https://github.com/cetingokhan/dqstream/issues/174)). MessagePack, CBOR and AWS Glue when someone needs them ([#175](https://github.com/cetingokhan/dqstream/issues/175), [#176](https://github.com/cetingokhan/dqstream/issues/176))
 
-Providers for Apache Iggy ([#45](https://github.com/cetingokhan/dqstream/issues/45), [#46](https://github.com/cetingokhan/dqstream/issues/46), [#47](https://github.com/cetingokhan/dqstream/issues/47), [#48](https://github.com/cetingokhan/dqstream/issues/48)), a notifier that tries again ([#49](https://github.com/cetingokhan/dqstream/issues/49)) and Prometheus ([#50](https://github.com/cetingokhan/dqstream/issues/50)), more sources, several replicas, checks for distinct values, sequence order and percentiles ([#87](https://github.com/cetingokhan/dqstream/issues/87), [#88](https://github.com/cetingokhan/dqstream/issues/88), [#89](https://github.com/cetingokhan/dqstream/issues/89)), and values of the reference window in expressions ([#95](https://github.com/cetingokhan/dqstream/issues/95)). High-volume deployments ([#90](https://github.com/cetingokhan/dqstream/issues/90)) are on this list too.
+Providers for Apache Iggy ([#45](https://github.com/cetingokhan/dqstream/issues/45), [#46](https://github.com/cetingokhan/dqstream/issues/46), [#47](https://github.com/cetingokhan/dqstream/issues/47), [#48](https://github.com/cetingokhan/dqstream/issues/48)) and a notifier that tries again ([#49](https://github.com/cetingokhan/dqstream/issues/49)), metrics for Prometheus ([#50](https://github.com/cetingokhan/dqstream/issues/50)), more sources, several replicas, checks for distinct values, sequence order and percentiles ([#87](https://github.com/cetingokhan/dqstream/issues/87), [#88](https://github.com/cetingokhan/dqstream/issues/88), [#89](https://github.com/cetingokhan/dqstream/issues/89)), and values of the reference window in expressions ([#95](https://github.com/cetingokhan/dqstream/issues/95)). High-volume deployments ([#90](https://github.com/cetingokhan/dqstream/issues/90)) are on this list too.
 
 Also kept for later quality rules: **sliding windows** ([#76](https://github.com/cetingokhan/dqstream/issues/76)), **joins between streams** ([#77](https://github.com/cetingokhan/dqstream/issues/77)) and running as a
 **multi-node cluster** ([#78](https://github.com/cetingokhan/dqstream/issues/78)). Each needs its own design first: a join has to hold keys or records, which
