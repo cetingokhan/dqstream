@@ -8,6 +8,44 @@ and the entry of a final version covers everything since the last final version.
 
 <!-- releases -->
 
+## [0.1.0-rc.3] - 2026-12-29
+
+The third release candidate. It adds two checks for the fields of a record and their types, and
+recovers by itself from more problems.
+
+### Upgrading from 0.1.0-rc.2
+
+- A sink that writes to the file or the Kafka topic that its own pipeline reads is refused. Give it
+  another one; `dqstream check` says so without reading a record.
+
+What behaves differently:
+
+- A pipeline that stopped is started again while another one runs: after 10 seconds, then with waits
+  that double up to 5 minutes. It stayed stopped before. If no pipeline is running, the program
+  still exits with code 1. A wrong password is tried again in the same way, which matters where
+  failed logins lock an account.
+- One failed authentication does not stop a Kafka source any more, because a broker that restarts
+  can cause it. The source stops after two refusals 5 to 90 seconds apart.
+- A file source whose input was replaced or cut short is reported as `retrying`, and the log says
+  why. It stayed `running` before.
+
+For providers, the SDK has new methods, all with a default, so an existing provider still builds:
+`RecordCheck::object`, `Source::reads_from` and `Output::writes_to`.
+
+### Added
+
+- checks: `value_type` for the type of a field, and `schema_drift` for fields that are missing or
+  that nobody listed (#223)
+- a comparison with Flink, Arroyo, Stream DaQ and Deequ, and the tool to repeat it (#213)
+
+### Fixed
+
+- start stopped pipelines again and notice a replaced input (#218)
+
+### Changed
+
+- the container image is built on a newer Debian base image (#222)
+
 ## [0.1.0-rc.2] - 2026-12-24
 
 The second release candidate, and the first with a Helm chart and with an archive for macOS.

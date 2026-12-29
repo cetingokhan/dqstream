@@ -8,12 +8,12 @@
 A memory-efficient **data quality and drift monitor for data streams**, written in Rust.
 
 > **Status: early development.** DQStream reads JSON records from a stream broker or a file, runs
-> seven built-in checks over windows of them, and writes the results to a broker, to files or over
+> nine built-in checks over windows of them, and writes the results to a broker, to files or over
 > HTTP. Apache Kafka is the first broker it supports; others join as [providers](#providers). The
 > [plan](docs/projectplan.en.md) ([Türkçe](docs/projectplan.tr.md)) lists what comes next.
 >
 > This page describes the `main` branch. The newest release is a release candidate,
-> [`0.1.0-rc.2`](CHANGELOG.md).
+> [`0.1.0-rc.3`](CHANGELOG.md).
 
 [Website](https://cetingokhan.github.io/dqstream/) ·
 [Documentation](https://cetingokhan.github.io/dqstream/docs/)
