@@ -25,6 +25,45 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Comparing the keys of an object with a list: expected order and a hash table vs other searches
+
+- **Date and version:** 2026-12-26, `0.1.0-rc.2` at commit `a541ee0` (issues [#221](https://github.com/cetingokhan/dqstream/issues/221)
+  and [#30](https://github.com/cetingokhan/dqstream/issues/30))
+- **Goal:** to find missing and unexpected fields of an object in the parse that happens anyway, at
+  the least cost for each record.
+- **Options:** (a) the scan and bisection the extractor has; (b) a hash table with a cheap hash;
+  (c) expecting the key that followed last time, then (a); (d) the same, then (b). Outside the
+  processor also a prefilter by length and first bytes, the hash table of the standard library, a
+  perfect hash and a fingerprint of the key set.
+- **Metrics:** ns per record with and without the check, allocations, memory of a window, and
+  the same result as a document tree.
+- **Benchmark:** a prototype in the development container on an Apple M2 Pro, 1 KB records with 5, 20
+  and 100 keys, 4 rounds in alternation; for pipelines without the check, `dqstream_bench core` on
+  an x86-64 server, 3 starts of each version. Tables and commands are in the [design](design/schema-checks.md#measurements).
+- **Result:** with 100 keys that match the list, a record took 4,725 ns with (a), 2,986 with (b),
+  2,592 with (c) and 2,597 with (d); with 100 new keys 4,363, 3,068, 4,359 and 3,070. The final form of
+  (d) adds 38, 47 and 134 ns to a matching record with 5, 20 and 100 keys, and allocates nothing for a
+  record. It agreed with the document tree on 20,000 random documents. Pipelines without the check are as
+  fast as before: the finished code was between 1.0% faster and 1.3% slower on an x86-64 server, both
+  versions built with the same alignment. A check of the type of one field needs none of this and
+  costs about 12 ns for each field.
+- **Chosen:** (d): the only one that is at or near the best for every kind of record.
+
+### Watching the keys of an object: inside the parse loop vs a loop of its own
+
+- **Date and version:** 2026-12-26, `0.1.0-rc.2` at commit `a541ee0` (issue [#221](https://github.com/cetingokhan/dqstream/issues/221))
+- **Goal:** to compare the keys of an object without slowing down pipelines that do not ask for it.
+- **Options:** (a) a separate loop for objects that are watched; (b) two versions of the loop, chosen
+  when compiling (a const generic); (c) one loop, with the comparison in the node of the object
+  and behind a function that is not inlined.
+- **Metrics:** ns per record of pipelines without the check.
+- **Benchmark:** `dqstream_bench core` with a prototype of each, in the development container on an
+  Apple M2 Pro, versions in alternation.
+- **Result:** (a) made the reference record 7% and dense records 10% slower, (b) dense records 17% to
+  24%. (c) avoids most of that; the finished code was between 1.0% faster and 1.3% slower on an x86-64
+  server, both versions built with the same alignment. More is in the [design](design/schema-checks.md#measurements).
+- **Chosen:** (c): the only one that costs pipelines without the check nearly nothing.
+
 ### Where the search for the sustainable rate starts: a backlog vs the load test
 
 - **Date and version:** 2026-12-24, `0.1.0-rc.1` at commit `edec37b` (issue [#75](https://github.com/cetingokhan/dqstream/issues/75))

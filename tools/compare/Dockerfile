@@ -27,6 +27,13 @@ RUN set -eu; cd /opt/flink/lib; \
     echo "08630bfc4bf1e82cf8d65fbdb04a97967216fc44acd4215708f9a5256fd2928a  flink-sql-connector-kafka-5.1.0-2.3.jar" \
         | sha256sum -c -
 
+# Our function for Flink; its image has no Java compiler.
+FROM spark AS look
+COPY --from=flink /opt/flink/lib /flink
+COPY flink/Look.java .
+RUN mkdir look && "$JAVA_HOME/bin/javac" -cp '/flink/*' -d look Look.java \
+    && "$JAVA_HOME/bin/jar" cf look.jar -C look .
+
 # Arroyo, as its project releases it.
 FROM flink AS arroyo
 USER root
@@ -48,6 +55,7 @@ COPY --from=spark /opt/adapter/classes /opt/deequ/classes
 COPY streamdaq/requirements.txt /opt/streamdaq/
 RUN pip install --no-cache-dir --require-hashes -r /opt/streamdaq/requirements.txt
 COPY --from=flink /opt/flink /opt/flink
+COPY --from=look /opt/adapter/look.jar /opt/flink/lib/
 COPY --from=arroyo /opt/arroyo /opt/arroyo
 COPY sql/queries.py /opt/sql/
 COPY deequ/run.sh /opt/deequ/run

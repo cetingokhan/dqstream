@@ -367,6 +367,48 @@ the [benchmarks](../../../docs/benchmarks.md#time-per-record-of-each-check).
 | `failed` | `warning` | The invalid text ratio is above it |
 | `error` | `critical` | No text value in the window could be checked |
 
+## Check: `value_type`
+
+The share of values that have another type than expected, for example after a producer starts to
+send an amount as text.
+
+```yaml
+checks:
+  - kind: value_type
+    config:
+      expected: [number]
+      max_violation_ratio: 0.01
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `expected` | yes | The accepted types, at least one: `boolean`, `integer`, `number`, `text` and `composite` |
+| `max_violation_ratio` | yes | The largest share of values of another type that still passes, from 0 to 1 |
+
+| Type | Values |
+|---|---|
+| `boolean` | `true` and `false` |
+| `integer` | Whole numbers, also those written with a fraction of zero, such as `5.0`: JSON has one type of number, and some producers write whole numbers that way |
+| `number` | Every number, whole or not |
+| `text` | Strings, also those that hold a number, such as `"5"` |
+| `composite` | Objects and lists, which are not told apart |
+
+Numbers that are not whole 64-bit numbers are read as 64-bit floating point numbers. A fraction that
+is lost there, as in `4503599627370497.5`, is not seen, and the value counts as an `integer`.
+
+**A missing or null value has no type.** It is left out of the share and never breaks the rule;
+[`null_ratio`](#check-null_ratio) limits how many there may be. `details` has the number of values
+of each type. There, `number` counts only those with a fraction, since the others are `integer`.
+
+| Status | Severity | When |
+|---|---|---|
+| `passed` | `info` | The share is at most `max_violation_ratio` |
+| `failed` | `warning` | The share is above it |
+| `error` | `critical` | No value of the window has a type: all were missing or null, or no record could be read |
+
+A record whose value has another type breaks the rule of this check, so the result counts it, see
+[records that break a rule](../../../docs/running.md#records-that-break-a-rule).
+
 ## Check: `numeric_statistics`
 
 Checks lower and upper limits for the minimum, maximum, mean, sum and population standard
@@ -585,6 +627,161 @@ An expression has at most 4,096 bytes and 64 levels of brackets, signs and compu
 loops, so the time for a record is bounded by its length and by the texts of the record that it
 compares or measures, and it allocates nothing.
 
+## Record check: `schema_drift`
+
+The share of records whose fields are not the listed ones: a required field is gone, or there is a
+field that nobody listed. When a producer renames `amount` to `total_amount`, one result reports both.
+
+```yaml
+targets:
+  - record: order
+    checks:
+      - kind: schema_drift
+        config:
+          object: $.payload
+          required: [id, amount, currency]
+          optional: [note]
+          max_violation_ratio: 0
+          max_names: 20
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `object` | yes | The object whose fields are compared: `$` for the record itself, or a path such as `$.payload` |
+| `required` | yes | The fields that every record has to have; `[]` for none |
+| `optional` | no | Fields that a record may have. A field in neither list is unexpected. Both lists together have at most 1,000 fields |
+| `max_violation_ratio` | yes | The largest share of records with other fields that still passes, from 0 to 1 |
+| `max_names` | no | How many different unexpected fields of a window the result names, from 0 to 100. The default is 0: they are counted and not named. **A name comes from the data**, so ask for names only if they hold nothing personal |
+
+It needs no `fields`; `record` is a name of your choice, which results report as `target`.
+
+- **Only names are compared.** A field that holds `null` is there. Use
+  [`null_ratio`](#check-null_ratio) to limit the nulls and [`value_type`](#check-value_type) to check
+  the type.
+- **One object, one level.** For a nested object add another check with its own `object`. Two checks
+  of a pipeline cannot compare the same object.
+- **An object that is absent**, `null` or something else than an object breaks the rule if any field
+  is required. It is counted in `object_absent`, and its fields are not counted as missing.
+- A name in the lists is a key, not a path, so a dot in it has no special meaning.
+- Its keys are read, as they are when another check looks at one of its fields. So a record with a key
+  in it that is not valid UTF-8, or that has half of a surrogate pair as an escape (`"\ud800"`), counts
+  as malformed. The values are not read for this check.
+- It reports a renamed field as one that is missing and one that is unexpected.
+- Do not use it on an object whose keys are data, such as `{ "user@example.com": 3 }`: every record
+  would break the rule.
+
+`details` has these numbers of records:
+
+| Key | Records |
+|---|---|
+| `object_absent` | Without the object |
+| `missing` | Without each required field, for those that were missing at least once |
+| `with_unexpected` | With at least one unexpected field |
+| `unexpected` | With each unexpected field that is named |
+| `unexpected_not_named` | With an unexpected field that is not in `unexpected` |
+
+For the rename above, in a window of 5,000 records:
+
+```json
+{
+  "object_absent": 0,
+  "missing": { "amount": 5000 },
+  "with_unexpected": 5000,
+  "unexpected": { "total_amount": 5000 },
+  "unexpected_not_named": 0
+}
+```
+
+The first `max_names` unexpected fields of a window are named. One with a name of more than 100
+bytes is not, and of one record at most the first 32 are looked at. If a record has more, the number
+of a named field can be too low, and the record counts in `unexpected_not_named`.
+
+| Status | Severity | When |
+|---|---|---|
+| `passed` | `info` | The share is at most `max_violation_ratio` |
+| `failed` | `warning` | The share is above it |
+| `error` | `critical` | No record of the window could be read |
+
+A record with other fields breaks the rule of this check, so the result counts it, see
+[records that break a rule](../../../docs/running.md#records-that-break-a-rule).
+
+### How it guesses the next field
+
+Records of one producer nearly always have their fields in the same order. DQStream remembers which
+field followed which and expects the same order in the next record. This saves most of the lookups,
+which would be the slowest part of the check. For each field of the object:
+
+1. DQStream takes the field that followed the last known one the time before, and compares its name
+   with the one in the record. If they are equal, the field is found.
+2. If not, it looks the name up in a table of the listed names. If the name is there, that field is
+   expected in this place from now on.
+3. If the table does not have it either, nobody listed the field: it is unexpected. What is expected
+   next does not change.
+
+At the end of the object, each required field that did not come is missing.
+
+With `required: [id, amount, currency]`, for records that come one after the other:
+
+| Record | Its fields | What happens |
+|---|---|---|
+| 1 | `id`, `amount`, `currency` | Nothing is remembered yet, so a guess is right only by chance; the other names are looked up. The order is remembered |
+| 2 | `id`, `amount`, `currency` | Every guess is right: one comparison for each field, no lookup |
+| 3 | `id`, `total_amount`, `currency` | `total_amount` is not the expected `amount` and not in the table: unexpected. `currency` is looked up, and expected after `id` from now on. `amount` is missing |
+| 4 | `id`, `total_amount`, `currency` | `currency` is found with the first comparison. `total_amount` is looked up again, and is still unexpected |
+| 5 | `id`, `amount`, `currency` | `amount` is looked up once, and expected after `id` again |
+
+**The result is the same with a right and a wrong guess.** A field counts as found once its whole name
+was compared, and the names it is compared with are the ones you listed. Records 3 and 4 both break
+the rule, and so does every later record with `total_amount`. Every record that can be read
+is checked. A wrong guess costs time:
+
+- If one record in a hundred has other fields, it costs a lookup or two, in that record and in the
+  next one.
+- If a producer writes its fields in another order each time, most guesses are wrong. With 100 fields
+  the check then took about 660 ns for a record, and about 130 ns in the usual order.
+
+DQStream remembers one number for each configured field. It does not save them, so the first record
+after a restart fills them again.
+
+The [design of the schema checks](../../../docs/design/schema-checks.md#ways-to-look-a-key-up) has the
+other methods that were measured.
+
+### Why it does not compare the whole record
+
+The check compares the fields of the objects you name and skips what is inside those fields. The reasons:
+
+- **Time.** Comparing every level would cost time for each key of each record, also in parts that
+  nobody relies on.
+- **Keys that are data.** An object such as `{ "user@example.com": 3 }` has other keys in every record.
+  A check of the whole record would report each of them as a change, and no list could name them all.
+- **A limit for each object.** `customer` may be absent in some records while `$.payload` never
+  changes. With one check for each, both have their own `max_violation_ratio`, and the result says
+  which object changed.
+- **Lists that you write.** If the check learned the fields from the first records it sees, a mistake in
+  those records would become the rule.
+
+Name the objects whose fields somebody depends on. The second check below notices when
+`$.payload.customer.surname` becomes `$.payload.customer.lastname`. A check of `$.payload` alone would
+miss it:
+
+```yaml
+targets:
+  - record: payload_fields
+    checks:
+      - kind: schema_drift
+        config: { object: $.payload, required: [id, amount, customer], max_violation_ratio: 0 }
+  - record: customer_fields
+    checks:
+      - kind: schema_drift
+        config:
+          object: $.payload.customer
+          required: [name, surname]
+          max_violation_ratio: 0
+          max_names: 20
+```
+
+Objects inside a list, such as each entry of `$.payload.items`, cannot be compared.
+
 ## Record check: `unreadable_ratio`
 
 The share of records in a window that could not be read, for example because a producer sends broken
@@ -652,7 +849,8 @@ them if [`violations.max_records`](../../../docs/running.md#records-that-break-a
   only a file with fewer lines than were committed is noticed.
 - A check keeps no records. `null_ratio` and `text_pattern` keep two counters per window,
   `duplicate_ratio` a [bounded](#memory-limit) set of hashes, `numeric_statistics` a fixed
-  set of running statistics, `rule` five counters, `unreadable_ratio` two, and `psi_drift` one counter per bin of its baseline, at most 1,000.
+  set of running statistics, `value_type` and `rule` five counters, `unreadable_ratio` two, `schema_drift`
+  one per required field and up to 100 names, and `psi_drift` one counter per bin of its baseline, at most 1,000.
 - No check allocates for each record: windows of 1,000 and of 4,000 records of a healthy stream
   make as many allocations, which the [allocation test](../../../docs/writing-a-check.md#the-allocation-test)
   of each check shows. A window costs a few, for its message and details.

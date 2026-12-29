@@ -11,7 +11,7 @@ use std::alloc::System;
 
 use dqstream_provider_standard::StandardProvider;
 use dqstream_sdk::{
-    Check, Error, Provider, RecordObservation, Registry, Settings, Status, Value,
+    Check, Error, ObjectKeys, Provider, RecordObservation, Registry, Settings, Status, Value,
     conformance::{
         CheckFixture, check_does_not_allocate_per_record, windows_do_not_allocate_per_record,
     },
@@ -171,10 +171,37 @@ fn the_share_of_unreadable_records_has_no_allocation_per_record() {
     });
 }
 
+/// Records with a missing field and with unexpected ones, more of them than are kept.
+fn comparing_fields_has_no_allocation_per_record() {
+    let mut registry = Registry::default();
+    StandardProvider
+        .register(&mut registry)
+        .expect("free kinds");
+    let settings = Settings::new(json!({
+        "object": "$", "required": ["id", "amount"], "max_violation_ratio": 1, "max_names": 5,
+    }));
+    windows_do_not_allocate_per_record(GLOBAL, "schema_drift", 0, |records| {
+        let mut check = registry
+            .create_record_check("schema_drift", &settings, &[])
+            .expect("the check");
+        let names: Vec<String> = (0..records).map(|n| format!("field_{n}")).collect();
+        move || {
+            for (position, name) in (0..).zip(&names) {
+                let mut observation = RecordObservation::new(position, &[]);
+                let (seen, names) = ([0b01], ["total_amount", name.as_str()]);
+                observation.object = Some(ObjectKeys::new(true, &seen, 2, &names));
+                check.observe(observation);
+            }
+            assert_eq!(check.finish().status, Status::Passed);
+        }
+    });
+}
+
 #[test]
 fn built_in_checks_have_no_allocation_per_record() {
     a_rule_has_no_allocation_per_record();
     the_share_of_unreadable_records_has_no_allocation_per_record();
+    comparing_fields_has_no_allocation_per_record();
     // One call for each check, so that a failure names the line of the check that allocates.
     check_does_not_allocate_per_record(
         GLOBAL,
@@ -213,6 +240,14 @@ fn built_in_checks_have_no_allocation_per_record() {
                 "standard_deviation_upper": 300.0,
             }),
             amount,
+        ),
+    );
+    check_does_not_allocate_per_record(
+        GLOBAL,
+        &Standard::new(
+            "value_type",
+            json!({ "expected": ["text"], "max_violation_ratio": 0.05 }),
+            order_code,
         ),
     );
     let baseline = std::env::temp_dir().join(format!(

@@ -18,10 +18,12 @@ mod null_ratio;
 mod numeric_statistics;
 mod psi_drift;
 mod rule;
+mod schema_drift;
 #[cfg(test)]
 mod test_dir;
 mod text_pattern;
 mod unreadable_ratio;
+mod value_type;
 
 use dqstream_sdk::{Error, Provider, Registry};
 
@@ -34,8 +36,10 @@ pub use null_ratio::{NullRatio, NullRatioSettings};
 pub use numeric_statistics::{NumericStatistics, NumericStatisticsSettings};
 pub use psi_drift::{PsiDrift, PsiDriftSettings};
 pub use rule::{Rule, RuleSettings};
+pub use schema_drift::{SchemaDrift, SchemaDriftSettings};
 pub use text_pattern::{TextPattern, TextPatternSettings};
 pub use unreadable_ratio::{UnreadableRatio, UnreadableRatioSettings};
+pub use value_type::{ValueKind, ValueType, ValueTypeSettings};
 
 /// Offers the built-in checks, the `file` source and output, and the `http` output and notifier.
 ///
@@ -73,12 +77,18 @@ impl Provider for StandardProvider {
         registry.add_check("numeric_statistics", |settings| {
             Ok(Box::new(NumericStatistics::new(&settings.parse()?)?))
         })?;
+        registry.add_check("value_type", |settings| {
+            Ok(Box::new(ValueType::new(&settings.parse()?)?))
+        })?;
         let baselines = Baselines::default();
         registry.add_check("psi_drift", move |settings| {
             Ok(Box::new(PsiDrift::new(&settings.parse()?, &baselines)?))
         })?;
         registry.add_record_check("rule", |settings, fields| {
             Ok(Box::new(Rule::new(&settings.parse()?, fields)?))
+        })?;
+        registry.add_record_check("schema_drift", |settings, _| {
+            Ok(Box::new(SchemaDrift::new(&settings.parse()?)?))
         })?;
         registry.add_record_check("unreadable_ratio", |settings, _| {
             Ok(Box::new(UnreadableRatio::new(&settings.parse()?)?))

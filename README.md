@@ -8,12 +8,12 @@
 A memory-efficient **data quality and drift monitor for data streams**, written in Rust.
 
 > **Status: early development.** DQStream reads JSON records from a stream broker or a file, runs
-> seven built-in checks over windows of them, and writes the results to a broker, to files or over
+> nine built-in checks over windows of them, and writes the results to a broker, to files or over
 > HTTP. Apache Kafka is the first broker it supports; others join as [providers](#providers). The
 > [plan](docs/projectplan.en.md) ([Türkçe](docs/projectplan.tr.md)) lists what comes next.
 >
 > This page describes the `main` branch. The newest release is a release candidate,
-> [`0.1.0-rc.2`](CHANGELOG.md).
+> [`0.1.0-rc.3`](CHANGELOG.md).
 
 [Website](https://cetingokhan.github.io/dqstream/) ·
 [Documentation](https://cetingokhan.github.io/dqstream/docs/)
@@ -21,8 +21,8 @@ A memory-efficient **data quality and drift monitor for data streams**, written 
 ## Goal
 
 Attach to an existing stream without changing producers or consumers, and report when data
-drifts: missing values, duplicates, broken rules and shifted distributions today, types, ranges
-and volume [next](docs/projectplan.en.md#8-milestones). Memory use is bounded by the settings, and
+drifts: missing values, duplicates, wrong types, changed fields, broken rules and shifted
+distributions today, ranges and volume [next](docs/projectplan.en.md#8-milestones). Memory use is bounded by the settings, and
 [measured and published](docs/benchmarks.md).
 
 DQStream is not tied to one broker. The core knows windows, positions and checks, and nothing
@@ -53,6 +53,7 @@ and the [conformance tests](sdk/src/conformance.rs) every source and output must
 | File source and output (newline delimited JSON), without any external system | Works |
 | [Results](providers/standard/docs/index.md#output-http) and [alerts](providers/standard/docs/index.md#notifier-http) over HTTP, to a program of your own | Works |
 | [`rule` check](providers/standard/docs/index.md#record-check-rule): conditions over several fields of a record, written as expressions | Works |
+| [`schema_drift` check](providers/standard/docs/index.md#record-check-schema_drift): required fields that are gone, and fields that nobody listed | Works |
 | [`unreadable_ratio` check](providers/standard/docs/index.md#record-check-unreadable_ratio): records that are not valid JSON | Works |
 | [`dqstream profile`](docs/running.md#proposing-a-pipeline): samples a stream, proposes a pipeline file and writes a baseline | Works |
 | `json_root` field extraction, without building a document tree | Works |
@@ -60,6 +61,7 @@ and the [conformance tests](sdk/src/conformance.rs) every source and output must
 | [`null_ratio` check](providers/standard/docs/index.md#check-null_ratio): the share of missing and null values | Works |
 | [`duplicate_ratio` check](providers/standard/docs/index.md#check-duplicate_ratio): repeated values within one window, in bounded memory | Works |
 | [`text_pattern` check](providers/standard/docs/index.md#check-text_pattern): text that breaks a regular expression or length bounds | Works |
+| [`value_type` check](providers/standard/docs/index.md#check-value_type): values of another type than expected | Works |
 | [`numeric_statistics` check](providers/standard/docs/index.md#check-numeric_statistics): limits on the minimum, maximum, mean, sum and standard deviation of a window | Works |
 | [`psi_drift` check](providers/standard/docs/index.md#check-psi_drift): drift of a numeric distribution from a [baseline file](docs/contracts.md#baseline-file), as PSI | Works |
 | Positions committed only after results are published (at-least-once), tested by killing the process | Works |
@@ -75,7 +77,7 @@ and the [conformance tests](sdk/src/conformance.rs) every source and output must
 | [Container image, and archives for Linux and macOS](docs/running.md#installing) | Release candidate |
 | [Helm chart](deploy/helm/dqstream/README.md) for Kubernetes | Release candidate |
 | YAML configuration, refused with a message when it cannot work | Works |
-| Checks for types, ranges, volume and freshness; baselines for text categories; metrics; ready-made alerts for services such as Slack | [Planned](docs/projectplan.en.md#8-milestones) |
+| Checks for ranges, volume and freshness; baselines for text categories; metrics; ready-made alerts for services such as Slack | [Planned](docs/projectplan.en.md#8-milestones) |
 
 ## Getting started
 

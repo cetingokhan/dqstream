@@ -89,6 +89,8 @@ pub struct RecordObservation<'a> {
     /// The configured fields of the record, in the order of the names that the check was made
     /// with, see [`Registry::add_record_check`](crate::Registry::add_record_check).
     pub values: &'a [Value<'a>],
+    /// The keys of the object that the check asks for with [`RecordCheck::object`], if it does.
+    pub object: Option<ObjectKeys<'a>>,
 }
 
 impl<'a> RecordObservation<'a> {
@@ -100,7 +102,82 @@ impl<'a> RecordObservation<'a> {
     /// * `values` - the configured fields of the record, in the order of their names.
     #[must_use]
     pub fn new(position: u128, values: &'a [Value<'a>]) -> Self {
-        Self { position, values }
+        Self {
+            position,
+            values,
+            object: None,
+        }
+    }
+}
+
+/// The most names that an [`ObjectRequest`] can list.
+pub const MAX_OBJECT_NAMES: usize = 1_000;
+
+/// The object whose keys a [`RecordCheck`] compares with a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ObjectRequest<'a> {
+    /// Where the object is: `$` for the record itself, or a path such as `$.payload`.
+    pub path: &'a str,
+    /// The names to look for, each once. They are keys, so a dot in one has no meaning.
+    pub names: &'a [String],
+    /// Whether the check wants the names of the keys that are not in the list.
+    pub keep_names: bool,
+}
+
+impl<'a> ObjectRequest<'a> {
+    /// Asks for the keys of an object.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - `$` for the record itself, or a path such as `$.payload`.
+    /// * `names` - the names to look for, at most [`MAX_OBJECT_NAMES`], each once.
+    /// * `keep_names` - whether the check wants the names of the other keys.
+    #[must_use]
+    pub fn new(path: &'a str, names: &'a [String], keep_names: bool) -> Self {
+        Self {
+            path,
+            names,
+            keep_names,
+        }
+    }
+}
+
+/// Which keys one object of a record has, compared with the list of an [`ObjectRequest`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ObjectKeys<'a> {
+    /// Whether the record has the object. `false` also if something else is in its place, such as
+    /// `null`.
+    pub present: bool,
+    /// One bit for each listed name, in the order of the list and from the lowest bit of the first
+    /// word: whether the object has that key.
+    pub seen: &'a [u64],
+    /// How many keys are not in the list. A key that the object has twice counts twice.
+    pub unexpected: u32,
+    /// The first of those keys, if the check asked for them. If `unexpected` is larger than this
+    /// slice is long, the others are not here: there were too many, or one was written with escapes
+    /// and is very long.
+    pub names: &'a [&'a str],
+}
+
+impl<'a> ObjectKeys<'a> {
+    /// What the engine hands to a check; for the tests of a check.
+    ///
+    /// # Arguments
+    ///
+    /// * `present` - whether the record has the object.
+    /// * `seen` - one bit for each listed name that the object has.
+    /// * `unexpected` - how many keys are not in the list.
+    /// * `names` - the first of them.
+    #[must_use]
+    pub fn new(present: bool, seen: &'a [u64], unexpected: u32, names: &'a [&'a str]) -> Self {
+        Self {
+            present,
+            seen,
+            unexpected,
+            names,
+        }
     }
 }
 
@@ -162,6 +239,13 @@ pub trait Check: Send {
 /// A data quality check that looks at several fields of a record together. Like a [`Check`], it
 /// keeps a bounded summary of a window, never the records.
 pub trait RecordCheck: Send {
+    /// The object whose keys the check wants compared with a list; `None`, the default, if it only
+    /// looks at the configured fields. The engine asks once, when the pipeline starts, and then
+    /// fills [`RecordObservation::object`] for every record.
+    fn object(&self) -> Option<ObjectRequest<'_>> {
+        None
+    }
+
     /// Adds one record to the current window and says whether it breaks the rule.
     ///
     /// The engine keeps what is reported, as for [`Check::observe`], without any value.

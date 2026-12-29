@@ -395,6 +395,23 @@ section + section { border-top: 1px solid var(--line); }
 .meter b { color: var(--text); }
 .bad { color: var(--bad); font-weight: 700; }
 
+#checks > h3 { margin-top: 40px; font-size: 1.25rem; }
+.shape-intro { margin: 0 0 20px; color: var(--muted); max-width: 46em; }
+/* One field of a record each, with a word below it, so that the color is not needed. */
+.keys { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; padding: 0; list-style: none; }
+.keys li { display: grid; gap: 2px; padding: 6px 10px; border: 2px solid var(--line); border-radius: 8px; background: var(--surface); }
+.keys small { color: var(--muted); font-size: 0.75rem; }
+.keys .expected { border-color: var(--good); }
+.keys .looked { border-color: var(--accent); }
+.keys .new { border-color: var(--bad); }
+.keys .gone { border: 2px dashed var(--bad); background: transparent; }
+.keys .gone code { text-decoration: line-through; }
+.guess { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; counter-reset: guess; }
+.guess > li { padding: 22px; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); counter-increment: guess; }
+.guess h4 { margin: 0 0 12px; font-size: 1rem; }
+.guess h4::before { content: counter(guess) ". "; color: var(--accent); }
+.guess p { margin: 0; color: var(--muted); font-size: 0.95rem; }
+
 .rows { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 6px; margin: 16px 0 0; padding: 0; list-style: none; text-align: center; font: 0.8rem var(--mono); }
 .rows li { display: grid; gap: 4px; justify-items: center; }
 .rows button { width: 100%; max-width: 44px; height: 44px; border: 2px solid var(--line); border-radius: 8px; background: var(--soft); color: var(--text); font: 700 1rem var(--mono); cursor: pointer; }
@@ -428,7 +445,7 @@ section + section { border-top: 1px solid var(--line); }
 @media (max-width: 900px) {
   .flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .flow li::after { content: none; }
-  .cards.three, .controls, .checks { grid-template-columns: minmax(0, 1fr); }
+  .cards.three, .controls, .checks, .split, .guess { grid-template-columns: minmax(0, 1fr); }
   .rows { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .facts { grid-template-columns: minmax(0, 1fr); }
   .order li, .order li:first-child, .order li:last-child { border-width: 1px; border-radius: 0; }

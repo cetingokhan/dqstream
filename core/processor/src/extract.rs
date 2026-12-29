@@ -3,10 +3,12 @@
 
 //! Reads fields of a JSON record without building a document tree.
 
-use std::{fmt, ops::Range};
+use std::{cell::RefCell, collections::HashSet, fmt, ops::Range};
 
-use dqstream_sdk::{Error, Value};
+use dqstream_sdk::{Error, MAX_OBJECT_NAMES, ObjectKeys, ObjectRequest, Value};
 use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+
+use crate::watch::Watch;
 
 /// What was found at one path. Text is kept as a range, so the buffer can be reused.
 #[derive(Debug, Clone, Default)]
@@ -37,6 +39,10 @@ struct Node {
     slots: Vec<usize>,
     /// The next key of the longer paths, with what follows it.
     children: Vec<(String, Node)>,
+    /// Whether a key is found by [`Node::search`]; a scan is faster while there are few children.
+    search: bool,
+    /// Compares the keys of this object with a list, if a check asked for that.
+    watch: Option<Box<RefCell<Watch>>>,
 }
 
 impl Node {
@@ -57,26 +63,52 @@ impl Node {
     /// Orders the children by name, in this node and below, so that [`Node::find`] can bisect.
     fn sort(&mut self) {
         self.children.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        self.search = self.children.len() > 8;
         for (_, child) in &mut self.children {
             child.sort();
         }
     }
 
-    /// Finds the child named `key` and its position among the children; [`Node::sort`] must have run.
+    /// Finds the child named `key` and its position among the children; [`Node::sort`] must have
+    /// run. In a watched object it notes the key, and finds a child only if a path goes through it.
     ///
     /// # Arguments
     ///
     /// * `key` - an object key of the record.
     fn find(&self, key: &str) -> Option<(usize, &Node)> {
-        // A scan beats a bisection while there are few children.
-        let at = if self.children.len() <= 8 {
-            self.children.iter().position(|(name, _)| name == key)
+        let at = if self.search {
+            self.search(key)
         } else {
-            self.children
-                .binary_search_by(|(name, _)| name.as_str().cmp(key))
-                .ok()
+            self.children.iter().position(|(name, _)| name == key)
         };
         at.map(|at| (at, &self.children[at].1))
+    }
+
+    /// The position of the child named `key` among many children, or in a watched object.
+    ///
+    /// Not inlined: that made records with many keys measurably slower in pipelines that need
+    /// none of this.
+    ///
+    /// # Arguments
+    ///
+    /// * `key` - an object key of the record.
+    #[inline(never)]
+    fn search(&self, key: &str) -> Option<usize> {
+        if let Some(watch) = &self.watch {
+            return watch.borrow_mut().note(key, &self.children);
+        }
+        self.children
+            .binary_search_by(|(name, _)| name.as_str().cmp(key))
+            .ok()
+    }
+
+    /// The node at the end of a way down the tree.
+    ///
+    /// # Arguments
+    ///
+    /// * `way` - the position of each node among the children of the one before.
+    fn at(&self, way: &[usize]) -> &Node {
+        way.iter().fold(self, |node, &at| &node.children[at].1)
     }
 
     /// Marks every path that goes through this node as missing.
@@ -87,6 +119,15 @@ impl Node {
     fn forget(&self, slots: &mut [Slot]) {
         for &slot in &self.slots {
             slots[slot] = Slot::Missing;
+        }
+        if let Some(watch) = &self.watch {
+            let mut watch = watch.borrow_mut();
+            watch.forget();
+            // The others are only listed, so nothing was noted below them.
+            for &at in watch.read() {
+                self.children[usize::from(at)].1.forget(slots);
+            }
+            return;
         }
         for (_, child) in &self.children {
             child.forget(slots);
@@ -101,8 +142,88 @@ pub struct Extractor {
     root: Node,
     /// What the last record held at each path.
     slots: Vec<Slot>,
+    /// The way from the root to each watched object, see [`Node::at`].
+    watched: Vec<Vec<usize>>,
     /// Text of the strings that had escapes; kept between records to reuse its memory.
     unescaped: String,
+}
+
+/// The keys that a `json_root` rule leads through.
+///
+/// # Arguments
+///
+/// * `path` - the rule, such as `$.payload.amount`.
+///
+/// # Errors
+///
+/// Returns [`Error::Config`] if it is not `$.` followed by keys separated by dots.
+fn keys(path: &str) -> Result<std::str::Split<'_, char>, Error> {
+    path.strip_prefix("$.")
+        .map(|rest| rest.split('.'))
+        .filter(|keys| {
+            keys.clone()
+                .all(|key| !key.is_empty() && !key.contains('['))
+        })
+        .ok_or_else(|| {
+            Error::Config(format!(
+                "'{path}' is not a json_root rule; write object keys, as in $.payload.amount"
+            ))
+        })
+}
+
+/// The keys that lead to a watched object; none for the record itself.
+///
+/// # Arguments
+///
+/// * `path` - `$` or a rule as for [`keys`].
+///
+/// # Errors
+///
+/// Returns [`Error::Config`] if it is neither.
+fn object_keys(path: &str) -> Result<impl Iterator<Item = &str>, Error> {
+    let keys = (path != "$").then(|| keys(path)).transpose();
+    let keys = keys.map_err(|_| {
+        Error::Config(format!(
+            "the object '{path}' is neither $, for the record itself, nor a path such as $.payload"
+        ))
+    })?;
+    Ok(keys.into_iter().flatten())
+}
+
+/// Refuses an object that cannot be compared.
+///
+/// # Arguments
+///
+/// * `object` - the object and the names to look for.
+/// * `others` - the objects before it.
+///
+/// # Errors
+///
+/// Returns [`Error::Config`] if it is one of `others`, or lists too many names or one twice.
+fn usable_object(object: &ObjectRequest<'_>, others: &[ObjectRequest<'_>]) -> Result<(), Error> {
+    let path = object.path;
+    if others.iter().any(|other| other.path == path) {
+        return Err(Error::Config(format!(
+            "two checks compare the keys of the object '{path}'; only one can"
+        )));
+    }
+    if object.names.len() > MAX_OBJECT_NAMES {
+        return Err(Error::Config(format!(
+            "at most {MAX_OBJECT_NAMES} keys of an object can be listed, not {}",
+            object.names.len()
+        )));
+    }
+    let mut names = HashSet::new();
+    match object
+        .names
+        .iter()
+        .find(|name| !names.insert(name.as_str()))
+    {
+        Some(name) => Err(Error::Config(format!(
+            "'{name}' is listed twice for the object '{path}'"
+        ))),
+        None => Ok(()),
+    }
 }
 
 impl Extractor {
@@ -116,26 +237,71 @@ impl Extractor {
     ///
     /// Returns [`Error::Config`] if a path is not `$.` followed by keys separated by dots.
     pub fn new<'a>(paths: impl IntoIterator<Item = &'a str>) -> Result<Self, Error> {
+        Self::with_objects(paths, &[])
+    }
+
+    /// Builds an extractor that also compares the keys of some objects with lists; what it finds
+    /// is later asked for by the position of the object.
+    ///
+    /// # Arguments
+    ///
+    /// * `paths` - as in [`Extractor::new`].
+    /// * `objects` - the objects and the names to look for.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Config`] as [`Extractor::new`] does, and if two of the objects are the
+    /// same or one lists too many names or one of them twice.
+    pub fn with_objects<'a>(
+        paths: impl IntoIterator<Item = &'a str>,
+        objects: &[ObjectRequest<'_>],
+    ) -> Result<Self, Error> {
         let mut root = Node::default();
         let mut count = 0;
         for path in paths {
-            let keys = path
-                .strip_prefix("$.")
-                .filter(|rest| rest.split('.').all(|key| !key.is_empty() && !key.contains('[')))
-                .ok_or_else(|| {
-                    Error::Config(format!(
-                        "'{path}' is not a json_root rule; write object keys, as in $.payload.amount"
-                    ))
-                })?;
-            keys.split('.')
+            keys(path)?
                 .fold(&mut root, |node, key| node.child(key))
                 .slots
                 .push(count);
             count += 1;
         }
+        for (i, object) in objects.iter().enumerate() {
+            usable_object(object, &objects[..i])?;
+            let node = object_keys(object.path)?.fold(&mut root, |node, key| node.child(key));
+            for name in object.names {
+                node.child(name);
+            }
+        }
         root.sort();
+        // Only now do the children keep their places.
+        let mut watched = Vec::with_capacity(objects.len());
+        for object in objects {
+            let (mut node, mut way) = (&mut root, Vec::new());
+            for key in object_keys(object.path)? {
+                let at = node
+                    .children
+                    .partition_point(|(name, _)| name.as_str() < key);
+                way.push(at);
+                node = &mut node.children[at].1;
+            }
+            node.search = true;
+            watched.push(way);
+        }
+        for (object, way) in objects.iter().zip(&watched) {
+            let node = way
+                .iter()
+                .fold(&mut root, |node, &at| &mut node.children[at].1);
+            let children = node.children.iter().map(|(name, child)| {
+                // A child with `search` set may be a watched object of which nothing is read.
+                let read = child.search || !child.slots.is_empty() || !child.children.is_empty();
+                (name.as_str(), read)
+            });
+            let watch = Watch::new(object.names, object.keep_names, children)?;
+            node.watch = Some(Box::new(RefCell::new(watch)));
+        }
         Ok(Self {
             root,
+            watched,
             slots: vec![Slot::Missing; count],
             unescaped: String::new(),
         })
@@ -153,6 +319,11 @@ impl Extractor {
     pub fn extract(&mut self, payload: &[u8]) -> bool {
         self.slots.fill(Slot::Missing);
         self.unescaped.clear();
+        for way in &self.watched {
+            if let Some(watch) = &self.root.at(way).watch {
+                watch.borrow_mut().start(payload);
+            }
+        }
         let text = if let [0, _, _, _, _, text @ ..] = payload {
             text
         } else {
@@ -192,6 +363,24 @@ impl Extractor {
                 .map_or(Value::Missing, Value::Text),
             Some(Slot::Composite) => Value::Composite,
         }
+    }
+
+    /// Hands to `look` what the record last given to [`Extractor::extract`] has in the object at
+    /// `index`. Returns `None`, without calling it, if there is no such object.
+    ///
+    /// # Arguments
+    ///
+    /// * `index` - which object, counted from 0 in the order given to [`Extractor::with_objects`].
+    /// * `payload` - the bytes last given to [`Extractor::extract`].
+    /// * `look` - what to do with the keys.
+    pub fn object<R>(
+        &self,
+        index: usize,
+        payload: &[u8],
+        look: impl FnOnce(ObjectKeys<'_>) -> R,
+    ) -> Option<R> {
+        let watch = self.root.at(self.watched.get(index)?).watch.as_ref()?;
+        Some(watch.borrow().with_keys(payload, look))
     }
 }
 
@@ -284,6 +473,9 @@ impl<'de> Visitor<'de> for Capture<'_, '_> {
 
     fn visit_map<A: MapAccess<'de>>(mut self, mut object: A) -> Result<(), A::Error> {
         self.set(&Slot::Composite);
+        if let Some(watch) = &self.node.watch {
+            watch.borrow_mut().open();
+        }
         // One bit for each child this object has named. Children 64 apart share a bit, which
         // only means forgetting where there is nothing to forget.
         let mut named = 0_u64;
@@ -338,7 +530,7 @@ impl<'n> Visitor<'_> for Key<'n> {
 
 #[cfg(test)]
 mod tests {
-    use dqstream_sdk::Value;
+    use dqstream_sdk::{ObjectRequest, Value};
 
     use super::Extractor;
 
@@ -488,6 +680,82 @@ mod tests {
         for payload in [&b""[..], b"{", br#"{"a":1} x"#, b"\xff"] {
             assert!(!extractor.extract(payload), "{payload:?}");
         }
+    }
+
+    #[test]
+    fn a_long_name_with_escapes_is_counted_but_not_copied() {
+        let objects = [ObjectRequest::new("$.p", &[], true)];
+        let mut extractor = Extractor::with_objects(["$.id"], &objects).expect("valid");
+        let long = "x".repeat(256);
+        // With its escape the first name is one byte too long, the second just fits.
+        let payload = format!(
+            r#"{{"p":{{"\u0061{long}":1,"\u0061{}":2,"{long}y":3}}}}"#,
+            &long[1..]
+        );
+        assert!(extractor.extract(payload.as_bytes()));
+        let found = extractor.object(0, payload.as_bytes(), |keys| {
+            let lengths: Vec<_> = keys.names.iter().map(|name| name.len()).collect();
+            (keys.unexpected, lengths)
+        });
+        assert_eq!(found, Some((3, vec![256, 257])));
+    }
+
+    #[test]
+    fn half_of_a_surrogate_pair_in_a_key_is_refused_only_if_the_keys_are_compared() {
+        let payload = br#"{"p":{"\ud800":1},"id":1}"#;
+        let mut plain = Extractor::with_objects(["$.id"], &[]).expect("valid");
+        assert!(plain.extract(payload));
+        let objects = [ObjectRequest::new("$.p", &[], false)];
+        let mut watching = Extractor::with_objects(["$.id"], &objects).expect("valid");
+        assert!(!watching.extract(payload));
+    }
+
+    #[test]
+    fn a_repeated_object_forgets_what_is_read_below_it() {
+        let names = ["a".to_string(), "b".to_string(), "d".to_string()];
+        let below = ["c".to_string()];
+        let objects = [
+            ObjectRequest::new("$.p", &names, true),
+            ObjectRequest::new("$.p.d", &below, true),
+        ];
+        let mut extractor = Extractor::with_objects(["$.p.a", "$.p.b.c"], &objects).expect("valid");
+        let payload = br#"{"p":{"a":1,"b":{"c":2},"d":{"c":3},"x":4},"p":{"b":5}}"#;
+        assert_eq!(
+            values(&mut extractor, payload, 2),
+            [Value::Missing, Value::Missing]
+        );
+        let keys = |index| {
+            extractor.object(index, payload, |keys| {
+                (
+                    keys.present,
+                    keys.seen[0],
+                    keys.unexpected,
+                    keys.names.len(),
+                )
+            })
+        };
+        assert_eq!(keys(0), Some((true, 0b010, 0, 0)));
+        assert_eq!(keys(1), Some((false, 0, 0, 0)));
+    }
+
+    #[test]
+    fn refuses_objects_it_cannot_compare() {
+        let names: Vec<String> = (0..=1_000).map(|n| n.to_string()).collect();
+        let twice = ["a".to_string(), "a".to_string()];
+        let object = |path, names| ObjectRequest::new(path, names, false);
+        for (objects, message) in [
+            (&[object("payload", &[])][..], "neither $"),
+            (&[object("$.a[0]", &[])], "neither $"),
+            (&[object("$", &names)], "at most 1000"),
+            (&[object("$", &twice)], "'a' is listed twice"),
+            (&[object("$.a", &[]), object("$.a", &[])], "only one can"),
+        ] {
+            let refused = Extractor::with_objects([], objects).expect_err(message);
+            assert!(refused.to_string().contains(message), "{refused}");
+        }
+        let objects = [object("$", &names[..1_000]), object("$.a", &[])];
+        let extractor = Extractor::with_objects([], &objects).expect("valid objects");
+        assert_eq!(extractor.object(2, b"", |_| ()), None);
     }
 
     #[test]

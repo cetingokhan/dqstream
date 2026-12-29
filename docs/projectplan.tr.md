@@ -93,12 +93,12 @@ Yukarıda olmayan her şey v0.1 sonrasını bekler, örneğin:
 ## 7. Bellek ve Performans Hedefleri
 
 Referans yük: 1 pipeline, 3 partition, 5 alan, 1 KB mesaj, saniyede 100.000 mesaj.
-23 Aralık 2026'da ölçüldü, bkz. [benchmark'lar](benchmarks.md).
+27 Aralık 2026'da ölçüldü, bkz. [benchmark'lar](benchmarks.md).
 
 | Hedef | Durum |
 |---|---|
-| En yüksek bellek kullanımı (RSS) 100 MB'ın altında | Doğrulandı: Linux'ta referans yükte 15 MiB, birikmiş veriyi işlerken 45 MiB |
-| Pencere boyutu 100 kat büyüdüğünde bellek sabit kalır | Doğrulandı: 1.000 kayıtlık pencerede 15 MiB, 1.000.000'da 15 MiB |
+| En yüksek bellek kullanımı (RSS) 100 MB'ın altında | Doğrulandı: Linux'ta referans yükte 15 MiB, birikmiş veriyi işlerken 43 MiB |
+| Pencere boyutu 100 kat büyüdüğünde bellek sabit kalır | Doğrulandı: 1.000 kayıtlık pencerede 16 MiB, 1.000.000'da 15 MiB |
 | Sonuçlar kullanılan donanımla birlikte yayınlanır | Yapıldı |
 | Ayarlanabilir bellek bütçesi | Yapıldı: [ayarlardan hesaplanan bir tahmin](running.md#memory-budget), zorlanan bir sınır değil |
 | CI'da bellek regresyon kontrolü | Yapıldı: [smoke çalıştırması](development.md#the-smoke-benchmark-in-ci) ve [bellek testi](development.md#memory-held) |
@@ -112,7 +112,8 @@ Tamamlandı. Çalışanlar [README](../README.md#what-works-today) dosyasında, 
 ### M3 - Kontroller ve drift
 - [x] Tekrar eden kayıt kontrolü (`duplicate_ratio`)
 - [x] Kurallar için temel: kurala uymayan kayıtlar raporlanır
-- [ ] Tip/şema, aralık, küme, hacim ve tazelik kontrolleri ([#30](https://github.com/cetingokhan/dqstream/issues/30), [#31](https://github.com/cetingokhan/dqstream/issues/31), [#32](https://github.com/cetingokhan/dqstream/issues/32), [#33](https://github.com/cetingokhan/dqstream/issues/33), [#34](https://github.com/cetingokhan/dqstream/issues/34))
+- [x] Bir alanın tipi ve bir kaydın eksik ya da beklenmeyen alanları ([#30](https://github.com/cetingokhan/dqstream/issues/30), [#221](https://github.com/cetingokhan/dqstream/issues/221))
+- [ ] Aralık, küme, hacim ve tazelik kontrolleri ([#31](https://github.com/cetingokhan/dqstream/issues/31), [#32](https://github.com/cetingokhan/dqstream/issues/32), [#33](https://github.com/cetingokhan/dqstream/issues/33), [#34](https://github.com/cetingokhan/dqstream/issues/34))
 - [x] Bir kaydın alanları arasındaki kurallar; koşul ve karşılaştırma için yerleşik kontrol ([#81](https://github.com/cetingokhan/dqstream/issues/81), [#82](https://github.com/cetingokhan/dqstream/issues/82))
 - [x] Okunamayan kayıt kontrolü ([#84](https://github.com/cetingokhan/dqstream/issues/84))
 - [x] Metin deseni ve uzunluk kontrolü ([#85](https://github.com/cetingokhan/dqstream/issues/85))

@@ -14,7 +14,7 @@ use dqstream_sdk::{Provider, Record, RecordHandler, Registry, Settings};
 use serde_json::{Value, json};
 
 use crate::{
-    checks::{Checks, EXTRA},
+    checks::{Checks, DRIFT, EXTRA, RECORD},
     records::{RECORD_BYTES, Records, field_name},
     shapes,
 };
@@ -199,10 +199,37 @@ fn processor(checks: Checks, rule: bool) -> Result<Processor> {
         records: Some(1000),
         ..WindowLimits::default()
     };
-    let records = rule.then(|| rule_spec(&registry)).into_iter().collect();
+    let drift = checks
+        .drift(FIELDS)
+        .map(|config| drift_spec(&registry, config));
+    let rule = rule.then(|| rule_spec(&registry));
+    let records = rule.into_iter().chain(drift).collect();
     Ok(Processor::with_records(
         "bench", "bench", limits, targets, records,
     )?)
+}
+
+/// The record with the check of its field names.
+///
+/// # Arguments
+///
+/// * `registry` - offers the check.
+/// * `config` - its settings.
+fn drift_spec(registry: &Arc<Registry>, config: Value) -> RecordSpec {
+    let registry = Arc::clone(registry);
+    RecordSpec {
+        name: RECORD.into(),
+        fields: Vec::new(),
+        checks: vec![RecordCheckSpec {
+            name: DRIFT.into(),
+            kind: DRIFT.into(),
+            violations: ViolationSettings::default(),
+            alert_after: None,
+            build: Box::new(move || {
+                registry.create_record_check(DRIFT, &Settings::new(config.clone()), &[])
+            }),
+        }],
+    }
 }
 
 /// The record with [`RULE`]: two of its fields hold numbers and one holds text.

@@ -177,15 +177,16 @@ The estimate adds up:
 
 | Part | What is counted |
 |---|---|
-| The program | 16 MiB, once. An allowance, rounded up from the [measured](benchmarks.md) 13 to 18 MiB of one pipeline at a steady load |
+| The program | 16 MiB, once. An allowance, rounded up from the [measured](benchmarks.md) 14 to 18 MiB of one pipeline with 3 partitions at a steady load |
 | Kafka source | 16 MiB of read-ahead for each pipeline; for each partition 1 MiB of one fetch and 0.5 MiB of what the client keeps, an allowance from the measurement below |
 | File source | Its read buffer of 256 KiB |
 | Kafka sink | 4 MiB of messages on their way |
 | `http` sink or notifier | 2 MiB for its connection and certificates, an allowance that was not measured |
 | `duplicate_ratio` | For each partition and configured check, the set of hashes of at most `max_distinct_values` or `window_size` values, whichever is less: about 1.7 MiB for 100,000 |
 | `text_pattern` | For each partition and configured check, 4 MiB, an allowance from the limits set on the pattern's program and cache. A simple pattern takes far less; a very large one may take more |
-| `psi_drift`, `null_ratio`, `numeric_statistics`, `unreadable_ratio` | Under 40 KiB for each partition and check |
+| `psi_drift`, `null_ratio`, `value_type`, `numeric_statistics`, `unreadable_ratio` | Under 40 KiB for each partition and check |
 | `rule` | For each partition and check, what its expressions take: usually under 1 KiB, at most about 128 KiB for two of the greatest length |
+| `schema_drift` | For each partition and check, the listed names with 32 bytes more for each, and 136 bytes for each of `max_names`; three times as much for each of its results, on top of the usual |
 | [Listed records](#records-that-break-a-rule) | `violations.max_records` of them, or `window_size` if less, for each partition and check |
 | [Alert counters](#alerts-after-several-failing-windows) | As many windows as they can remember, and the copy that is saved |
 | Results | Those of the windows that 10,000 records can complete, and one more window of each partition, at 4 KiB a result, 1 KiB more for each field if it is about a record, and its listed records; twice, for the copy a sink writes, and 9 times more for each optional sink and notifier, which may have that many batches waiting |
@@ -238,7 +239,7 @@ targets:
 |---|---|
 | `record` | A name of your choice, which results report as `target`. No field or other record of the pipeline has the same one |
 | `fields` | Up to 16 fields, each with the name that the checks know it by and the rule that finds it. A name has letters, digits and underscores, does not start with a digit and is at most 100 characters long |
-| `checks` | As for a field, but of the kinds that look at several fields. Of the built-in ones these are [`rule`](../providers/standard/docs/index.md#record-check-rule) and [`unreadable_ratio`](../providers/standard/docs/index.md#record-check-unreadable_ratio), which needs no `fields` |
+| `checks` | As for a field, but of the kinds that look at several fields. Of the built-in ones these are [`rule`](../providers/standard/docs/index.md#record-check-rule), and [`schema_drift`](../providers/standard/docs/index.md#record-check-schema_drift) and [`unreadable_ratio`](../providers/standard/docs/index.md#record-check-unreadable_ratio), which need no `fields` |
 
 `name`, `violations.max_records` and `alert_after` work as they do for a field. A field can be in
 several targets; each record is still read once.
@@ -253,8 +254,12 @@ Some checks judge single records. These records break the rule of:
   an earlier one of its window.
 - [`text_pattern`](../providers/standard/docs/index.md#check-text_pattern): a text value breaks the
   pattern or the length bounds.
+- [`value_type`](../providers/standard/docs/index.md#check-value_type): the value has another type
+  than expected.
 - [`rule`](../providers/standard/docs/index.md#record-check-rule): the record does not meet the
   condition.
+- [`schema_drift`](../providers/standard/docs/index.md#record-check-schema_drift): a required field
+  is missing, or there is a field that nobody listed.
 - [`unreadable_ratio`](../providers/standard/docs/index.md#record-check-unreadable_ratio): the
   record could not be read.
 

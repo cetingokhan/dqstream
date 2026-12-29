@@ -26,6 +26,7 @@
 - [Provider design](design/providers.md)
 - [Benchmarking design](design/benchmarking.md)
 - [Message formats (proposal)](design/message-formats.md)
+- [Schema checks](design/schema-checks.md)
 - [Comparisons and decisions](decisions.md)
 
 # Project

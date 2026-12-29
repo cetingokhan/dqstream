@@ -10,6 +10,7 @@ mod alerts;
 mod extract;
 mod footprint;
 mod violations;
+mod watch;
 mod window;
 
 pub use alerts::AlertCounter;

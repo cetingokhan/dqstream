@@ -33,6 +33,7 @@ Positions of different lanes cannot be compared with each other.
 | Extraction | Taking the field out of a record. `json_root` is a path from the root of a JSON record, such as `$.payload.amount` |
 | Missing, null, composite | The record has no such field; the field holds `null`; the field holds an object or a list where a value was expected |
 | Malformed record | A record that could not be read, such as one that is not valid JSON or has no payload. It is counted, and checked only by `unreadable_ratio` |
+| Unexpected field | A field of an object that is in neither list of a [`schema_drift` check](../providers/standard/docs/index.md#record-check-schema_drift). A field that is listed as required and not there is missing |
 | Check | A rule that looks at the values of one field, or of several fields of each record, in one window and decides. It keeps a summary, never the records |
 | Duplicate | A value that appeared before in the same window, so in the same lane. A result written twice is something else, see [Result ID](contracts.md#result-id) |
 | Kind | The name a provider registers a component under, such as `kafka` or `null_ratio` |

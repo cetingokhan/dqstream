@@ -50,9 +50,9 @@ const USAGE: &str = "usage: cargo xtask bench [-- <command>]
              measure the dqstream binary against the Kafka at KAFKA_BOOTSTRAP_SERVERS
              (default localhost:9092); names: core, all, smoke, load, reference, soak,
              catch-up, sustainable, windows, skew, fluctuating, overload, dense, scaling
-             --checks: null_ratio (default), all (the first three below), or null_ratio plus
-             one of duplicate_ratio, text_pattern, numeric_statistics, psi_drift, on every field
-             the check reads; compared is all with a limit on each statistic
+             --checks: null_ratio (default), all (those below without psi_drift), or
+             null_ratio plus one of duplicate_ratio, text_pattern, numeric_statistics, psi_drift,
+             value_type, schema_drift, on every field the check reads; compared is all with a limit on each statistic
              --window: windows of this many seconds instead of 1,000 records
              --load: rate of reference and windows instead of 100,000, or the one step of load
              --most: sustainable searches below this rate, not below what a backlog shows

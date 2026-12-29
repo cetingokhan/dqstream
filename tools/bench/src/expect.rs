@@ -193,6 +193,10 @@ impl Expectation {
 /// * `first` - position of the window's first record.
 /// * `last` - position of its last record.
 fn observed(kind: &str, lane: u64, field: usize, first: u64, last: u64) -> Option<f64> {
+    // Every generated text matches, and every record has the expected fields and types.
+    if matches!(kind, "text_pattern" | "value_type" | "schema_drift") {
+        return Some(0.0);
+    }
     let count = last - first + 1;
     let nulls = records::nulls(lane, field, first, last);
     let share = |part: u64, whole: u64| crate::stats::float(part) / crate::stats::float(whole);
@@ -203,8 +207,6 @@ fn observed(kind: &str, lane: u64, field: usize, first: u64, last: u64) -> Optio
             let distinct = records::distinct(lane, field, first, last);
             (values > 0).then(|| share(values - distinct, values))
         }
-        // Every generated text matches.
-        "text_pattern" => Some(0.0),
         _ => None,
     }
 }

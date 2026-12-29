@@ -24,6 +24,7 @@ from streamdaq.measures import (
     MissingCount,
     MissingFraction,
     RegexFraction,
+    Sum,
 )
 from streamdaq.sessions import Session
 from streamdaq.tasks import Task
@@ -49,10 +50,41 @@ def numeric_statistics(column):
     return statistics()
 
 
+def look(work):
+    """A function that tells of a payload, for each field, whether it holds a value and whether
+    that has another type, and at last whether names are missing or unexpected.
+
+    Stream DaQ has no check of types or names within a record, so this is ours; it counts."""
+    fields = [(f["name"], str if f["text"] else (int, float)) for f in work["fields"]]
+    required = set(work["object"]["checks"][0]["config"]["required"])
+
+    def one(payload):
+        found = payload.value if payload is not None else None
+        if not isinstance(found, dict):
+            return (0,) * (2 * len(fields)) + (1,)
+        seen = []
+        for name, kinds in fields:
+            value = found.get(name)
+            # A bool is an int to Python.
+            right = isinstance(value, kinds) and not isinstance(value, bool)
+            seen += [int(value is not None), int(value is not None and not right)]
+        return (*seen, int(found.keys() != required))
+
+    return one
+
+
 def read(work):
     """The input topic as a table: the checked fields, and where and when a record was written."""
-    types = {field["name"]: (str if field["text"] else float) for field in work["fields"]}
-    schema = pw.schema_from_types(**{name: kind | None for name, kind in types.items()})
+    types = {
+        field["name"]: (str if field["text"] else float)
+        for field in work["fields"]
+        if any(check["kind"] != "value_type" for check in field["checks"])
+    }
+    wanted = {name: kind | None for name, kind in types.items()}
+    paths = {name: f"/payload/{name}" for name in types}
+    if work.get("object"):
+        wanted["payload"], paths["payload"] = pw.Json | None, "/payload"
+    schema = pw.schema_from_types(**wanted)
     table = pw.io.kafka.read(
         {
             "bootstrap.servers": work["brokers"],
@@ -62,7 +94,7 @@ def read(work):
         topic=work["input"],
         format="json",
         schema=schema,
-        json_field_paths={name: f"/payload/{name}" for name in types},
+        json_field_paths=paths,
         with_metadata=True,
         autocommit_duration_ms=int(os.environ.get("STREAMDAQ_COMMIT_MS", "100")),
         max_backlog_size=int(os.environ.get("STREAMDAQ_BACKLOG", "0")) or None,
@@ -72,12 +104,25 @@ def read(work):
     texts = {
         name: pw.coalesce(pw.this[name], "") for name, kind in types.items() if kind is str
     }
-    return table.select(
+    seen = {}
+    names = []
+    if work.get("object"):
+        names = [f"{f['name']}_{what}" for f in work["fields"] for what in ("typed", "wrong")]
+        names.append(f"{work['object']['target']}_broken")
+        kind = tuple[(int,) * len(names)]
+        seen["seen"] = pw.apply_with_type(look(work), kind, pw.this.payload)
+    table = table.select(
         *[pw.this[name] for name in types if name not in texts],
         **texts,
+        **seen,
         lane=pw.this._metadata["partition"].as_int(unwrap=True),
         offset=pw.this._metadata["offset"].as_int(unwrap=True),
         at=pw.this._metadata["timestamp_millis"].as_int(unwrap=True),
+    )
+    if not names:
+        return table
+    return table.without(pw.this.seen).with_columns(
+        **{name: table.seen[number] for number, name in enumerate(names)}
     )
 
 
@@ -88,9 +133,15 @@ def checks(work):
     yield WindowDataQualityCheck("records", Count("offset"))
     yield WindowDataQualityCheck("start", Min("at"))
     yield WindowDataQualityCheck("end", Max("at"))
+    if work.get("object"):
+        broken = f"{work['object']['target']}_broken"
+        yield WindowDataQualityCheck(broken, Sum(broken))
     for field in work["fields"]:
         name = field["name"]
         kinds = {check["kind"]: check["config"] for check in field["checks"]}
+        if "value_type" in kinds:
+            yield WindowDataQualityCheck(f"{name}_typed", Sum(f"{name}_typed"))
+            yield WindowDataQualityCheck(f"{name}_wrong", Sum(f"{name}_wrong"))
         if "null_ratio" in kinds:
             yield WindowDataQualityCheck(f"{name}_missing", MissingFraction(name))
         if {"duplicate_ratio", "text_pattern"} & kinds.keys():
@@ -120,6 +171,11 @@ def judge(kind, config, name, row):
         # Stream DaQ counts null as one more distinct value; we leave it out.
         distinct = row[f"{name}_distinct"] - (nulls > 0)
         observed = (values - distinct) / values if values else None
+    elif kind == "value_type":
+        limit, typed = config["max_violation_ratio"], row[f"{name}_typed"]
+        observed = row[f"{name}_wrong"] / typed if typed else None
+    elif kind == "schema_drift":
+        observed, limit = row[f"{name}_broken"] / records, config["max_violation_ratio"]
     elif kind == "text_pattern":
         limit = config["max_invalid_ratio"]
         # Stream DaQ divides by all records, null included; we divide by the texts.
@@ -157,9 +213,11 @@ def messages(work, row):
         "end_time": time(row["end"]),
         "close_reason": "duration",
     }
-    for field in work["fields"]:
-        name = field["name"]
-        for check in field["checks"]:
+    targets = [(field["name"], field["checks"]) for field in work["fields"]]
+    if work.get("object"):
+        targets.append((work["object"]["target"], work["object"]["checks"]))
+    for name, asked in targets:
+        for check in asked:
             kind = check["kind"]
             status, observed, limit = judge(kind, check["config"], name, row)
             identity = "\x1f".join(

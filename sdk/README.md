@@ -26,7 +26,7 @@ Switch it on in your `[dev-dependencies]` only.
 The SDK has the version of the DQStream it belongs to. **Before 1.0, a minor version may change the
 interfaces**, and a patch does not: `dqstream_sdk = "0.1"` takes the patches of 0.1 and nothing
 later. Cargo does not pick a release candidate for such a requirement: until `0.1.0` is out, name the
-candidate in full, as in `dqstream_sdk = "=0.1.0-rc.2"`. See the
+candidate in full, as in `dqstream_sdk = "=0.1.0-rc.3"`. See the
 [version policy](https://cetingokhan.github.io/dqstream/docs/releasing.html#the-sdk).
 
 Licensed under the Apache License, Version 2.0.

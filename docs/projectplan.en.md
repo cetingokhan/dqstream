@@ -93,12 +93,12 @@ Anything that is not listed above waits until after v0.1, among it:
 ## 7. Memory and Performance Targets
 
 Reference load: 1 pipeline, 3 partitions, 5 fields, 1 KB messages, 100,000 messages per second.
-Measured on 2026-12-23, see [benchmarks](benchmarks.md).
+Measured on 2026-12-27, see [benchmarks](benchmarks.md).
 
 | Target | State |
 |---|---|
-| Peak resident memory under 100 MB | Confirmed: 15 MiB on Linux at the reference load, 45 MiB while catching up |
-| Resident memory flat when window size grows 100 times | Confirmed: 15 MiB with windows of 1,000 records, 15 MiB with 1,000,000 |
+| Peak resident memory under 100 MB | Confirmed: 15 MiB on Linux at the reference load, 43 MiB while catching up |
+| Resident memory flat when window size grows 100 times | Confirmed: 16 MiB with windows of 1,000 records, 15 MiB with 1,000,000 |
 | Results published with the hardware used | Done |
 | A configurable memory budget | Done: an [estimate from the settings](running.md#memory-budget), not an enforced limit |
 | A memory regression check in CI | Done: the [smoke run](development.md#the-smoke-benchmark-in-ci) and the [memory test](development.md#memory-held) |
@@ -112,7 +112,8 @@ Done. What works is in the [README](../README.md#what-works-today), what changed
 ### M3 - Checks and drift
 - [x] Duplicate check (`duplicate_ratio`)
 - [x] Groundwork for rules: records that break a rule are reported
-- [ ] Type/schema, range, set, volume and freshness checks ([#30](https://github.com/cetingokhan/dqstream/issues/30), [#31](https://github.com/cetingokhan/dqstream/issues/31), [#32](https://github.com/cetingokhan/dqstream/issues/32), [#33](https://github.com/cetingokhan/dqstream/issues/33), [#34](https://github.com/cetingokhan/dqstream/issues/34))
+- [x] Type of a field, and missing or unexpected fields of a record ([#30](https://github.com/cetingokhan/dqstream/issues/30), [#221](https://github.com/cetingokhan/dqstream/issues/221))
+- [ ] Range, set, volume and freshness checks ([#31](https://github.com/cetingokhan/dqstream/issues/31), [#32](https://github.com/cetingokhan/dqstream/issues/32), [#33](https://github.com/cetingokhan/dqstream/issues/33), [#34](https://github.com/cetingokhan/dqstream/issues/34))
 - [x] Rules across the fields of a record, with a built-in check for conditions and comparisons ([#81](https://github.com/cetingokhan/dqstream/issues/81), [#82](https://github.com/cetingokhan/dqstream/issues/82))
 - [x] Unreadable record check ([#84](https://github.com/cetingokhan/dqstream/issues/84))
 - [x] Text pattern and length check ([#85](https://github.com/cetingokhan/dqstream/issues/85))
