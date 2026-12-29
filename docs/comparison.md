@@ -264,4 +264,6 @@ compiling is not counted; only the peak of the memory includes it.
 
 The options are described in
 [`tools/compare`](https://github.com/cetingokhan/dqstream/tree/main/tools/compare). The raw reports of
-all runs above are in [comparison-2026-12-28.json](benchmarks/comparison-2026-12-28.json).
+all runs above are in [comparison-2026-12-28.json](benchmarks/comparison-2026-12-28.json). A report has no
+figures if one of its runs failed; for the two of Arroyo at 281,000 and 252,900 (`top-arroyo` and
+`full-arroyo-252900`) the file has the lines that the driver printed for each run, as `printed`.

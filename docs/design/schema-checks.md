@@ -95,9 +95,10 @@ other change can move them again. With equal boundaries, all 19 rows of the benc
 -1.0% and +1.3%.
 
 End to end, with `null_ratio` on every field, the same server gave what it gave before the change
-([published figures](../benchmarks.md) in parentheses): 557,000 records per second (561,000) on a backlog with
-windows of 1,000, 576,000 (587,000) with windows of 100,000, and at 100,000 records per second a median of 4 ms,
-15 MiB and 0.26 of a core, all three as before.
+(in parentheses the [figures of 2026-12-23](https://github.com/cetingokhan/dqstream/blob/a541ee0/docs/benchmarks.md)):
+557,000 records per second (561,000) on a backlog with windows of 1,000, 576,000 (587,000) with windows
+of 100,000, and at 100,000 records per second a median of 4 ms, 15 MiB and 0.26 of a core, all three as
+before.
 
 With both new checks added to the four of the benchmark, on every field:
 
@@ -107,10 +108,10 @@ With both new checks added to the four of the benchmark, on every field:
 | 100,000 records per second: median, 99th percentile | 4 ms, 8 ms | 5 ms, 8 ms |
 | The same: peak memory, cores | 17 MiB, 0.34 | 17 MiB, 0.36 |
 | Backlog, windows of 1,000 | 457,000 per second | 419,000 per second |
-| Highest rate one pipeline sustains | 451,000 per second | 425,000 per second |
+| Highest rate that all five runs sustained | 451,000 per second | 382,500 per second |
 
-At 425,000 per second one of five runs fell behind by 1.5 s for a while and caught up; no result was lost.
-10% below that rate none did.
+The search ended at 425,000 per second with six checks, but in one of five runs there the latency kept
+growing and 1.5 s of records were waiting at the end; no result was lost. The figure is 90% of that.
 
 The compiler has the same effect as the linker: code that is never called
 made the shared path slower, as in an [earlier comparison](../decisions.md#checks-of-several-fields-in-the-path-of-a-record-inlined-vs-a-function-of-their-own).
@@ -207,9 +208,10 @@ These tests passed on the measured design:
 
 The `extraction` fuzz target compares the finished code with a document tree as well. It found one thing
 that the tests had not: the keys of an object are read as text only if something looks into the object.
-Comparing them does. So a record with a key that is not valid UTF-8 becomes malformed when
-`schema_drift` is the first check to look into that object, as it does with a check on one of its
-fields. Such a record is not valid JSON, so this stays, and the documentation says it.
+Comparing them does. So a record with a key that is not valid UTF-8, or that escapes half of a surrogate
+pair, becomes malformed when `schema_drift` is the first check to look into that object, as it does with
+a check on one of its fields. The first is not valid JSON, and the second cannot be held as text, so
+this stays, and the documentation says it.
 
 ### To repeat this
 
@@ -225,8 +227,8 @@ dqstream_bench schema lookup   # only in the prototype: the search alone
 cargo test -p dqstream_processor
 ```
 
-The aligned build adds these flags; the sets with the new checks were an addition to the benchmark
-that is not in the repository either:
+The sets with the new checks are now part of the benchmark (`value_type`, `schema_drift`, `all`). The
+aligned build adds these flags:
 
 ```sh
 RUSTFLAGS="-C llvm-args=-align-all-functions=6 -C llvm-args=-align-all-nofallthru-blocks=5" \

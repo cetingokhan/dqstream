@@ -353,7 +353,7 @@ pipelines:
       <tr><th scope="row">Latency at 100,000 records/s</th><td>median 4 ms, 99th percentile 7 ms</td><td>median 5 ms, 99th percentile 8 ms</td></tr>
       <tr><th scope="row">Memory at 100,000 records/s</th><td>15 MiB peak</td><td>17 MiB peak</td></tr>
       <tr><th scope="row">CPU at 100,000 records/s</th><td>0.26 of one core</td><td>0.36 of one core</td></tr>
-      <tr><th scope="row">Highest rate one pipeline sustains</th><td>561,000 records/s, 52 MiB, 1.46 cores</td><td>425,000 records/s, 58 MiB, 1.36 cores</td></tr>
+      <tr><th scope="row">Highest rate one pipeline sustains</th><td>561,000 records/s, 52 MiB, 1.46 cores</td><td>382,500 records/s, 57 MiB, 1.24 cores</td></tr>
       <tr><th scope="row">Working off a backlog, windows of 1,000</th><td>557,000 records/s, 43 MiB</td><td>419,000 records/s, 50 MiB</td></tr>
       <tr><th scope="row">Working off a backlog, windows of 100,000</th><td>576,000 records/s, 44 MiB</td><td>470,000 records/s, 47 MiB</td></tr>
       <tr><th scope="row">Extraction and checks alone</th><td>610 ns per record, one thread</td><td>1,202 ns per record, one thread</td></tr>
@@ -631,7 +631,7 @@ pipelines:
     <div>
       <h3>Not yet</h3>
       <ul>
-        <li>Checks for types, ranges and volume, and drift of text categories</li>
+        <li>Checks for ranges and volume, and drift of text categories</li>
         <li>More brokers, Apache Iggy first</li>
         <li>Formats other than JSON</li>
         <li>Kerberos and OAuth logins for Kafka</li>

@@ -49,6 +49,21 @@ How and when to add an entry is in the [project standards](standards.md#comparis
   costs about 12 ns for each field.
 - **Chosen:** (d): the only one that is at or near the best for every kind of record.
 
+### Watching the keys of an object: inside the parse loop vs a loop of its own
+
+- **Date and version:** 2026-12-26, `0.1.0-rc.2` at commit `a541ee0` (issue [#221](https://github.com/cetingokhan/dqstream/issues/221))
+- **Goal:** to compare the keys of an object without slowing down pipelines that do not ask for it.
+- **Options:** (a) a separate loop for objects that are watched; (b) two versions of the loop, chosen
+  when compiling (a const generic); (c) one loop, with the comparison in the node of the object
+  and behind a function that is not inlined.
+- **Metrics:** ns per record of pipelines without the check.
+- **Benchmark:** `dqstream_bench core` with a prototype of each, in the development container on an
+  Apple M2 Pro, versions in alternation.
+- **Result:** (a) made the reference record 7% and dense records 10% slower, (b) dense records 17% to
+  24%. (c) avoids most of that; the finished code was between 1.0% faster and 1.3% slower on an x86-64
+  server, both versions built with the same alignment. More is in the [design](design/schema-checks.md#measurements).
+- **Chosen:** (c): the only one that costs pipelines without the check nearly nothing.
+
 ### Where the search for the sustainable rate starts: a backlog vs the load test
 
 - **Date and version:** 2026-12-24, `0.1.0-rc.1` at commit `edec37b` (issue [#75](https://github.com/cetingokhan/dqstream/issues/75))

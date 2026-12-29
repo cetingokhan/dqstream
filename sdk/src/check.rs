@@ -156,7 +156,8 @@ pub struct ObjectKeys<'a> {
     /// How many keys are not in the list. A key that the object has twice counts twice.
     pub unexpected: u32,
     /// The first of those keys, if the check asked for them. If `unexpected` is larger than this
-    /// slice is long, the others are not here.
+    /// slice is long, the others are not here: there were too many, or one was written with escapes
+    /// and is very long.
     pub names: &'a [&'a str],
 }
 

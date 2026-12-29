@@ -683,6 +683,34 @@ mod tests {
     }
 
     #[test]
+    fn a_long_name_with_escapes_is_counted_but_not_copied() {
+        let objects = [ObjectRequest::new("$.p", &[], true)];
+        let mut extractor = Extractor::with_objects(["$.id"], &objects).expect("valid");
+        let long = "x".repeat(256);
+        // With its escape the first name is one byte too long, the second just fits.
+        let payload = format!(
+            r#"{{"p":{{"\u0061{long}":1,"\u0061{}":2,"{long}y":3}}}}"#,
+            &long[1..]
+        );
+        assert!(extractor.extract(payload.as_bytes()));
+        let found = extractor.object(0, payload.as_bytes(), |keys| {
+            let lengths: Vec<_> = keys.names.iter().map(|name| name.len()).collect();
+            (keys.unexpected, lengths)
+        });
+        assert_eq!(found, Some((3, vec![256, 257])));
+    }
+
+    #[test]
+    fn half_of_a_surrogate_pair_in_a_key_is_refused_only_if_the_keys_are_compared() {
+        let payload = br#"{"p":{"\ud800":1},"id":1}"#;
+        let mut plain = Extractor::with_objects(["$.id"], &[]).expect("valid");
+        assert!(plain.extract(payload));
+        let objects = [ObjectRequest::new("$.p", &[], false)];
+        let mut watching = Extractor::with_objects(["$.id"], &objects).expect("valid");
+        assert!(!watching.extract(payload));
+    }
+
+    #[test]
     fn a_repeated_object_forgets_what_is_read_below_it() {
         let names = ["a".to_string(), "b".to_string(), "d".to_string()];
         let below = ["c".to_string()];

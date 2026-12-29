@@ -116,6 +116,12 @@ pub(crate) fn work(
     let Window::Duration(window_ms) = load.window else {
         anyhow::bail!("other tools have no window of a number of records: give --window <seconds>");
     };
+    let object = checks.drift(load.fields);
+    // The adapters find the types where they find the names, in one look at the record.
+    ensure!(
+        object.is_some() || checks.of(0).iter().all(|(kind, _)| *kind != "value_type"),
+        "other tools check value_type only together with {DRIFT}: give --checks compared"
+    );
     let fields: Vec<Value> = (0..load.fields)
         .map(|field| {
             let checks: Vec<Value> = checks
@@ -140,7 +146,7 @@ pub(crate) fn work(
         "cores": limits.cores,
         "memory_mib": limits.memory_mib,
         "fields": fields,
-        "object": checks.drift(load.fields).map(|config| json!({
+        "object": object.map(|config| json!({
             "target": RECORD, "checks": [{ "kind": DRIFT, "config": config }],
         })),
     }))
@@ -186,5 +192,12 @@ mod tests {
         let inputs = ["in".to_string()];
         let counted = Load::default();
         assert!(work("b", &inputs, "o", &counted, Checks::NULL_RATIO, LIMITS).is_err());
+        let timed = Load {
+            window: Window::Duration(1000),
+            ..Load::default()
+        };
+        let types = Checks::parse("value_type").expect("a set");
+        let error = work("b", &inputs, "o", &timed, types, LIMITS).expect_err("no names");
+        assert!(error.to_string().contains("--checks compared"), "{error}");
     }
 }

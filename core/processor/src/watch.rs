@@ -18,6 +18,10 @@ use dqstream_sdk::{Error, ObjectKeys};
 /// Most names of unexpected keys that are kept of one record.
 const MAX_NAMES: usize = 32;
 
+/// Longest name with escapes that is copied, in bytes. The memory for the copies stays, so a record
+/// must not decide how much it is.
+const MAX_COPIED_BYTES: usize = 256;
+
 /// The bit of a key that is not in the list.
 const UNLISTED: u32 = u32::MAX;
 
@@ -86,6 +90,7 @@ pub(crate) struct Watch {
     /// How many keys are not in the list.
     unexpected: u32,
     /// The first of those, as a range of `escaped` if the flag is set, or else of the payload.
+    /// Names that have escapes and are longer than [`MAX_COPIED_BYTES`] are left out.
     names: Vec<(Range<usize>, bool)>,
     /// Text of the names that had escapes; its memory is reused.
     escaped: String,
@@ -227,7 +232,7 @@ impl Watch {
         let start = (key.as_ptr() as usize).wrapping_sub(self.payload.0);
         if start < self.payload.1 {
             self.names.push((start..start + key.len(), false));
-        } else {
+        } else if key.len() <= MAX_COPIED_BYTES {
             let start = self.escaped.len();
             self.escaped.push_str(key);
             self.names.push((start..self.escaped.len(), true));

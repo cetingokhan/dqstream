@@ -393,6 +393,9 @@ checks:
 | `text` | Strings, also those that hold a number, such as `"5"` |
 | `composite` | Objects and lists, which are not told apart |
 
+Numbers that are not whole 64-bit numbers are read as 64-bit floating point numbers. A fraction that
+is lost there, as in `4503599627370497.5`, is not seen, and the value counts as an `integer`.
+
 **A missing or null value has no type.** It is left out of the share and never breaks the rule;
 [`null_ratio`](#check-null_ratio) limits how many there may be. `details` has the number of values
 of each type. There, `number` counts only those with a fraction, since the others are `integer`.
@@ -660,7 +663,8 @@ It needs no `fields`; `record` is a name of your choice, which results report as
   is required. It is counted apart, not as a lack of each field.
 - A name in the lists is a key, not a path, so a dot in it has no special meaning.
 - Its keys are read, as they are when another check looks at one of its fields. So a record with a key
-  in it that is not valid UTF-8 counts as malformed. The values are not read for this check.
+  in it that is not valid UTF-8, or that has half of a surrogate pair as an escape (`"\ud800"`), counts
+  as malformed. The values are not read for this check.
 - It says what is missing and what is new, not that one was renamed to the other.
 - Do not use it on an object whose keys are data, such as `{ "user@example.com": 3 }`: every record
   would break the rule.

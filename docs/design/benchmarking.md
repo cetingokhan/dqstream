@@ -207,7 +207,7 @@ paper points to the Icewafl stream polluter for this.
 |---|---|---|
 | Burst of null or missing values | `null_ratio` | Yes |
 | Broken records | `records.malformed` | Yes |
-| Changed type or missing column | type/schema check | Planned |
+| Changed type or missing column | `value_type`, `schema_drift` | Yes |
 | Values such as 0 or 999 outside the range | range and set check | Planned |
 | Silence, lost records, a sudden rate change | volume and freshness check | Planned |
 | Shifted distribution | `psi_drift` | Yes, for numeric fields |

@@ -21,8 +21,8 @@ A memory-efficient **data quality and drift monitor for data streams**, written 
 ## Goal
 
 Attach to an existing stream without changing producers or consumers, and report when data
-drifts: missing values, duplicates, broken rules and shifted distributions today, types, ranges
-and volume [next](docs/projectplan.en.md#8-milestones). Memory use is bounded by the settings, and
+drifts: missing values, duplicates, wrong types, changed fields, broken rules and shifted
+distributions today, ranges and volume [next](docs/projectplan.en.md#8-milestones). Memory use is bounded by the settings, and
 [measured and published](docs/benchmarks.md).
 
 DQStream is not tied to one broker. The core knows windows, positions and checks, and nothing
@@ -76,7 +76,7 @@ and the [conformance tests](sdk/src/conformance.rs) every source and output must
 | [Container image, and archives for Linux and macOS](docs/running.md#installing) | Release candidate |
 | [Helm chart](deploy/helm/dqstream/README.md) for Kubernetes | Release candidate |
 | YAML configuration, refused with a message when it cannot work | Works |
-| Checks for types, ranges, volume and freshness; baselines for text categories; metrics; ready-made alerts for services such as Slack | [Planned](docs/projectplan.en.md#8-milestones) |
+| Checks for ranges, volume and freshness; baselines for text categories; metrics; ready-made alerts for services such as Slack | [Planned](docs/projectplan.en.md#8-milestones) |
 
 ## Getting started
 

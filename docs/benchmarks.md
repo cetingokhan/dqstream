@@ -35,7 +35,7 @@ differ is in the [benchmarking design](design/benchmarking.md).
 | Latency at 100,000 records/s | median 4 ms, 99th percentile 7 ms | median 5 ms, 99th percentile 8 ms |
 | Memory at 100,000 records/s | 15 MiB peak | 17 MiB peak |
 | CPU at 100,000 records/s | 0.26 of one core | 0.36 of one core |
-| Highest rate one pipeline sustains | 561,000 records/s, 52 MiB, 1.46 cores | 425,000 records/s, 58 MiB, 1.36 cores |
+| Highest rate one pipeline sustains | 561,000 records/s, 52 MiB, 1.46 cores | 382,500 records/s, 57 MiB, 1.24 cores |
 | Working off a backlog, windows of 1,000 | 557,000 records/s, 43 MiB | 419,000 records/s, 50 MiB |
 | Working off a backlog, windows of 100,000 | 576,000 records/s, 44 MiB | 470,000 records/s, 47 MiB |
 | Extraction and checks alone | 610 ns per record, one thread | 1,202 ns per record, one thread |
@@ -236,11 +236,11 @@ have the lowest and highest run in parentheses.
 | `sustainable`, 90%, 5 runs | `null_ratio` | 504,900/s | 8 ms (8–8) | 30 ms (28–51) | 46 MiB (40–50) | 1.24 | 2.45 |
 | `sustainable`, 90%, 5 runs | six checks | 382,500/s | 9 ms (9–9) | 49 ms (42–55) | 57 MiB (51–60) | 1.24 | 3.24 |
 
-With six checks, the search found 425,000 records per second sustained (every step was sustained;
-the engine on a backlog reached 439,000 and generator and broker carried 748,000), 24% below the
-561,000 of `null_ratio`. That is the edge of what it can do: in one of the five runs at that rate,
-1.5 s of records were waiting at the end and the 99th percentile reached 2.3 s. At 90% of it all
-five runs were alike. At the reference load the median latency is 1 ms and memory 2 MiB higher.
+With six checks, the search ended at 425,000 records per second (every step was sustained; the engine
+on a backlog reached 439,000 and generator and broker carried 748,000). But one of the five runs at that
+rate was not sustained: its latency grew by 23 ms per second, 1.5 s of records were waiting at the end
+and the 99th percentile reached 2.3 s. At 90% of it all five runs were alike, so **382,500** is the
+figure above, 32% below the 561,000 of `null_ratio`. At the reference load the median latency is 1 ms and memory 2 MiB higher.
 
 Working off a backlog of 1.5 million records, five runs each:
 
