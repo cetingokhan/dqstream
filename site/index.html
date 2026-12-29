@@ -453,7 +453,7 @@ pipelines:
   <text x="321.0" y="334" text-anchor="middle">100,000</text>
   <text x="580.0" y="334" text-anchor="middle">1,000,000</text>
   <text x="321.0" y="354" text-anchor="middle">records per second</text>
-  <g class="other"><polyline points="62.0,195.5 165.1,192.3 243.0,188.6 321.0,182.9 399.0,171.3 444.6,165.0 476.9,159.2 483.8,157.5 490.2,156.7 496.3,155.2 502.0,96.8"/>
+  <g class="other"><polyline points="62.0,195.5 165.1,192.3 243.0,188.6 321.0,182.9 399.0,171.3 444.6,165.0 476.9,159.2 483.8,157.5 490.2,156.7 496.3,155.2"/>
     <circle cx="62.0" cy="195.5" r="4"><title>Flink: 38 ms at 10,000 records/s</title></circle>
     <circle cx="165.1" cy="192.3" r="4"><title>Flink: 42 ms at 25,000 records/s</title></circle>
     <circle cx="243.0" cy="188.6" r="4"><title>Flink: 47 ms at 50,000 records/s</title></circle>
@@ -464,8 +464,7 @@ pipelines:
     <circle cx="483.8" cy="157.5" r="4"><title>Flink: 122 ms at 425,000 records/s</title></circle>
     <circle cx="490.2" cy="156.7" r="4"><title>Flink: 125 ms at 450,000 records/s</title></circle>
     <circle cx="496.3" cy="155.2" r="4"><title>Flink: 131 ms at 475,000 records/s</title></circle>
-    <circle cx="502.0" cy="96.8" r="4"><title>Flink: 788 ms at 500,000 records/s</title></circle>
-    <text x="512.0" y="100.8">Flink</text></g>
+    <text x="506.3" y="159.2">Flink</text></g>
   <g class="other"><polyline points="62.0,106.1 165.1,106.0 243.0,107.6 321.0,106.5 399.0,111.7 444.6,113.2"/>
     <circle cx="62.0" cy="106.1" r="4"><title>Arroyo: 592 ms at 10,000 records/s</title></circle>
     <circle cx="165.1" cy="106.0" r="4"><title>Arroyo: 593 ms at 25,000 records/s</title></circle>
@@ -517,8 +516,8 @@ pipelines:
   <text x="186" y="334" text-anchor="middle">100,000</text>
   <text x="330" y="334" text-anchor="end">1,000,000</text>
   <text x="186" y="354" text-anchor="middle">records per second</text>
-  <g class="other"><polyline points="52.0,195.5 105.3,192.3 145.7,188.6 186.0,182.9 226.3,171.3 249.9,165.0 266.7,159.2 270.2,157.5 273.5,156.7 276.7,155.2 279.7,96.8"/>
-    <circle cx="279.7" cy="96.8" r="4"/><text x="280" y="85" text-anchor="end">Flink</text></g>
+  <g class="other"><polyline points="52.0,195.5 105.3,192.3 145.7,188.6 186.0,182.9 226.3,171.3 249.9,165.0 266.7,159.2 270.2,157.5 273.5,156.7 276.7,155.2"/>
+    <circle cx="276.7" cy="155.2" r="4"/><text x="285" y="159" text-anchor="start">Flink</text></g>
   <g class="other"><polyline points="52.0,106.1 105.3,106.0 145.7,107.6 186.0,106.5 226.3,111.7 249.9,113.2"/>
     <circle cx="249.9" cy="113.2" r="4"/><text x="250" y="130" text-anchor="end">Arroyo</text></g>
   <g class="other"><polyline points="52.0,102.1"/>
@@ -547,7 +546,7 @@ pipelines:
     <tr><th scope="row">425,000</th><td>not run</td><td>not run</td><td>122 ms</td><td>not run</td><td>not run</td><td>not run</td></tr>
     <tr><th scope="row">450,000</th><td>not run</td><td>not run</td><td>125 ms</td><td>not run</td><td>not run</td><td>not run</td></tr>
     <tr><th scope="row">475,000</th><td>not run</td><td>not run</td><td>131 ms</td><td>not run</td><td>not run</td><td>not run</td></tr>
-    <tr><th scope="row">500,000</th><td>7 ms</td><td>–</td><td>788 ms</td><td>–</td><td>–</td><td>–</td></tr>
+    <tr><th scope="row">500,000</th><td>7 ms</td><td>–</td><td>151–1,796 ms</td><td>–</td><td>–</td><td>–</td></tr>
     <tr><th scope="row">600,000</th><td>7 ms</td><td>–</td><td>–</td><td>–</td><td>–</td><td>–</td></tr>
     <tr><th scope="row">700,000</th><td>7 ms</td><td>–</td><td>–</td><td>–</td><td>–</td><td>–</td></tr>
     <tr><th scope="row">800,000</th><td>7 ms</td><td>–</td><td>–</td><td>–</td><td>–</td><td>–</td></tr>
@@ -562,7 +561,8 @@ pipelines:
   <p class="fine">Deequ 2.1.0 on Spark 3.5.10, Stream DaQ 2.1.0 on Pathway 0.32.1, Flink 2.3.1, Arroyo
   0.16.0. Bars are the median of five
   runs; those for one processor and for windows of 60 s, and the lines, are single runs,
-  except that of Flink, which has medians of three or more. At 500,000 its runs were between 151 and 1,796 ms. Deequ was made for tables
+  except that of Flink, which has medians of three or more. It also sustained 500,000, which is
+  not drawn: the medians of its runs there were between 151 and 1,796 ms. Deequ was made for tables
   at rest; its windows are the work of our adapter. Flink reserves the memory it is given. Three
   processes of DQStream share the partitions of the topic as one consumer group.
   <a href="docs/comparison.html">All results, settings and limits of the comparison</a>.</p>
