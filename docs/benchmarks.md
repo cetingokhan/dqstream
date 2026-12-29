@@ -187,12 +187,12 @@ took 576 ns with `null_ratio` and 1,197 ns with the six checks on the reference 
 
 ## More checks
 
-The second set puts six checks on the record: `null_ratio`, `duplicate_ratio` and `value_type` on all
-fields, `text_pattern` on the two that hold text, `numeric_statistics` on the three that hold
+The second set puts six checks on the record: `null_ratio`, `duplicate_ratio` and `value_type` on
+all fields, `text_pattern` on the two that hold text, `numeric_statistics` on the three that hold
 numbers, and `schema_drift` on the object that holds them, with the names of all its fields. The
-settings let the generated records pass, so the figures are the cost of checking, not of reporting
-errors. Every observed value is compared with what the generator sent, except those of
-`numeric_statistics`, which only have to pass. The set is chosen with `--checks all`.
+settings let the generated records pass, so the figures leave out the cost of reporting errors.
+Every observed value is compared with what the generator sent, except those of `numeric_statistics`,
+which only have to pass. The set is chosen with `--checks all`.
 
 ### Time per record of each check
 

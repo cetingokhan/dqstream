@@ -24,7 +24,7 @@ rejected. Measurements are those of the prototype unless they say otherwise.
 - **Pipelines without the check** are as fast as before: between 1.0% faster and 1.3% slower, with
   the finished code on a server. Where the program lies in memory matters more than that, see
   [below](#pipelines-without-the-new-checks).
-- **They are separate.** They share no code worth sharing.
+- **The two checks are separate** and share no code.
 
 ## What the code allowed before
 
@@ -87,12 +87,12 @@ build, and with a build that puts functions and loops of both versions on the sa
 | Escaped strings, `null_ratio` | 2463 | 2467 | +0.2% | 2444 | 2424 | **-0.8%** |
 | Non-ASCII, `null_ratio` | 567 | 584 | +3.0% | 556 | 557 | **+0.2%** |
 
-**The usual build misleads here.** A third program held the same product code and a longer list of
-benchmark sets. The machine code of the functions that handle a record was the same, instruction for
-instruction, only at other addresses. It took 574 ns for the reference record and 3290 for the dense
-one: as fast as before the change. So the 8.6% come from where the linker put the functions, and any
-other change can move them again. With equal boundaries, all 19 rows of the benchmark are between
--1.0% and +1.3%.
+**The usual build also measures where the linker put the functions.** A third program held the same
+product code and a longer list of benchmark sets. The machine code of the functions that handle a
+record was the same, instruction for instruction, only at other addresses. It took 574 ns for the
+reference record and 3290 for the dense one: as fast as before the change. So the 8.6% come from the
+addresses, and any other change can move them again. With equal boundaries, all 19 rows of the
+benchmark are between -1.0% and +1.3%.
 
 End to end, with `null_ratio` on every field, the same server gave what it gave before the change
 (in parentheses the [figures of 2026-12-23](https://github.com/cetingokhan/dqstream/blob/a541ee0/docs/benchmarks.md)):
@@ -321,8 +321,8 @@ For each key of the object:
 The guide has [an example, record by
 record](../../providers/standard/docs/index.md#how-it-guesses-the-next-field).
 
-A key is accepted only after its whole name was compared. A wrong expectation or two names with
-the same hash cost time, never a wrong result.
+A key is accepted only after its whole name was compared. A wrong expectation, or two names with the
+same hash, cost time and leave the result as it is.
 
 | Case | What happens |
 |---|---|
@@ -334,12 +334,12 @@ the same hash cost time, never a wrong result.
 | A path that is configured but not listed | Unexpected, as any other key; its value is still read |
 | Keys with a dot | Listed names are single keys, not paths, so a dot in them has no meaning |
 
-Step 4 matters for more than speed. If the value of a listed field were read, records with a
-number out of range or broken text in that field would become malformed only because the check was
-switched on.
+Step 4 also keeps the check from changing which records are malformed. If the value of a listed
+field were read, records with a number out of range or broken text in that field would become
+malformed only because the check was switched on.
 
 The check for the watch must sit in a function marked `#[inline(never)]`, which a node reaches only if
-it has a watch or more than 8 children. This is what keeps other pipelines fast.
+it has a watch or more than 8 children. All other nodes skip it.
 
 **The hash** is a multiplication for every 8 bytes, written for this; no new dependency. Such a
 hash is normally open to attack through chosen keys. Here only the configuration adds entries, so whoever
@@ -374,7 +374,7 @@ once, when it is built.
   should be `non_exhaustive` as well.
 - **Would be breaking:** a method without a default, a new parameter of `RecordObservation::new`,
   or another meaning of `Composite`.
-- **A trait of its own is not worth it.** It would need its own registry, configuration and
+- **No trait of its own.** It would need its own registry, configuration and
   results, which a record check already has.
 - **Not tied to JSON** ([#169](https://github.com/cetingokhan/dqstream/issues/169)). A check sees bits and
   names, not a parser. With Avro, `seen` and the unexpected fields follow from the writer's schema and
@@ -386,7 +386,7 @@ once, when it is built.
 - **Verdict:** a violation if a required bit is not set, or if there is an unexpected key.
 - **Counters:** records without each required name, records without the object, and records with an
   unexpected key. The issue proposed to count every required field as missing when the object is
-  absent. It has one counter of its own instead, which says more in fewer figures.
+  absent. The check has one counter for such records instead, so a result has fewer figures.
 - **Unexpected names** are kept only if `max_names` is above 0, because a key can be personal data.
   They are always counted.
 - **Limits:** the first `max_names` names of a window, at most 100, of up to 100 bytes each. A longer

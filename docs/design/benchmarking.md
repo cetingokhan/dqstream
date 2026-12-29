@@ -136,10 +136,10 @@ Unless said otherwise: 1 pipeline, 3 partitions, 5 fields, 1 KiB records, window
 `text_pattern` to the two fields that hold text, `numeric_statistics` to the three that hold
 numbers, `value_type` to every field, and `schema_drift` to the object that holds them. The name of
 a check adds just that one. The settings let the generated records pass, and a run is void if one of
-these checks does not pass on a window, so that what is measured is the work of checking and not of
-reporting errors. The observed values are compared with what was sent, except those of
-`numeric_statistics` and `psi_drift`. The report says which checks were used. Until 2026-12-27 `all`
-was without the two checks of the schema.
+these checks does not pass on a window, so the figures leave out the work of reporting errors. The
+observed values are compared with what was sent, except those of `numeric_statistics` and
+`psi_drift`. The report says which checks were used. Until 2026-12-27 `all` was without the two
+checks of the schema.
 
 | Scenario | Load | Answers | From |
 |---|---|---|---|

@@ -655,17 +655,18 @@ targets:
 
 It needs no `fields`; `record` is a name of your choice, which results report as `target`.
 
-- **Only names are compared.** A field that holds `null` is there; how many nulls are fine is the
-  job of [`null_ratio`](#check-null_ratio), and the type that of [`value_type`](#check-value_type).
+- **Only names are compared.** A field that holds `null` is there. Use
+  [`null_ratio`](#check-null_ratio) to limit the nulls and [`value_type`](#check-value_type) to check
+  the type.
 - **One object, one level.** For a nested object add another check with its own `object`. Two checks
   of a pipeline cannot compare the same object.
 - **An object that is absent**, `null` or something else than an object breaks the rule if any field
-  is required. It is counted apart, not as a lack of each field.
+  is required. It is counted in `object_absent`, and its fields are not counted as missing.
 - A name in the lists is a key, not a path, so a dot in it has no special meaning.
 - Its keys are read, as they are when another check looks at one of its fields. So a record with a key
   in it that is not valid UTF-8, or that has half of a surrogate pair as an escape (`"\ud800"`), counts
   as malformed. The values are not read for this check.
-- It says what is missing and what is new, not that one was renamed to the other.
+- It reports a renamed field as one that is missing and one that is unexpected.
 - Do not use it on an object whose keys are data, such as `{ "user@example.com": 3 }`: every record
   would break the rule.
 
@@ -706,17 +707,18 @@ A record with other fields breaks the rule of this check, so the result counts i
 
 ### How it guesses the next field
 
-Looking up every name of every record would be the slow part of this check. But records of one
-producer nearly always have their fields in the same order. So DQStream remembers which field
-followed which, and expects the same again:
+Records of one producer nearly always have their fields in the same order. DQStream remembers which
+field followed which and expects the same order in the next record. This saves most of the lookups,
+which would be the slowest part of the check. For each field of the object:
 
-1. It takes the field that followed the last known one the time before, and compares its name with
-   the one in the record. If they are equal, the field is found, without a search.
+1. DQStream takes the field that followed the last known one the time before, and compares its name
+   with the one in the record. If they are equal, the field is found.
 2. If not, it looks the name up in a table of the listed names. If the name is there, that field is
    expected in this place from now on.
 3. If the table does not have it either, nobody listed the field: it is unexpected. What is expected
    next does not change.
-4. At the end of the object, each required field that did not come is missing.
+
+At the end of the object, each required field that did not come is missing.
 
 With `required: [id, amount, currency]`, for records that come one after the other:
 
@@ -728,37 +730,39 @@ With `required: [id, amount, currency]`, for records that come one after the oth
 | 4 | `id`, `total_amount`, `currency` | `currency` is found with the first comparison. `total_amount` is looked up again, and is still unexpected |
 | 5 | `id`, `amount`, `currency` | `amount` is looked up once, and expected after `id` again |
 
-**A guess never decides a result.** A field counts as found only after its whole name was compared,
-and the list is the one you wrote: records 3 and 4 both break the rule, however often they come. The
-check does not sample, does not estimate, and does not get used to a change. Only the time depends
-on the guess:
+**The result is the same with a right and a wrong guess.** A field counts as found once its whole name
+was compared, and the names it is compared with are the ones you listed. Records 3 and 4 both break
+the rule, and so does every later record with `total_amount`. Every record that can be read
+is checked. A wrong guess costs time:
 
-- Records in the usual order are the fast case. One record with other fields among a hundred costs a
-  lookup or two, there and in the record after it.
-- A producer that writes its fields in another order each time makes most guesses wrong. With 100
-  fields the check then took about 660 ns for a record instead of about 130; the results are the same.
-- What is remembered is one number for each configured field. It is not saved: after a restart the
-  first record fills it again.
+- If one record in a hundred has other fields, it costs a lookup or two, in that record and in the
+  next one.
+- If a producer writes its fields in another order each time, most guesses are wrong. With 100 fields
+  the check then took about 660 ns for a record, and about 130 ns in the usual order.
 
-How this was chosen, and what else was measured, is in the
-[design of the schema checks](../../../docs/design/schema-checks.md#ways-to-look-a-key-up).
+DQStream remembers one number for each configured field. It does not save them, so the first record
+after a restart fills them again.
+
+The [design of the schema checks](../../../docs/design/schema-checks.md#ways-to-look-a-key-up) has the
+other methods that were measured.
 
 ### Why it does not compare the whole record
 
-The check looks at the objects you name and at nothing below them. That is on purpose:
+The check compares the fields of the objects you name and skips what is inside those fields. The reasons:
 
-- **You pay for what you ask for.** The rest of a record is skipped without comparing its names. With
-  every level compared, each key of each record would cost time, also in parts that nobody relies on.
-- **Some keys are data.** An object such as `{ "user@example.com": 3 }` has other keys in every record.
+- **Time.** Comparing every level would cost time for each key of each record, also in parts that
+  nobody relies on.
+- **Keys that are data.** An object such as `{ "user@example.com": 3 }` has other keys in every record.
   A check of the whole record would report each of them as a change, and no list could name them all.
-- **Each object has its own limit.** `customer` may be absent in some records while `$.payload` never
+- **A limit for each object.** `customer` may be absent in some records while `$.payload` never
   changes. With one check for each, both have their own `max_violation_ratio`, and the result says
   which object changed.
-- **The lists are yours.** The check does not learn the shape of a record from the first ones it
-  sees: if those were already wrong, it would take the mistake for the rule.
+- **Lists that you write.** If the check learned the fields from the first records it sees, a mistake in
+  those records would become the rule.
 
-So name the objects whose fields somebody depends on. This notices when `$.payload.customer.surname`
-becomes `$.payload.customer.lastname`, which a check of `$.payload` alone does not:
+Name the objects whose fields somebody depends on. The second check below notices when
+`$.payload.customer.surname` becomes `$.payload.customer.lastname`. A check of `$.payload` alone would
+miss it:
 
 ```yaml
 targets:
