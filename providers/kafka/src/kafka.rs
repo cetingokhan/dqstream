@@ -8,6 +8,7 @@
 
 use std::{
     future::Future,
+    num::NonZeroUsize,
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
@@ -37,8 +38,17 @@ const POLL_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Kibibytes `librdkafka` is asked to read ahead; it may overshoot by one fetch. Its default of
 /// 64 MiB fills up whenever the engine is behind, and would be most of the memory the process
-/// uses.
+/// uses. With less than one fetch brings, a consumer of many partitions waits for a broker that is
+/// not on the same machine, see `docs/decisions.md`.
 const PREFETCH_KIB: usize = 16 * 1024;
+
+/// The least a source reads ahead, however many share [`PREFETCH_KIB`]. So more than four take more
+/// in all.
+const LEAST_PREFETCH_KIB: usize = 4 * 1024;
+
+/// The most one fetch brings, from all partitions together. `librdkafka` would lower it to what a
+/// source reads ahead, and partitions that do not fit in a fetch advance unevenly.
+const FETCH_BYTES: usize = 16 * 1024 * 1024;
 
 /// What one fetch brings of a partition at most, unless a record is larger: the default of
 /// `max.partition.fetch.bytes`, which is not set here.
@@ -52,6 +62,10 @@ const CLIENT_BYTES_PER_PARTITION: usize = 512 * 1024;
 /// How long `librdkafka` waits before reading ahead again once that limit is reached. With its
 /// default of a second, a small limit would starve the engine.
 const PREFETCH_BACKOFF_MS: &str = "10";
+
+/// The same for a source that reads ahead less than [`PREFETCH_KIB`], because 4 MiB last only a few
+/// milliseconds. With the whole read-ahead, asking that often gains nothing.
+const SHARED_PREFETCH_BACKOFF_MS: &str = "1";
 
 /// How long one look at the broker lasts while standing by.
 const STAND_BY_POLL: Duration = Duration::from_millis(500);
@@ -108,10 +122,23 @@ pub(crate) fn endpoint(brokers: &str, topic: &str) -> String {
     format!("{}/{topic}", brokers.join(","))
 }
 
+/// Kibibytes that each of several sources reads ahead.
+///
+/// # Arguments
+///
+/// * `workers` - how many share the topic.
+fn prefetch_kib(workers: NonZeroUsize) -> usize {
+    (PREFETCH_KIB / workers).max(LEAST_PREFETCH_KIB)
+}
+
 /// A Kafka source backed by an `rdkafka` [`StreamConsumer`].
 pub struct KafkaSource {
     /// The subscribed consumer; its context notes what a rebalance takes away.
     consumer: Arc<StreamConsumer<Rebalances>>,
+    /// What the consumer was made from, to make it again when the topic is shared.
+    config: KafkaSourceConfig,
+    /// Kibibytes the consumer reads ahead.
+    prefetch_kib: usize,
     /// The topic that is read, as results report it.
     topic: String,
     /// Which topic of which brokers that is, see [`endpoint`].
@@ -173,29 +200,7 @@ impl KafkaSource {
                 config.topic
             )));
         }
-        let mut client = ClientConfig::new();
-        config.security.apply(&mut client)?;
-        let consumer: StreamConsumer<Rebalances> = client
-            .set("bootstrap.servers", &config.connection)
-            .set("group.id", &config.group_id)
-            // Positions are committed by the engine, after it has published the results.
-            .set("enable.auto.commit", "false")
-            // The engine tracks the positions; the client's own stored offsets are never used.
-            .set("enable.auto.offset.store", "false")
-            .set("queued.max.messages.kbytes", PREFETCH_KIB.to_string())
-            .set("fetch.queue.backoff.ms", PREFETCH_BACKOFF_MS)
-            // Start from earliest unread offset on first run.
-            .set("auto.offset.reset", "earliest")
-            // Reasonable session/heartbeat timeouts for local dev.
-            .set("session.timeout.ms", "30000")
-            .set("heartbeat.interval.ms", "3000")
-            .create_with_context(Rebalances::default())
-            .map_err(|e| {
-                Error::Permanent(format!(
-                    "Failed to create Kafka consumer for brokers '{}': {e}",
-                    config.connection
-                ))
-            })?;
+        let consumer = Self::connect(&config, PREFETCH_KIB)?;
 
         info!(
             brokers = %config.connection,
@@ -207,13 +212,56 @@ impl KafkaSource {
         Ok(Self {
             consumer: Arc::new(consumer),
             endpoint: endpoint(&config.connection, &config.topic),
-            topic: config.topic,
+            topic: config.topic.clone(),
+            config,
+            prefetch_kib: PREFETCH_KIB,
             subscribed: false,
             paused: false,
             absence: Absence::default(),
             refusals: Refusals::new(),
             kept: Mutex::new(None),
         })
+    }
+
+    /// Creates a consumer, which connects but does not join its group yet.
+    ///
+    /// # Arguments
+    ///
+    /// * `config` - brokers and consumer group.
+    /// * `prefetch_kib` - how much it reads ahead.
+    fn connect(
+        config: &KafkaSourceConfig,
+        prefetch_kib: usize,
+    ) -> Result<StreamConsumer<Rebalances>, Error> {
+        let backoff_ms = if prefetch_kib < PREFETCH_KIB {
+            SHARED_PREFETCH_BACKOFF_MS
+        } else {
+            PREFETCH_BACKOFF_MS
+        };
+        let mut client = ClientConfig::new();
+        config.security.apply(&mut client)?;
+        client
+            .set("bootstrap.servers", &config.connection)
+            .set("group.id", &config.group_id)
+            // Positions are committed by the engine, after it has published the results.
+            .set("enable.auto.commit", "false")
+            // The engine tracks the positions; the client's own stored offsets are never used.
+            .set("enable.auto.offset.store", "false")
+            .set("queued.max.messages.kbytes", prefetch_kib.to_string())
+            .set("fetch.queue.backoff.ms", backoff_ms)
+            .set("fetch.max.bytes", FETCH_BYTES.to_string())
+            // Start from earliest unread offset on first run.
+            .set("auto.offset.reset", "earliest")
+            // Reasonable session/heartbeat timeouts for local dev.
+            .set("session.timeout.ms", "30000")
+            .set("heartbeat.interval.ms", "3000")
+            .create_with_context(Rebalances::default())
+            .map_err(|e| {
+                Error::Permanent(format!(
+                    "Failed to create Kafka consumer for brokers '{}': {e}",
+                    config.connection
+                ))
+            })
     }
 
     /// The consumer, for the conformance tests to take a partition away from it.
@@ -549,10 +597,26 @@ impl Source for KafkaSource {
         &self.topic
     }
 
+    /// The consumers of a group split the partitions among them, so only the read-ahead has to be
+    /// divided. It is fixed when a consumer is created, so this one is replaced.
+    fn share(&mut self, workers: NonZeroUsize) -> Result<(), Error> {
+        if self.subscribed {
+            // The new consumer would not be subscribed, and never read anything.
+            return Err(Error::Config(format!(
+                "topic '{}' is being read already and cannot be shared any more",
+                self.topic
+            )));
+        }
+        let prefetch_kib = prefetch_kib(workers);
+        self.consumer = Arc::new(Self::connect(&self.config, prefetch_kib)?);
+        self.prefetch_kib = prefetch_kib;
+        Ok(())
+    }
+
     fn memory_bound(&self, lanes: usize) -> Option<usize> {
         // A fetch lands on top of what was read ahead already.
         let partition = FETCH_BYTES_PER_PARTITION + CLIENT_BYTES_PER_PARTITION;
-        Some((PREFETCH_KIB * 1024).saturating_add(lanes.saturating_mul(partition)))
+        Some((self.prefetch_kib * 1024).saturating_add(lanes.saturating_mul(partition)))
     }
 
     fn poll<'a>(
@@ -710,7 +774,10 @@ impl Source for KafkaSource {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::{
+        num::NonZeroUsize,
+        time::{Duration, Instant},
+    };
 
     use dqstream_sdk::{Error, Flow, Record, RecordHandler, Source};
     use rdkafka::{
@@ -723,7 +790,10 @@ mod tests {
         types::RDKafkaErrorCode,
     };
 
-    use super::{KafkaSource, KafkaSourceConfig, Security, endpoint, wait_serving};
+    use super::{
+        KafkaSource, KafkaSourceConfig, LEAST_PREFETCH_KIB, PREFETCH_KIB, Security, endpoint,
+        wait_serving,
+    };
 
     #[tokio::test]
     async fn gives_up_only_when_authentication_keeps_failing() {
@@ -758,6 +828,45 @@ mod tests {
     fn the_order_of_the_brokers_does_not_make_another_endpoint() {
         assert_eq!(endpoint("b:1, a:1", "t"), endpoint("a:1,b:1", "t"));
         assert_ne!(endpoint("a:1", "t"), endpoint("a:1", "u"));
+    }
+
+    #[tokio::test]
+    async fn sources_that_share_a_topic_divide_the_read_ahead_down_to_a_least_value() {
+        let read_ahead = |workers: Option<usize>| {
+            let mut source = KafkaSource::new(KafkaSourceConfig {
+                connection: "127.0.0.1:1".into(),
+                topic: "t".into(),
+                group_id: "g".into(),
+                security: Security::default(),
+            })
+            .expect("a source");
+            let one_lane =
+                source.memory_bound(2).expect("known") - source.memory_bound(1).expect("known");
+            if let Some(workers) = workers {
+                let workers = NonZeroUsize::new(workers).expect("not zero");
+                source.share(workers).expect("shared");
+            }
+            source.memory_bound(1).expect("known") - one_lane
+        };
+        let whole = PREFETCH_KIB * 1024;
+        assert_eq!(read_ahead(None), whole);
+        assert_eq!(read_ahead(Some(1)), whole);
+        assert_eq!(read_ahead(Some(2)), whole / 2);
+        assert_eq!(read_ahead(Some(100)), LEAST_PREFETCH_KIB * 1024);
+    }
+
+    #[tokio::test]
+    async fn a_topic_that_is_being_read_cannot_be_shared_any_more() {
+        let mut source = KafkaSource::new(KafkaSourceConfig {
+            connection: "127.0.0.1:1".into(),
+            topic: "t".into(),
+            group_id: "g".into(),
+            security: Security::default(),
+        })
+        .expect("a source");
+        source.subscribed = true;
+        let error = source.share(NonZeroUsize::MIN).expect_err("too late");
+        assert!(matches!(error, Error::Config(_)), "{error:?}");
     }
 
     /// Ignores what it is shown.

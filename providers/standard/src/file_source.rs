@@ -468,7 +468,7 @@ impl Source for FileSource {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write as _;
+    use std::{io::Write as _, num::NonZeroUsize};
 
     use dqstream_sdk::{Error, Flow, Record, RecordHandler, Source};
 
@@ -503,6 +503,22 @@ mod tests {
             position_file: position_file.then(|| directory.path("position")),
         })
         .expect("a source")
+    }
+
+    #[test]
+    fn several_workers_cannot_share_a_file() {
+        let directory = TestDir::new("shared");
+        std::fs::write(directory.path("in.ndjson"), "{}\n").expect("written");
+        let error = open(&directory, false)
+            .share(NonZeroUsize::MIN)
+            .expect_err("refused");
+        assert!(matches!(error, Error::Config(_)), "{error:?}");
+        assert!(
+            error
+                .to_string()
+                .contains("each would read the whole stream"),
+            "{error}"
+        );
     }
 
     #[tokio::test]

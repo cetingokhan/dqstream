@@ -5,6 +5,7 @@
 
 use std::{
     env,
+    num::NonZeroUsize,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -302,6 +303,52 @@ async fn standing_by_loses_and_repeats_nothing() {
 
     let positions: Vec<u128> = seen.0.iter().map(|record| record.1).collect();
     assert_eq!(positions, (0..500).collect::<Vec<u128>>());
+}
+
+/// The lanes of the records that were read and whose lane was not taken away since. A lane that
+/// comes back is read again in the same poll that reports its loss.
+#[derive(Default)]
+struct Held(Vec<u32>);
+
+impl RecordHandler for Held {
+    fn record(&mut self, record: Record<'_>) -> Flow {
+        self.0.push(record.lane);
+        Flow::Continue
+    }
+
+    fn revoked(&mut self, lanes: &[u32]) {
+        self.0.retain(|lane| !lanes.contains(lane));
+    }
+}
+
+/// Two sources of one group get a partition each, and between them every record.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Kafka: run with ./dqdev it"]
+async fn sources_that_share_a_topic_split_its_partitions() {
+    let topic = unique("it-shared");
+    create(&topic, 2).await;
+    produce_both(&topic, "x");
+    let group = unique("it-group");
+    let two = NonZeroUsize::new(2).expect("not zero");
+    let mut sources = [source(&topic, &group), source(&topic, &group)];
+    for source in &mut sources {
+        source.share(two).expect("a topic can be shared");
+    }
+    let [first, second] = &mut sources;
+    let (mut one, mut other) = (Held::default(), Held::default());
+
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let (a, b) = tokio::join!(first.poll(10, &mut one), second.poll(10, &mut other));
+        a.expect("no error");
+        b.expect("no error");
+        let mut lanes = [&one.0[..], &other.0[..]];
+        lanes.sort_unstable();
+        if lanes == [[0], [1]] {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the lanes read: {lanes:?}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

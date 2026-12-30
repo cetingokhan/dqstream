@@ -5,6 +5,7 @@
 //! inside the test.
 
 use std::{
+    num::NonZeroUsize,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -157,6 +158,17 @@ async fn the_kafka_source_keeps_a_record_that_is_not_taken() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_kafka_source_commits_nothing_of_a_lost_lane() {
     conformance::source_commits_nothing_of_a_lost_lane(&Topic::new()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_kafka_source_shares_its_stream() {
+    let topic = Topic::new();
+    topic
+        .open()
+        .expect("a source")
+        .share(NonZeroUsize::MIN)
+        .expect("a topic can be shared");
+    conformance::source_shares_its_stream_or_refuses(&topic).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

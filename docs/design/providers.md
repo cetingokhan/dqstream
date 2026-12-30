@@ -117,6 +117,10 @@ Performance rules built into the interfaces:
 - Checks are synchronous and keep a bounded accumulator; no allocation per value is required.
 - A position is a `lane` (partition) and an ordered number. Sources that cannot replay from a
   position cannot promise at-least-once delivery and are out of scope until designed for.
+- A source is read by one task. For [several workers](https://github.com/cetingokhan/dqstream/issues/201)
+  the engine will build one source for each, and `Source::share` tells it how many there are. The
+  broker divides the lanes, so that workers share nothing while they read. The reasons are in
+  [decisions](../decisions.md#several-workers-for-one-pipeline-a-consumer-each-vs-one-consumer-vs-a-thread-each).
 
 ## Configuration
 

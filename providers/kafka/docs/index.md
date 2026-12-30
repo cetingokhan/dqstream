@@ -165,7 +165,11 @@ its default settings, and the pipeline goes on. It does not create a source topi
 - Connections are plaintext unless `security` says otherwise. Kerberos and OAuth are not
   supported.
 - The source asks the client library to read ahead 16 MiB. The library may go beyond that by what
-  one fetch brings in (1 MiB per partition by default), so with many partitions and a group that
-  is behind, plan for more.
+  one fetch brings in (1 MiB per partition, 16 MiB in all), so with many partitions and a group that
+  is behind, plan for more. Keys, headers and what the library notes for each message come on top,
+  so with very small records it holds more than these figures.
+- The source accepts to be shared by several workers of a pipeline, a setting that is not there
+  yet ([#203](https://github.com/cetingokhan/dqstream/issues/203)). Each is a consumer of the same
+  group and reads ahead 16 MiB divided by their number, but at least 4 MiB.
 - The topic is one name. A name that starts with `^`, which the client library takes as a
   pattern, is refused.

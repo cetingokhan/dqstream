@@ -207,7 +207,8 @@ A budget can therefore refuse settings that would run in less. The estimate does
 everything:
 
 - What the Kafka clients take beyond the read-ahead, the fetches, the queued messages and the
-  allowance for each partition: their bookkeeping for each message and broker.
+  allowance for each partition: their bookkeeping for each message and broker, and keys and headers.
+  With very small records that can be more than the read-ahead itself.
 - Records larger than usual: a fetch of one larger than 1 MiB, a line of a file, the text of an
   escaped string while it is read.
 - Windows that `window_duration` closes before they are full, which can give more results in one

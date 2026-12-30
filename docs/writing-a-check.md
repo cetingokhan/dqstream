@@ -304,6 +304,10 @@ part of the build, are the sources for [Apache Iggy](../examples/provider-iggy) 
 - A source whose lanes can be taken away reports them with `RecordHandler::revoked`, or with the
   callback of `stand_by`, and its `commit` leaves out a lane that is lost and not reported
   yet.
+- A source that several workers can read together accepts `share`. A lane must belong to one of
+  them at a time, and each must get one if there are enough, as with a Kafka consumer group. The
+  default refuses, which is right for a source that would read the whole stream each time. The
+  engine does not use it yet ([#203](https://github.com/cetingokhan/dqstream/issues/203)).
 - An **output** returns `Ok` from `publish` only when the results are stored.
 - A source or output that writes files returns every one of them from `writes`, temporary files
   too, so that the engine can refuse two parts that write the same file. The default is none. An
@@ -332,6 +336,7 @@ Every source and output has to pass the kit in `dqstream_sdk::conformance`, and 
 | Source | `commit` of an empty slice succeeds and does nothing, and the same positions can be committed twice |
 | Source | a record that the handler does not take ends the `poll`, is not counted, and comes first and unchanged in the next one |
 | Source | a lane that is taken away and not reported yet is left out of `commit`, and is reported by `stand_by` or the next `poll`; only for a source whose fixture can take a lane away (`take_away`) |
+| Source | `share` refuses with `Error::Config`, or two sources that accepted it hand over every record between them, each lane by one of the two, and both get a lane if there are two |
 | Output | `publish` returns `Ok` only when the results can be read back, and it takes an empty slice and the same results twice |
 | Both | a source or output that cannot work reports the kind of error you say it must: `Error::Config`, `Error::Transient` or `Error::Permanent` |
 | Check | windows of 1,000 and of 4,000 records make as many allocations, so that `observe` allocates nothing for each record |

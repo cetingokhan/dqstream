@@ -25,6 +25,75 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Read-ahead of several Kafka consumers: divided vs a fixed size, and a wait of 10 ms vs 1 ms
+
+- **Date and version:** 2026-12-31, `0.1.0-rc.3` at commit `ef1ada6` (issue [#202](https://github.com/cetingokhan/dqstream/issues/202))
+- **Goal:** to choose how much each worker of a pipeline reads ahead, and how long it waits once that
+  is reached (`fetch.queue.backoff.ms`, 10 ms until now): the highest rate first, then the least
+  memory.
+- **Options:** (a) the 16 MiB of one consumer divided by the number of workers, at least 8 MiB each,
+  10 ms; (b) the same, at least 4 MiB each, 1 ms; (c) 4 MiB for every consumer, also a single one,
+  1 ms. With 4 MiB, `fetch.max.bytes` was measured both left to the client, which lowers it to 4
+  MiB, and set to 16 MiB. Dividing without a least size, or with 4 MiB and 10 ms, was dropped after
+  an earlier series on an Apple M2 Pro: six workers on 12 partitions read 1.94 (2.7 MiB) and 2.97
+  million records/s (4 MiB) against 3.26 million with 8 MiB.
+- **Metrics:** records per second and peak memory while working off a backlog, and how far the
+  partitions drift apart.
+- **Benchmark:** a throwaway prototype with one Kafka producer for all workers; 2 or 4 million records
+  of 1 KiB, five fields with four checks each, windows of 1,000 records. Engine on 8 cores and Kafka
+  3.9.0, its data in memory, on 8 others of an Intel Xeon 8452Y; three or five runs in alternation,
+  medians. Without a delay between them, and with a round trip of 0.5 ms (`tc netem`).
+- **Result:** from 12 partitions, (a) and (b) are equally fast within the noise: 1.19 and 1.14
+  million records/s with 3 workers, at 75 and 77 MiB, and 2.12 and 2.14 million with 6, at 111 and
+  82 MiB; with the delay 0.97 million both with 3, and 1.76 and 1.75 million with 6. (c) does as
+  well without a delay, but with it one worker reads 241,000 instead of 324,000 records/s and two
+  read 544,000 instead of 641,000, because less is read ahead than one fetch brings (1 MiB for each
+  partition); 8 MiB for one worker still reads only 279,000. With `fetch.max.bytes` at 4 MiB, the 12
+  partitions of one worker drift 295,000 records apart on average, with 16 MiB 2,000. For one worker
+  with 16 MiB, waiting 1 or 10 ms makes no difference in speed, memory or processor time.
+- **Chosen:** (b), with `fetch.max.bytes` set to 16 MiB. A worker's share shrinks with its
+  partitions, so it stays above what a fetch brings up to 16 partitions in all, and the short wait
+  makes 4 MiB enough. A single worker keeps 16 MiB and 10 ms: asking more often gains it nothing.
+
+### Required sinks of several workers: one behind a lock vs a producer each vs one producer without a lock
+
+- **Date and version:** 2026-12-31, `0.1.0-rc.3` at commit `ef1ada6` (issues [#202](https://github.com/cetingokhan/dqstream/issues/202)
+  and [#203](https://github.com/cetingokhan/dqstream/issues/203))
+- **Goal:** to see what it costs if the workers of a pipeline share its sink, before #203 is built.
+- **Options:** (a) one sink behind a lock that is held for a publish; (b) a sink, and so a Kafka
+  producer, for each worker; (c) a sink for each worker, all with one Kafka producer.
+- **Metrics:** records per second and peak memory while working off a backlog.
+- **Benchmark:** the prototype above, with 8 million records in 3 partitions, 3 workers with 5.3 MiB
+  of read-ahead each and a wait of 10 ms; engine on 4 cores and Kafka on 8 others of an Apple M2
+  Pro, in Docker; three runs of (a) and (b), four of (c), medians.
+- **Result:** (a) read 0.93 million records/s, (b) 1.78 and (c) 1.74 million, against 0.83 million
+  with one worker. Memory was 50, 47 and 47 MiB. The lock is held while the broker confirms the
+  results, so the workers wait for each other. The difference between (b) and (c) is within the noise.
+- **Chosen:** (c) for Kafka, to be built with #203: as fast as (b), with one connection. A sink that
+  cannot be shared this way, such as a file, still needs (a).
+
+### Several workers for one pipeline: a consumer each vs one consumer vs a thread each
+
+- **Date and version:** 2026-12-31, `0.1.0-rc.3` at commit `ef1ada6` (issues [#201](https://github.com/cetingokhan/dqstream/issues/201)
+  and [#202](https://github.com/cetingokhan/dqstream/issues/202))
+- **Goal:** to let one pipeline use several cores: the highest rate first, then the least memory.
+- **Options:** (a) a consumer of the same group, windows and a Tokio task for each worker, as
+  DataFusion runs a task for each partition of its input; (b) the same, with a thread and a runtime
+  for each worker, as the shards of the Apache Iggy server have, but without pinning them to cores;
+  (c) one consumer, with a queue and a task for each partition. Handing records from one task to
+  others, as DataFusion does to repartition, was left out: windows belong to a partition already, and
+  records would be copied.
+- **Metrics:** records per second, peak memory and processor time per record on a backlog.
+- **Benchmark:** the prototype of the entry above, 3 workers, three runs of (a) and (b), four of (c),
+  medians.
+- **Result:** one worker read 0.83 million records/s at 45 MiB; (a) read 1.78 million at 47 MiB, (b)
+  1.82 million at 46 MiB and (c) 1.10 million at 32 MiB. The runs of (b) spread from 1.49 to 1.88
+  million, so it is not faster than (a). (c) also took the most processor time, 2.7 µs for each record
+  against 1.9. On the server of the entry on read-ahead, with the settings chosen there, (a) read 1.18
+  million from 3 partitions with 3 workers, at 50 MiB, against 0.45 million at 48 MiB with one.
+- **Chosen:** (a): two to three times as fast as one worker for about the same memory, and the loop of
+  a pipeline stays as it is.
+
 ### Comparing the keys of an object with a list: expected order and a hash table vs other searches
 
 - **Date and version:** 2026-12-26, `0.1.0-rc.2` at commit `a541ee0` (issues [#221](https://github.com/cetingokhan/dqstream/issues/221)

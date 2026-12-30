@@ -24,7 +24,9 @@
 //!   ([`source_reports_errors_by_class`]);
 //! * commit nothing of a lane that was taken away and that it has not reported yet, and report
 //!   it in [`Source::stand_by`] or the next [`Source::poll`]
-//!   ([`source_commits_nothing_of_a_lost_lane`]).
+//!   ([`source_commits_nothing_of_a_lost_lane`]);
+//! * refuse to be shared by several workers with [`Error::Config`], or hand over every record to
+//!   one of them ([`source_shares_its_stream_or_refuses`]).
 //!
 //! What an output has to do:
 //!
@@ -89,6 +91,8 @@ use std::{
     collections::BTreeMap,
     fmt,
     future::poll_fn,
+    num::NonZeroUsize,
+    pin::pin,
     task::Poll,
     time::{Duration, Instant},
 };
@@ -103,7 +107,12 @@ use crate::{
 /// How long a check waits for something that has to happen, such as the records of a stream to
 /// arrive. Generous, because a source that replays may first wait half a minute for its group to
 /// notice that the one before it is gone, and the machine may be loaded.
-const WAIT: Duration = Duration::from_secs(120);
+const WAIT: Duration = if cfg!(test) {
+    // The sources of the tests here are in memory, and one of them never hands over anything.
+    Duration::from_millis(100)
+} else {
+    Duration::from_secs(120)
+};
 
 /// How many records the kit asks for in one poll; small, so that a stream takes several polls.
 const BATCH: usize = 3;
@@ -177,7 +186,7 @@ impl<T> fmt::Debug for Unusable<T> {
 pub trait SourceFixture {
     /// Opens a new source on the stream, as a process that starts again would: it knows nothing
     /// of other sources opened before, but sees what they committed. The kit drops a source
-    /// before it opens the next.
+    /// before it opens the next, unless they accept to share the stream.
     ///
     /// # Errors
     ///
@@ -682,6 +691,122 @@ impl RecordHandler for Losses {
     }
 }
 
+/// What one of several sources that share a stream has handed over and not lost since.
+#[derive(Default)]
+struct Share {
+    /// The records of the lanes it has.
+    seen: Seen,
+}
+
+impl RecordHandler for Share {
+    fn record(&mut self, record: Record<'_>) -> Flow {
+        self.seen.record(record)
+    }
+
+    fn revoked(&mut self, lanes: &[u32]) {
+        self.seen.records.retain(|(lane, _)| !lanes.contains(lane));
+    }
+}
+
+/// Two sources that accept to share the stream hand over every record between them: once both
+/// are quiet, each lane was read by one of them alone, not counting what was given before a lane
+/// was taken away, and both have a lane if the stream has two. A source that cannot be shared
+/// refuses with [`Error::Config`].
+///
+/// # Arguments
+///
+/// * `fixture` - the stream, which nothing was committed to.
+///
+/// # Panics
+///
+/// Panics if a source refuses with another kind of error or fails, if a record is missing or was
+/// given to both, if both read the same lane, or if one of them gets no lane though there are two.
+pub async fn source_shares_its_stream_or_refuses(fixture: &impl SourceFixture) {
+    let step = "sharing the stream";
+    let two = NonZeroUsize::MIN.saturating_add(1);
+    let mut first = open(fixture, step);
+    match first.share(two) {
+        Ok(()) => {}
+        Err(Error::Config(_)) => return,
+        Err(error) => panic!("{step}: refused with {error:?} instead of Error::Config"),
+    }
+    let mut second = open(fixture, step);
+    second
+        .share(two)
+        .unwrap_or_else(|error| panic!("{step}: only the first source accepted: {error}"));
+
+    let lanes = expected(fixture);
+    let total: usize = lanes.iter().map(|(_, positions)| positions.len()).sum();
+    let deadline = Instant::now() + WAIT;
+    let (mut one, mut other) = (Share::default(), Share::default());
+    loop {
+        // At the same time, because lanes may move only while both are polled.
+        let polled = {
+            let mut polls = (
+                pin!(first.poll(BATCH, &mut one)),
+                pin!(second.poll(BATCH, &mut other)),
+            );
+            let mut counts = (None, None);
+            poll_fn(|context| {
+                if counts.0.is_none()
+                    && let Poll::Ready(count) = polls.0.as_mut().poll(context)
+                {
+                    counts.0 = Some(count);
+                }
+                if counts.1.is_none()
+                    && let Poll::Ready(count) = polls.1.as_mut().poll(context)
+                {
+                    counts.1 = Some(count);
+                }
+                match (counts.0.take(), counts.1.take()) {
+                    (Some(one), Some(other)) => Poll::Ready([one, other]),
+                    waiting => {
+                        counts = waiting;
+                        Poll::Pending
+                    }
+                }
+            })
+            .await
+        };
+        let quiet = polled
+            .into_iter()
+            .all(|count| count.unwrap_or_else(|error| panic!("{step}: poll failed: {error}")) == 0);
+        let records = [&one.seen.records[..], &other.seen.records[..]].concat();
+        if quiet && records.len() >= total {
+            assert_eq!(
+                by_lane(&records),
+                lanes,
+                "{step}: not the records of the stream, as (lane, positions)"
+            );
+            let [one, other] =
+                [&one.seen, &other.seen].map(|seen| lane_numbers(&by_lane(&seen.records)));
+            assert!(
+                one.iter().all(|lane| !other.contains(lane)),
+                "{step}: both sources read a lane, one {one:?} and the other {other:?}"
+            );
+            // One source may read everything until the other has joined it.
+            if lanes.len() < 2 || !(one.is_empty() || other.is_empty()) {
+                return;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{step}: within {WAIT:?}, {} of {total} records arrived, or more kept coming, or one \
+             source got no lane",
+            records.len()
+        );
+    }
+}
+
+/// The numbers of some lanes.
+///
+/// # Arguments
+///
+/// * `lanes` - what was read of each.
+fn lane_numbers(lanes: &Lanes) -> Vec<u32> {
+    lanes.iter().map(|(lane, _)| *lane).collect()
+}
+
 /// Runs every check on sources, each on a fixture of its own.
 ///
 /// # Arguments
@@ -699,6 +824,7 @@ pub async fn check_source<F: SourceFixture>(new_fixture: impl Fn() -> F) {
     source_keeps_a_record_that_is_not_taken(&new_fixture()).await;
     source_reports_errors_by_class(&new_fixture()).await;
     source_commits_nothing_of_a_lost_lane(&new_fixture()).await;
+    source_shares_its_stream_or_refuses(&new_fixture()).await;
 }
 
 /// The smallest valid results, in the order of their positions: all of one lane, each with an
@@ -1088,13 +1214,14 @@ fn change_per_record(small: usize, large: usize, records: usize) -> String {
 mod tests {
     use std::{
         future::Future,
+        num::NonZeroUsize,
         sync::{Arc, Mutex},
         task::{Context, Poll, Waker},
     };
 
     use super::{
         ErrorClass, OutputFixture, SourceFixture, Unusable, check_output, check_source,
-        source_commits_nothing_of_a_lost_lane,
+        source_commits_nothing_of_a_lost_lane, source_shares_its_stream_or_refuses,
     };
     use crate::{BoxFuture, CheckResult, Error, Flow, Output, Record, RecordHandler, Source};
 
@@ -1283,6 +1410,85 @@ mod tests {
         block_on(source_commits_nothing_of_a_lost_lane(&memory(
             Fault::CommitsLost,
         )));
+    }
+
+    /// A stream of two lanes with two records each, and what each source opened on it reads.
+    struct Divided(Mutex<Vec<Vec<(u32, u128)>>>);
+
+    impl SourceFixture for Divided {
+        fn open(&self) -> Result<Box<dyn Source>, Error> {
+            Ok(Box::new(Part(self.0.lock().expect("a lock").remove(0))))
+        }
+
+        fn lanes(&self) -> Vec<(u32, Vec<u128>)> {
+            vec![(0, vec![0, 1]), (1, vec![0, 1])]
+        }
+    }
+
+    /// One of the sources of [`Divided`], with what it has to read yet.
+    struct Part(Vec<(u32, u128)>);
+
+    impl Source for Part {
+        fn stream(&self) -> &'static str {
+            "divided"
+        }
+
+        fn share(&mut self, _: NonZeroUsize) -> Result<(), Error> {
+            Ok(())
+        }
+
+        fn poll<'a>(
+            &'a mut self,
+            _: usize,
+            handler: &'a mut dyn RecordHandler,
+        ) -> BoxFuture<'a, Result<usize, Error>> {
+            Box::pin(async move {
+                let records = std::mem::take(&mut self.0);
+                for (lane, position) in &records {
+                    let _ = handler.record(Record::new(*lane, *position, Some(b"{}")));
+                }
+                Ok(records.len())
+            })
+        }
+
+        fn commit<'a>(&'a mut self, _: &'a [(u32, u128)]) -> BoxFuture<'a, Result<(), Error>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    /// Checks two sources that share a stream.
+    ///
+    /// # Arguments
+    ///
+    /// * `one` - the lanes and positions the first hands over.
+    /// * `other` - those of the second.
+    fn share(one: &[(u32, u128)], other: &[(u32, u128)]) {
+        let parts = Mutex::new(vec![one.to_vec(), other.to_vec()]);
+        block_on(source_shares_its_stream_or_refuses(&Divided(parts)));
+    }
+
+    #[test]
+    fn sources_that_read_a_lane_each_pass() {
+        share(&[(0, 0), (0, 1)], &[(1, 0), (1, 1)]);
+    }
+
+    #[test]
+    #[should_panic(expected = "sharing the stream: not the records of the stream")]
+    fn shared_sources_that_both_read_everything_fail() {
+        let all = [(0, 0), (0, 1), (1, 0), (1, 1)];
+        share(&all, &all);
+    }
+
+    #[test]
+    #[should_panic(expected = "both sources read a lane, one [0, 1] and the other [1]")]
+    fn shared_sources_that_split_a_lane_fail() {
+        share(&[(0, 0), (0, 1), (1, 0)], &[(1, 1)]);
+    }
+
+    #[test]
+    #[should_panic(expected = "or one source got no lane")]
+    fn a_shared_source_that_gets_no_lane_fails() {
+        share(&[(0, 0), (0, 1), (1, 0), (1, 1)], &[]);
     }
 
     #[test]

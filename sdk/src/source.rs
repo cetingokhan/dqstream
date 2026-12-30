@@ -3,7 +3,7 @@
 
 //! Reading records from a stream.
 
-use std::fmt;
+use std::{fmt, num::NonZeroUsize};
 
 use crate::{BoxFuture, Error};
 
@@ -147,6 +147,31 @@ pub trait Source: Send {
 
     /// Name of the topic or stream being read, as results report it.
     fn stream(&self) -> &str;
+
+    /// Prepares the source to be one of `workers` that read the stream together, each a source
+    /// built from the same settings and read at the same time as the others.
+    ///
+    /// The engine calls it once on each of them, before the first [`Source::poll`], and only if
+    /// there are several. A source that accepts promises that a lane belongs to one of them at a
+    /// time, so that together they hand over what one alone would, and that none of them stays
+    /// without a lane while another has several. [`Source::memory_bound`] then answers for this one
+    /// and the lanes it reads. By default it refuses, which is right for a source that would read
+    /// the whole stream each time.
+    ///
+    /// # Arguments
+    ///
+    /// * `workers` - how many sources share the stream, this one included.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Config`] if the stream cannot be shared, or if it is being read already,
+    /// and another error if preparing the source fails. The source is not used after an error.
+    fn share(&mut self, workers: NonZeroUsize) -> Result<(), Error> {
+        let _ = workers;
+        Err(Error::Config(
+            "several workers cannot share this source: each would read the whole stream".into(),
+        ))
+    }
 
     /// The most memory the source holds, in bytes, while it reads `lanes` lanes, as far as its
     /// settings decide it: what it reads ahead, not what a single record takes. `None`, the
