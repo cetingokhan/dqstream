@@ -14,6 +14,7 @@ use std::{
 use rdkafka::{
     ClientContext, TopicPartitionList,
     consumer::{ConsumerContext, Rebalance},
+    topic_partition_list::TopicPartitionListElem,
 };
 use tracing::warn;
 
@@ -89,10 +90,16 @@ impl Rebalances {
 /// # Arguments
 ///
 /// * `list` - partitions of the one topic of the consumer.
-fn numbers(list: &TopicPartitionList) -> impl Iterator<Item = i32> {
-    list.elements()
-        .into_iter()
-        .map(|element| element.partition())
+fn numbers(list: &TopicPartitionList) -> Vec<i32> {
+    // `rdkafka` 0.36 reads an empty list through a null pointer, which ends a debug build.
+    if list.count() == 0 {
+        return Vec::new();
+    }
+    let elements = list.elements();
+    elements
+        .iter()
+        .map(TopicPartitionListElem::partition)
+        .collect()
 }
 
 impl ClientContext for Rebalances {}
@@ -159,6 +166,16 @@ mod tests {
         assert!(rebalances.is_revoked(1));
         assert_eq!(rebalances.take_revoked(), [0, 1]);
         assert!(!rebalances.is_revoked(1));
+        assert_eq!(rebalances.take_revoked(), [0; 0]);
+    }
+
+    #[test]
+    fn takes_an_assignment_without_a_partition() {
+        // As `librdkafka` hands it over: with no room for a partition either.
+        let none = TopicPartitionList::with_capacity(0);
+        let rebalances = Rebalances::sharing("t".into());
+        rebalances.pre_rebalance(&Rebalance::Assign(&none));
+        rebalances.pre_rebalance(&Rebalance::Revoke(&none));
         assert_eq!(rebalances.take_revoked(), [0; 0]);
     }
 
