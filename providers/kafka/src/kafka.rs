@@ -200,7 +200,7 @@ impl KafkaSource {
                 config.topic
             )));
         }
-        let consumer = Self::connect(&config, PREFETCH_KIB)?;
+        let consumer = Self::connect(&config, PREFETCH_KIB, Rebalances::default())?;
 
         info!(
             brokers = %config.connection,
@@ -229,9 +229,11 @@ impl KafkaSource {
     ///
     /// * `config` - brokers and consumer group.
     /// * `prefetch_kib` - how much it reads ahead.
+    /// * `context` - notes what a rebalance takes away.
     fn connect(
         config: &KafkaSourceConfig,
         prefetch_kib: usize,
+        context: Rebalances,
     ) -> Result<StreamConsumer<Rebalances>, Error> {
         let backoff_ms = if prefetch_kib < PREFETCH_KIB {
             SHARED_PREFETCH_BACKOFF_MS
@@ -255,7 +257,7 @@ impl KafkaSource {
             // Reasonable session/heartbeat timeouts for local dev.
             .set("session.timeout.ms", "30000")
             .set("heartbeat.interval.ms", "3000")
-            .create_with_context(Rebalances::default())
+            .create_with_context(context)
             .map_err(|e| {
                 Error::Permanent(format!(
                     "Failed to create Kafka consumer for brokers '{}': {e}",
@@ -608,7 +610,8 @@ impl Source for KafkaSource {
             )));
         }
         let prefetch_kib = prefetch_kib(workers);
-        self.consumer = Arc::new(Self::connect(&self.config, prefetch_kib)?);
+        let context = Rebalances::sharing(self.topic.clone());
+        self.consumer = Arc::new(Self::connect(&self.config, prefetch_kib, context)?);
         self.prefetch_kib = prefetch_kib;
         Ok(())
     }

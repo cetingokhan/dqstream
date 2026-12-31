@@ -15,6 +15,7 @@ use rdkafka::{
     ClientContext, TopicPartitionList,
     consumer::{ConsumerContext, Rebalance},
 };
+use tracing::warn;
 
 /// The context of a consumer: notes what each rebalance takes away, until the source asks.
 ///
@@ -22,6 +23,9 @@ use rdkafka::{
 /// that is read from it again is received.
 #[derive(Debug, Default)]
 pub(crate) struct Rebalances {
+    /// The topic, if several consumers of this process share it. One without a partition is then
+    /// a worker too many, and not an instance that stands by.
+    shared: Option<String>,
     /// Whether something lost waits to be taken. It is asked for every message, so that the
     /// lock is taken only after a rebalance.
     lost: AtomicBool,
@@ -39,6 +43,18 @@ struct Partitions {
 }
 
 impl Rebalances {
+    /// The context of one of several consumers that share a topic in this process.
+    ///
+    /// # Arguments
+    ///
+    /// * `topic` - for the log, when there is no partition for this consumer.
+    pub(crate) fn sharing(topic: String) -> Self {
+        Self {
+            shared: Some(topic),
+            ..Self::default()
+        }
+    }
+
     /// The partitions lost since the last call, in order.
     pub(crate) fn take_revoked(&self) -> Vec<i32> {
         if !self.lost.load(Ordering::Acquire) {
@@ -86,7 +102,18 @@ impl ConsumerContext for Rebalances {
         let mut partitions = self.partitions();
         let Partitions { assigned, revoked } = &mut *partitions;
         match rebalance {
-            Rebalance::Assign(list) => assigned.extend(numbers(list)),
+            Rebalance::Assign(list) => {
+                assigned.extend(numbers(list));
+                if let Some(topic) = &self.shared
+                    && assigned.is_empty()
+                {
+                    warn!(
+                        topic,
+                        "No partition for a worker: its group has more consumers than the topic \
+                         has partitions"
+                    );
+                }
+            }
             // All of them with the eager protocol, only those that move with the cooperative one.
             Rebalance::Revoke(list) => {
                 for partition in numbers(list) {
