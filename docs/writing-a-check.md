@@ -307,7 +307,7 @@ part of the build, are the sources for [Apache Iggy](../examples/provider-iggy) 
 - A source that several workers can read together accepts `share`. A lane must belong to one of
   them at a time, and each must get one if there are enough, as with a Kafka consumer group. The
   default refuses, which is right for a source that would read the whole stream each time. The
-  engine does not use it yet ([#203](https://github.com/cetingokhan/dqstream/issues/203)).
+  engine calls it for a pipeline with [`workers`](running.md#several-workers) above 1.
 - An **output** returns `Ok` from `publish` only when the results are stored.
 - A source or output that writes files returns every one of them from `writes`, temporary files
   too, so that the engine can refuse two parts that write the same file. The default is none. An

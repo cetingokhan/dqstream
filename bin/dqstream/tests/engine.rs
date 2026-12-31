@@ -6,6 +6,7 @@
 #![cfg(unix)]
 
 use std::{
+    collections::BTreeMap,
     env, fs,
     io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
@@ -340,13 +341,13 @@ fn does_not_count_as_healthy_with_a_wrong_password() {
     let _ = fs::remove_dir_all(directory);
 }
 
-/// Creates a topic with two partitions.
-fn two_partitions(topic: &str) {
+/// Creates a topic with so many partitions.
+fn create(topic: &str, partitions: i32) {
     let admin: AdminClient<DefaultClientContext> = ClientConfig::new()
         .set("bootstrap.servers", brokers())
         .create()
         .expect("an admin client");
-    let new = NewTopic::new(topic, 2, TopicReplication::Fixed(1));
+    let new = NewTopic::new(topic, partitions, TopicReplication::Fixed(1));
     let options = AdminOptions::new().operation_timeout(Some(Duration::from_secs(30)));
     let created = tokio::runtime::Runtime::new()
         .expect("a runtime")
@@ -388,7 +389,7 @@ fn window(result: &serde_json::Value) -> (i64, String, String, String) {
 /// each and holds five more records of each in open windows.
 fn engine_with_open_windows(topic: &str, processing: &str) -> (Engine, std::path::PathBuf) {
     let brokers = brokers();
-    two_partitions(topic);
+    create(topic, 2);
     for partition in [0, 1] {
         produce_into(topic, partition, 15);
     }
@@ -576,7 +577,7 @@ fn stops_when_the_result_topic_is_not_there() {
     let topic = unique("it-no-results");
     produce(&topic, 0..10);
     let results_topic = format!("{topic}_results");
-    two_partitions(&format!("{topic}.results"));
+    create(&format!("{topic}.results"), 2);
     let brokers = brokers();
     let directory = pipeline_into(
         &topic,
@@ -590,4 +591,183 @@ fn stops_when_the_result_topic_is_not_there() {
     assert!(line.contains(&expected), "{line}");
     let _ = engine.failure(PATIENCE);
     let _ = fs::remove_dir_all(directory);
+}
+
+/// Writes a pipeline of so many workers into a folder of its own, which is returned.
+fn with_workers(topic: &str, group: &str, workers: usize, sink: &str) -> std::path::PathBuf {
+    let brokers = brokers();
+    let pipelines = format!(
+        r#"
+version: 1
+pipelines:
+  - name: "shared"
+    workers: {workers}
+    source: {{ kind: kafka, connection: "{brokers}", topic: "{topic}", group_id: "{group}" }}
+    sinks: [{sink}]
+    processing: {{ window_size: 10 }}
+    targets:
+      - field: amount
+        extract: {{ mode: json_root, rule: $.payload.amount }}
+        checks:
+          - kind: null_ratio
+            config: {{ max_null_ratio: 0.5 }}
+"#
+    );
+    let directory = env::temp_dir().join(unique(&format!("{topic}-{workers}")));
+    fs::create_dir_all(&directory).expect("a temporary directory");
+    fs::write(directory.join("pipelines.yaml"), pipelines).expect("the pipeline file");
+    directory
+}
+
+/// Reads results until there are `count` different ones, and returns them by ID. One that is
+/// there again has to be the same.
+fn distinct(topic: &str, count: usize) -> BTreeMap<String, serde_json::Value> {
+    let consumer: BaseConsumer = ClientConfig::new()
+        .set("bootstrap.servers", brokers())
+        .set("group.id", unique(topic))
+        .set("auto.offset.reset", "earliest")
+        .create()
+        .expect("a consumer");
+    consumer.subscribe(&[topic]).expect("a subscription");
+    let deadline = Instant::now() + PATIENCE;
+    let mut found = BTreeMap::new();
+    while found.len() < count {
+        assert!(Instant::now() < deadline, "only {} of {count}", found.len());
+        let Some(Ok(message)) = consumer.poll(Duration::from_millis(200)) else {
+            continue;
+        };
+        let result: serde_json::Value =
+            serde_json::from_slice(message.payload().expect("a body")).expect("JSON");
+        let id = result["id"].as_str().expect("an id").to_string();
+        if let Some(before) = found.insert(id, result.clone()) {
+            assert_eq!(before, result);
+        }
+    }
+    found
+}
+
+#[test]
+#[ignore = "needs Kafka: run with ./dqdev it"]
+fn any_number_of_workers_gives_the_same_results() {
+    let topic = unique("it-workers");
+    create(&topic, 3);
+    for partition in 0..3 {
+        produce_into(&topic, partition, 200);
+    }
+    let mut all = Vec::new();
+    // Five are more than there are partitions.
+    for workers in [1, 3, 5] {
+        let sink = "{ kind: file, path: results.jsonl }";
+        let directory = with_workers(&topic, &format!("{topic}-{workers}"), workers, sink);
+        let engine = Engine::start(&directory);
+        if workers == 5 {
+            engine.wait_for("No partition for a worker");
+        }
+        let deadline = Instant::now() + PATIENCE;
+        let results = loop {
+            let text = fs::read_to_string(directory.join("results.jsonl")).unwrap_or_default();
+            // The last line may be half written.
+            let whole = text.rsplit_once('\n').map_or("", |(whole, _)| whole);
+            let results: BTreeMap<String, serde_json::Value> = whole
+                .lines()
+                .map(|line| serde_json::from_str(line).expect("a line is a whole result"))
+                .map(|result: serde_json::Value| {
+                    (result["id"].as_str().expect("an id").to_string(), result)
+                })
+                .collect();
+            if results.len() == 60 {
+                break results;
+            }
+            assert!(Instant::now() < deadline, "{} results", results.len());
+            thread::sleep(Duration::from_millis(50));
+        };
+        engine.stop();
+        let _ = fs::remove_dir_all(directory);
+        all.push(results);
+    }
+    assert_eq!(all[0], all[1]);
+    assert_eq!(all[0], all[2]);
+}
+
+#[test]
+#[ignore = "needs Kafka: run with ./dqdev it"]
+fn a_second_instance_with_several_workers_joins_and_leaves() {
+    let topic = unique("it-instances");
+    let results_topic = format!("{topic}-results");
+    create(&topic, 4);
+    create(&results_topic, 1);
+    let more = || {
+        for partition in 0..4 {
+            produce_into(&topic, partition, 100);
+        }
+    };
+    let sink = format!(
+        r#"{{ kind: kafka, connection: "{}", topic: "{results_topic}" }}"#,
+        brokers()
+    );
+    let start = || {
+        let directory = with_workers(&topic, &topic, 2, &sink);
+        let debug = [("RUST_LOG", "info,dqstream_server=debug")];
+        (Engine::start_with(&directory, &debug), directory)
+    };
+
+    more();
+    let (first, first_directory) = start();
+    distinct(&results_topic, 40);
+    let (second, second_directory) = start();
+    more();
+    // Four consumers for four partitions, so the second instance gets some.
+    produce_until(&second, "Window complete", more);
+    second.stop();
+    more();
+    let windows = end_offsets(&topic, 4) / 10;
+    let found = distinct(&results_topic, windows);
+    first.stop();
+
+    let mut starts: Vec<(i64, u64)> = found
+        .values()
+        .map(|result| {
+            let (lane, first, _, _) = window(result);
+            (lane, first.parse().expect("a position"))
+        })
+        .collect();
+    starts.sort_unstable();
+    starts.dedup();
+    assert_eq!(starts.len(), windows, "each window once");
+    assert!(
+        starts.iter().all(|(_, first)| first % 10 == 0),
+        "{starts:?}"
+    );
+    for directory in [first_directory, second_directory] {
+        let _ = fs::remove_dir_all(directory);
+    }
+}
+
+/// Produces with `more` until the engine logs `needle`.
+fn produce_until(engine: &Engine, needle: &str, more: impl Fn()) {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        match engine.log.recv_timeout(Duration::from_millis(500)) {
+            Ok(line) if line.contains(needle) => return,
+            Ok(_) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => more(),
+            Err(error) => panic!("the engine has ended: {error}"),
+        }
+        assert!(Instant::now() < deadline, "no '{needle}' in the log");
+    }
+}
+
+/// How many records the partitions of a topic have together.
+fn end_offsets(topic: &str, partitions: i32) -> usize {
+    let consumer: BaseConsumer = ClientConfig::new()
+        .set("bootstrap.servers", brokers())
+        .create()
+        .expect("a consumer");
+    let ends = (0..partitions).map(|partition| {
+        let (_, end) = consumer
+            .fetch_watermarks(topic, partition, PATIENCE)
+            .expect("the offsets");
+        usize::try_from(end).expect("not negative")
+    });
+    ends.sum()
 }

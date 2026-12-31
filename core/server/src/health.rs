@@ -60,14 +60,11 @@ impl Health {
     /// * `pipeline` - its name.
     #[must_use]
     pub fn reporter(&self, pipeline: &str) -> Reporter {
-        self.set(pipeline, State::Running);
-        Reporter {
+        Reporter::joining(Arc::new(Shared {
             health: self.clone(),
             pipeline: pipeline.to_string(),
-            reading_fails: false,
-            publishing_fails: false,
-            committing_fails: false,
-        }
+            parts: Mutex::default(),
+        }))
     }
 
     /// Records the state of a pipeline.
@@ -182,13 +179,51 @@ impl Health {
     }
 }
 
-/// How one pipeline reports its state. Dropping it records that the pipeline stopped.
+/// What the reporters of one pipeline have in common.
 #[derive(Debug)]
-pub struct Reporter {
+struct Shared {
     /// Where the state is recorded.
     health: Health,
     /// Name of the pipeline.
     pipeline: String,
+    /// The parts of the pipeline that still work.
+    parts: Mutex<Parts>,
+}
+
+/// How many parts of a pipeline work, and how many of those wait to try again.
+#[derive(Debug, Default)]
+struct Parts {
+    /// Those with a reporter.
+    working: usize,
+    /// Those whose reporter said that something fails.
+    failing: usize,
+}
+
+impl Shared {
+    /// Changes the counts and records the state that follows from them.
+    ///
+    /// # Arguments
+    ///
+    /// * `change` - what happened to a part.
+    fn update(&self, change: impl FnOnce(&mut Parts)) {
+        // Held until the state is recorded: two parts must not record theirs in the wrong order.
+        let mut parts = self.parts.lock().unwrap_or_else(PoisonError::into_inner);
+        change(&mut parts);
+        let state = match *parts {
+            Parts { working: 0, .. } => State::Stopped,
+            Parts { failing: 0, .. } => State::Running,
+            Parts { .. } => State::Retrying,
+        };
+        self.health.set(&self.pipeline, state);
+    }
+}
+
+/// How one part of a pipeline reports what it is doing. The pipeline retries while any part does,
+/// and has stopped when the reporters of all parts are dropped.
+#[derive(Debug)]
+pub struct Reporter {
+    /// Shared by the parts of the pipeline.
+    shared: Arc<Shared>,
     /// The last read failed.
     reading_fails: bool,
     /// The last publish failed.
@@ -198,16 +233,40 @@ pub struct Reporter {
 }
 
 impl Reporter {
+    /// The reporter of a new part, which works.
+    ///
+    /// # Arguments
+    ///
+    /// * `shared` - of the pipeline it is a part of.
+    fn joining(shared: Arc<Shared>) -> Self {
+        shared.update(|parts| parts.working += 1);
+        Self {
+            shared,
+            reading_fails: false,
+            publishing_fails: false,
+            committing_fails: false,
+        }
+    }
+
+    /// A reporter for another part of the same pipeline.
+    pub(crate) fn part(&self) -> Self {
+        Self::joining(Arc::clone(&self.shared))
+    }
+
+    /// Whether this part waits to try something again.
+    fn fails(&self) -> bool {
+        self.reading_fails || self.publishing_fails || self.committing_fails
+    }
+
     /// Says whether reading from the source is failing.
     ///
     /// # Arguments
     ///
     /// * `fails` - `true` after an error that may pass.
     pub(crate) fn reading(&mut self, fails: bool) {
-        if self.reading_fails != fails {
-            self.reading_fails = fails;
-            self.record();
-        }
+        let before = self.fails();
+        self.reading_fails = fails;
+        self.record(before);
     }
 
     /// Says whether publishing the results is failing.
@@ -216,10 +275,9 @@ impl Reporter {
     ///
     /// * `fails` - `true` after an error that may pass.
     pub(crate) fn publishing(&mut self, fails: bool) {
-        if self.publishing_fails != fails {
-            self.publishing_fails = fails;
-            self.record();
-        }
+        let before = self.fails();
+        self.publishing_fails = fails;
+        self.record(before);
     }
 
     /// Says whether committing the positions is failing.
@@ -228,26 +286,32 @@ impl Reporter {
     ///
     /// * `fails` - `true` after several errors in a row that may pass.
     pub(crate) fn committing(&mut self, fails: bool) {
-        if self.committing_fails != fails {
-            self.committing_fails = fails;
-            self.record();
-        }
+        let before = self.fails();
+        self.committing_fails = fails;
+        self.record(before);
     }
 
-    /// Records the state that follows from the last reports.
-    fn record(&self) {
-        let state = if self.reading_fails || self.publishing_fails || self.committing_fails {
-            State::Retrying
-        } else {
-            State::Running
-        };
-        self.health.set(&self.pipeline, state);
+    /// Records a change of whether this part fails.
+    ///
+    /// # Arguments
+    ///
+    /// * `before` - whether it failed before the last report.
+    fn record(&self, before: bool) {
+        match (before, self.fails()) {
+            (false, true) => self.shared.update(|parts| parts.failing += 1),
+            (true, false) => self.shared.update(|parts| parts.failing -= 1),
+            _ => {}
+        }
     }
 }
 
 impl Drop for Reporter {
     fn drop(&mut self) {
-        self.health.set(&self.pipeline, State::Stopped);
+        let failing = usize::from(self.fails());
+        self.shared.update(|parts| {
+            parts.working -= 1;
+            parts.failing -= failing;
+        });
     }
 }
 
@@ -258,7 +322,7 @@ mod tests {
         net::{TcpListener, TcpStream},
     };
 
-    use super::Health;
+    use super::{Health, State};
 
     #[test]
     fn is_ready_only_while_every_pipeline_runs() {
@@ -290,6 +354,23 @@ mod tests {
             body,
             r#"{"pipelines":{"first":"running","second":"stopped"}}"#
         );
+    }
+
+    #[test]
+    fn a_pipeline_retries_while_any_part_does_and_stops_with_the_last() {
+        let health = Health::default();
+        let mut first = health.reporter("p");
+        let mut second = first.part();
+
+        first.reading(true);
+        second.publishing(true);
+        first.reading(false);
+        assert_eq!(health.state("p"), Some(State::Retrying), "the second fails");
+        drop(second);
+        assert_eq!(health.state("p"), Some(State::Running));
+        first.committing(true);
+        drop(first);
+        assert_eq!(health.state("p"), Some(State::Stopped));
     }
 
     #[tokio::test]

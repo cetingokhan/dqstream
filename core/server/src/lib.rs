@@ -26,6 +26,7 @@ mod filter;
 pub mod health;
 pub mod pipeline;
 mod profile;
+mod publisher;
 pub mod state;
 mod variables;
 

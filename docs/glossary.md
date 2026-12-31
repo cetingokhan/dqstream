@@ -10,6 +10,7 @@ Words that DQStream uses in a particular sense, in its configuration, its result
 | Source | Reads records from a stream, such as a topic on a broker, or a file |
 | Connection | Settings declared once under `connections` and shared by the sources, sinks and notifiers that name it with `connection_ref`. The Kafka setting `connection` is something else: the list of brokers |
 | Sink, output | Where results go. The pipeline file lists them under `sinks`; the code and the provider documentation call the component an output |
+| Worker | One of the tasks that share the lanes of a pipeline, set with `workers`: it reads, checks and commits its own. Each lane belongs to one worker at a time |
 | Record | One message of the stream: its bytes, its lane, its position and, if the source has one, its time |
 | Stream | What a source reads, as results report it: the topic, or the file |
 | Lane | An ordered part of a stream that is read and checked on its own. In Kafka it is a **partition**; a file is a single lane |

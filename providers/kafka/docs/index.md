@@ -168,8 +168,9 @@ its default settings, and the pipeline goes on. It does not create a source topi
   one fetch brings in (1 MiB per partition, 16 MiB in all), so with many partitions and a group that
   is behind, plan for more. Keys, headers and what the library notes for each message come on top,
   so with very small records it holds more than these figures.
-- The source accepts to be shared by several workers of a pipeline, a setting that is not there
-  yet ([#203](https://github.com/cetingokhan/dqstream/issues/203)). Each is a consumer of the same
-  group and reads ahead 16 MiB divided by their number, but at least 4 MiB.
+- [Several workers](../../../docs/running.md#several-workers) of a pipeline can share the topic. Each is
+  a consumer of the same group and reads ahead 16 MiB divided by their number, but at least 4 MiB. A
+  worker that gets no partition, because the group has more consumers than the topic has partitions,
+  is logged as a warning.
 - The topic is one name. A name that starts with `^`, which the client library takes as a
   pattern, is refused.

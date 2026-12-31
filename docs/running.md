@@ -170,7 +170,7 @@ memory or hold itself to the figure. To enforce a limit, set one on the containe
 with room above the estimate.
 
 How many partitions a topic has is not known at start. The start is refused if the budget does not
-hold one partition for each pipeline. If it does, the log says how many partitions for each
+hold one partition for each [worker](#several-workers) of each pipeline. If it does, the log says how many partitions for each
 pipeline it holds (`partitions_that_fit`), and a pipeline that reads more of them warns once.
 
 The estimate adds up:
@@ -178,7 +178,7 @@ The estimate adds up:
 | Part | What is counted |
 |---|---|
 | The program | 16 MiB, once. An allowance, rounded up from the [measured](benchmarks.md) 14 to 18 MiB of one pipeline with 3 partitions at a steady load |
-| Kafka source | 16 MiB of read-ahead for each pipeline; for each partition 1 MiB of one fetch and 0.5 MiB of what the client keeps, an allowance from the measurement below |
+| Kafka source | 16 MiB of read-ahead for each pipeline, or 4 MiB for each worker if that is more; for each partition 1 MiB of one fetch and 0.5 MiB of what the client keeps, an allowance from the measurement below |
 | File source | Its read buffer of 256 KiB |
 | Kafka sink | 4 MiB of messages on their way |
 | `http` sink or notifier | 2 MiB for its connection and certificates, an allowance that was not measured |
@@ -189,7 +189,7 @@ The estimate adds up:
 | `schema_drift` | For each partition and check, the listed names with 32 bytes more for each, and 136 bytes for each of `max_names`; three times as much for each of its results, on top of the usual |
 | [Listed records](#records-that-break-a-rule) | `violations.max_records` of them, or `window_size` if less, for each partition and check |
 | [Alert counters](#alerts-after-several-failing-windows) | As many windows as they can remember, and the copy that is saved |
-| Results | Those of the windows that 10,000 records can complete, and one more window of each partition, at 4 KiB a result, 1 KiB more for each field if it is about a record, and its listed records; twice, for the copy a sink writes, and 9 times more for each optional sink and notifier, which may have that many batches waiting |
+| Results | For each worker, those of the windows that 10,000 records can complete, and one more window of each partition, at 4 KiB a result, 1 KiB more for each field if it is about a record, and its listed records; twice, for the copy a sink writes, and 9 times more for each optional sink and notifier, which may have that many batches waiting |
 
 Small windows cost the most in results: with `window_size: 1`, one batch gives 10,000 results for
 each check.
@@ -217,6 +217,40 @@ everything:
 - Baseline files, and what the memory allocator keeps or rounds up.
 - A provider's source, check or sink that does not say what it holds. DQStream names each in a
   warning.
+
+## Several workers
+
+A pipeline reads and checks in one task, so it is as fast as one processor core. `workers` divides
+the partitions of its topic among several:
+
+```yaml
+version: 1
+pipelines:
+  - name: orders-quality
+    workers: 3
+    source: { kind: kafka, connection: "localhost:9092", topic: orders, group_id: dqstream-orders }
+    sinks: [{ kind: file, path: results.ndjson }]
+    processing: { window_size: 1000 }
+    targets:
+      - field: amount
+        extract: { mode: json_root, rule: "$.payload.amount" }
+        checks: [{ kind: null_ratio, config: { max_null_ratio: 0.05 } }]
+```
+
+- The default is 1, and 0 is refused. The results are the same with any number, with the same `id`;
+  only their order between partitions differs.
+- Each worker is a consumer of the same group, so the broker gives it whole partitions. More workers
+  than partitions gain nothing: those left over do nothing, and DQStream warns. With 3 partitions,
+  2 workers are only as fast as the one that has two of them.
+- More workers than processor cores gain nothing either. What a number of them gains is
+  [measured](decisions.md).
+- The workers share the sinks and notifiers. What they have ready at the same time is published
+  together, so a required sink that fails holds up all of them.
+- They stop and [start again](#when-a-pipeline-stops) together, and [`/readyz`](#health) shows one
+  state for the pipeline: `retrying` while any of them is.
+- A `file` source has one lane and refuses more than one worker.
+- [`alert_after`](#alerts-after-several-failing-windows) is refused with more than one worker for now
+  ([#204](https://github.com/cetingokhan/dqstream/issues/204)).
 
 ## Checks of several fields
 
@@ -482,10 +516,10 @@ What a variable held is kept out of messages like this:
 
 ## When a pipeline stops
 
-An error that trying again cannot fix, such as a refused login, stops the pipeline it happens in. The
-others go on, and it is started again from its last committed position after 10 seconds. If it stops
-again, the wait doubles each time, up to 5 minutes. After it ran for 5 minutes, the wait begins at
-10 seconds again.
+An error that trying again cannot fix, such as a refused login, stops the pipeline it happens in,
+with all its workers. The other pipelines go on, and it is started again from its last committed
+position after 10 seconds. If it stops again, the wait doubles each time, up to 5 minutes. After it
+ran for 5 minutes, the wait begins at 10 seconds again.
 
 - Each start may write results again, with the same `id`. A `file` source without a `position_file`
   reads its file from the beginning each time.

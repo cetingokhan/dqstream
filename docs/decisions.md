@@ -25,6 +25,43 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Required sinks of several workers: one task that publishes for all vs a producer each, one shared or a lock
+
+- **Date and version:** 2027-01-01, `0.1.0-rc.3` at commit `514b481` (issue [#203](https://github.com/cetingokhan/dqstream/issues/203))
+- **Goal:** to choose how the workers of a pipeline reach its required sinks: the highest rate first,
+  then the least memory and processor time. The [earlier entry](#required-sinks-of-several-workers-one-behind-a-lock-vs-a-producer-each-vs-one-producer-without-a-lock)
+  had chosen (c) for Kafka and (a) for the rest, without having tried (d).
+- **Options:** (a) one sink behind a lock that is held for a publish; (b) a sink, and so a Kafka
+  producer, for each worker; (c) a sink for each worker on one Kafka producer or HTTP client; (d) one
+  task that owns the sinks, is handed the results over a bounded queue and publishes together what
+  waits. (b) and (c) need a new method of `Output`, and a file cannot do either.
+- **Metrics:** records per second, peak memory and processor time while working off a backlog, and
+  the latency at 300,000 records/s.
+- **Benchmark:** a throwaway prototype; 5.4 million records of 1 KiB, five fields with every check
+  that suits them. Engine on 6 cores and Kafka 3.9.0, its data in memory, on 6 others of an Intel
+  Xeon 8452Y; an HTTP server that answers after 5 ms. Three or five runs in alternation, medians.
+- **Result:** the rates are in the table; with one worker, publishing in a task of its own costs
+  nothing (442,000 against 443,000 records/s). With windows of 300 or 1,000 records (d) is the
+  fastest or within the noise of it, and with 100 it is 11 to 22% slower than (b), probably because
+  one task writes all the results. Memory is level except with windows of 100, where the lock peaks at
+  119 MiB against 84 to 90 with 3 workers, and (d) at 166 against 140 for (b) with 6; processor time
+  for each record is the same within 5%. The latency with three workers is the same for all, a median
+  of 6 ms and a 99th percentile of 9 to 10. With a round trip of 0.5 ms (`tc netem`) the runs vary
+  by up to a factor of two, and only the lock is clearly slower.
+- **Chosen:** (d): the fastest or level at the usual window sizes, for every sink and without a change
+  to the SDK. A sink for each worker stays possible where small windows make it worth it.
+
+| Thousand records/s | (a) lock | (b) each | (c) shared | (d) one task |
+|---|---|---|---|---|
+| Kafka, 3 workers, 3 partitions, windows of 1,000 | 535 | 1,276 | 1,158 | 1,333 |
+| Kafka, 6 workers, 12 partitions, windows of 1,000 | 540 | 1,808 | 1,771 | 1,783 |
+| Kafka, 6 workers, 12 partitions, windows of 300 | not measured | 1,582 | 1,585 | 1,628 |
+| Kafka, 3 workers, 3 partitions, windows of 100 | 482 | 904 | 810 | 725 |
+| Kafka, 6 workers, 12 partitions, windows of 100 | not measured | 1,228 | 1,157 | 1,098 |
+| File, 3 workers, windows of 1,000 | 574 | not possible | not possible | 1,235 |
+| HTTP, 3 workers, windows of 1,000 | 437 | not measured | 930 | 1,073 |
+| HTTP, 3 workers, windows of 100 | not measured | not measured | 418 | 335 |
+
 ### Read-ahead of several Kafka consumers: divided vs a fixed size, and a wait of 10 ms vs 1 ms
 
 - **Date and version:** 2026-12-31, `0.1.0-rc.3` at commit `ef1ada6` (issue [#202](https://github.com/cetingokhan/dqstream/issues/202))

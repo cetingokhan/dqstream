@@ -3,6 +3,7 @@
 
 //! What the engine refuses to start with, and what the refusal says.
 
+use dqstream_provider_kafka::KafkaProvider;
 use dqstream_provider_standard::StandardProvider;
 use dqstream_server::{Engine, config::PipelinesFile};
 use tokio_util::sync::CancellationToken;
@@ -179,5 +180,55 @@ fn says_what_is_wrong_with_a_record() {
     assert!(
         message.contains("unsupported check kind 'rule'"),
         "{message}"
+    );
+}
+
+#[test]
+fn says_what_does_not_go_with_several_workers() {
+    let several = "name: orders\n    workers: 2";
+    let message = refusal("name: orders", several);
+    assert!(
+        message.contains("Pipeline 'orders': source: several workers cannot share"),
+        "{message}"
+    );
+    let file: PipelinesFile =
+        oneyaml::from_str(&valid().replace("name: orders", several)).expect("YAML");
+    let checked = Engine::builder()
+        .provider(&StandardProvider)
+        .build()
+        .expect("an engine")
+        .check(&file)
+        .expect_err("a refusal");
+    assert_eq!(checked.to_string(), message, "check says the same as run");
+
+    let none = valid().replace("name: orders", "name: orders\n    workers: 0");
+    let error = oneyaml::from_str::<PipelinesFile>(&none).expect_err("a refusal");
+    assert!(error.to_string().contains("nonzero"), "{error}");
+}
+
+#[tokio::test]
+async fn several_workers_do_not_count_failing_windows_in_a_row_yet() {
+    let yaml = valid()
+        .replace("name: orders", "name: orders\n    workers: 2")
+        .replace(
+            "source: { kind: file, path: '",
+            "source: { kind: kafka, connection: '127.0.0.1:1', group_id: g, topic: t } #",
+        )
+        .replace("kind: null_ratio,", "kind: null_ratio, alert_after: 2,")
+        .replace(
+            "    processing:",
+            "    state_file: state.json\n    processing:",
+        );
+    let file: PipelinesFile = oneyaml::from_str(&yaml).expect("YAML");
+    let engine = Engine::builder()
+        .provider(&StandardProvider)
+        .provider(&KafkaProvider)
+        .build()
+        .expect("an engine");
+    let error = engine.check(&file).expect_err("a refusal").to_string();
+    assert!(
+        error
+            .contains("field 'amount', check 'null_ratio': alert_after does not work with several"),
+        "{error}"
     );
 }

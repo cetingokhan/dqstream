@@ -30,13 +30,13 @@ const MOST_LANES: usize = 100_000;
 pub(crate) struct Pipeline<'a> {
     /// Its name.
     pub name: &'a str,
-    /// Where its records come from.
-    pub source: &'a dyn Source,
+    /// Where its records come from: a source for each worker. At least one.
+    pub sources: Vec<&'a dyn Source>,
     /// The sinks it waits for.
     pub outputs: &'a [(String, Box<dyn Output>)],
     /// The sinks and notifiers it does not wait for, each with a queue.
     pub extras: &'a [Extra],
-    /// What its processor can hold.
+    /// What the processor of a worker can hold.
     pub footprint: Footprint,
 }
 
@@ -75,12 +75,20 @@ fn held(receiver: &Receiver) -> Option<usize> {
 }
 
 impl Pipeline<'_> {
-    /// What the pipeline can need while it reads `lanes` partitions.
+    /// What the pipeline can need while it reads `lanes` partitions, divided among its workers.
     ///
     /// # Arguments
     ///
-    /// * `lanes` - how many partitions it reads.
+    /// * `lanes` - how many partitions it reads. With fewer than workers, each has one all the same.
     fn needs(&self, lanes: usize) -> Needs {
+        let workers = self.sources.len();
+        let lanes = lanes.max(workers);
+        let (mut source, mut results) = (0_u64, 0_u64);
+        for (at, reads) in self.sources.iter().enumerate() {
+            let own = lanes / workers + usize::from(at < lanes % workers);
+            source = source.saturating_add(reads.memory_bound(own).unwrap_or_default() as u64);
+            results = results.saturating_add(self.footprint.results(own));
+        }
         let optional = self.extras.iter().filter_map(|extra| held(&extra.receiver));
         let sinks = self
             .outputs
@@ -92,10 +100,10 @@ impl Pipeline<'_> {
         // holds and the one being delivered. Queues share batches, but may lag apart.
         let batches = 2 + (QUEUE as u64 + 1) * self.extras.len() as u64;
         Needs {
-            source: self.source.memory_bound(lanes).unwrap_or_default() as u64,
+            source,
             sinks: sinks as u64,
             windows: self.footprint.open_windows(lanes),
-            results: self.footprint.results(lanes).saturating_mul(batches),
+            results: results.saturating_mul(batches),
         }
     }
 
@@ -107,7 +115,11 @@ impl Pipeline<'_> {
             .iter()
             .map(|kind| format!("check {kind}"))
             .collect();
-        if self.source.memory_bound(1).is_none() {
+        if self
+            .sources
+            .iter()
+            .any(|source| source.memory_bound(1).is_none())
+        {
             unknown.push("source".into());
         }
         for (place, output) in self.outputs {
@@ -124,7 +136,7 @@ impl Pipeline<'_> {
     }
 }
 
-/// What all pipelines can need, each reading `lanes` partitions.
+/// What all pipelines can need, each reading `lanes` partitions and at least one for each worker.
 ///
 /// # Arguments
 ///
@@ -149,7 +161,7 @@ fn mib(bytes: u64) -> u64 {
 /// within it, at least 1.
 ///
 /// The number of partitions is not known before reading, so the start is refused only if the
-/// budget does not hold one partition for every pipeline.
+/// budget does not hold one partition for every worker.
 ///
 /// # Arguments
 ///
@@ -179,7 +191,7 @@ pub(crate) fn check(budget_mib: NonZeroU64, pipelines: &[Pipeline<'_>]) -> Resul
             );
         }
         return Err(Error::Config(format!(
-            "memory_budget_mib is {budget_mib}, but with one partition for each pipeline the \
+            "memory_budget_mib is {budget_mib}, but with one partition for each worker the \
              settings can need {} MiB by estimate: {parts}. Raise the budget or lower what needs \
              the most; see docs/running.md, \"Memory budget\"",
             mib(least)
@@ -317,7 +329,7 @@ mod tests {
         let processor = heavy();
         let pipelines = [Pipeline {
             name: "budget",
-            source: &Silent,
+            sources: vec![&Silent],
             outputs: &outputs,
             extras: &[],
             footprint: processor.footprint(10_000).expect("the check builds"),
@@ -332,7 +344,7 @@ mod tests {
         let processor = heavy();
         let pipelines = [Pipeline {
             name: "budget",
-            source: &Silent,
+            sources: vec![&Silent],
             outputs: &[],
             extras: &[],
             footprint: processor.footprint(10_000).expect("the check builds"),
@@ -351,5 +363,50 @@ mod tests {
             matches!(&refused, Err(e) if e.contains("pipeline 'budget'")),
             "{refused:?}"
         );
+    }
+    #[test]
+    fn counts_what_each_worker_reads_ahead_and_a_batch_of_each() {
+        /// Reads ahead 8 MiB, and 1 MiB more for each partition.
+        struct Ahead;
+
+        impl Source for Ahead {
+            fn stream(&self) -> &'static str {
+                "orders"
+            }
+
+            fn memory_bound(&self, lanes: usize) -> Option<usize> {
+                Some((8 + lanes) * 1024 * 1024)
+            }
+
+            fn poll<'a>(
+                &'a mut self,
+                _: usize,
+                _: &'a mut dyn RecordHandler,
+            ) -> BoxFuture<'a, Result<usize, Error>> {
+                Box::pin(async { Ok(0) })
+            }
+
+            fn commit<'a>(&'a mut self, _: &'a [(u32, u128)]) -> BoxFuture<'a, Result<(), Error>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        let processor = heavy();
+        let needs = |workers: usize, lanes| {
+            let pipeline = Pipeline {
+                name: "budget",
+                sources: (0..workers).map(|_| &Ahead as &dyn Source).collect(),
+                outputs: &[],
+                extras: &[],
+                footprint: processor.footprint(10_000).expect("the check builds"),
+            };
+            pipeline.needs(lanes)
+        };
+
+        assert_eq!(needs(1, 7).source, (8 + 7) * MIB);
+        assert_eq!(needs(3, 7).source, (3 * 8 + 7) * MIB, "7 partitions once");
+        assert_eq!(needs(3, 7).windows, needs(1, 7).windows);
+        assert!(needs(3, 7).results > needs(1, 7).results);
+        assert_eq!(needs(3, 1).total(), needs(3, 3).total(), "one for each");
     }
 }

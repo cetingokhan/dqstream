@@ -4,7 +4,7 @@
 use std::{
     collections::BTreeMap,
     net::SocketAddr,
-    num::{NonZeroU32, NonZeroU64},
+    num::{NonZeroU32, NonZeroU64, NonZeroUsize},
     path::PathBuf,
 };
 
@@ -63,6 +63,10 @@ pub struct PipelinesFile {
 pub struct PipelineConfig {
     /// Unique human-readable name for this pipeline.
     pub name: String,
+    /// How many tasks read the source at the same time and check what they read. The source has to
+    /// allow it, and more of them than it has partitions do nothing.
+    #[serde(default = "one_worker")]
+    pub workers: NonZeroUsize,
     /// Where records come from.
     pub source: SourceConfig,
     /// Where results go. At least one must be required, which is the default.
@@ -78,6 +82,11 @@ pub struct PipelineConfig {
     /// `alert_after`. Each pipeline needs a file of its own.
     #[serde(default)]
     pub state_file: Option<PathBuf>,
+}
+
+/// The number of workers of a pipeline that does not say it.
+fn one_worker() -> NonZeroUsize {
+    NonZeroUsize::MIN
 }
 
 /// Which source to read, and its settings.
