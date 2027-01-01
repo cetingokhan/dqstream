@@ -25,6 +25,35 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### One Kafka consumer with a network delay: the broker's send buffer vs larger fetches
+
+- **Date and version:** 2027-01-02, `0.1.0-rc.3` at commit `1533c52` of
+  [#227](https://github.com/cetingokhan/dqstream/pull/227), where a single consumer has the settings it
+  has without that change
+- **Goal:** to find out why one consumer does not keep up with 300,000 records/s once the round trip
+  is 0.5 ms, and what to change.
+- **Options:** (a) as it is: 1 MiB for each partition in a fetch, and a broker with its default
+  `socket.send.buffer.bytes` of 100 KiB; (b) the same consumer and a broker with `-1`, which leaves
+  the size to the operating system; (c) `max.partition.fetch.bytes` of 2, 3, 4 or 8 MiB and the
+  default broker; (d) `fetch.queue.backoff.ms` of 1 ms; (e) 64 MiB of read-ahead.
+- **Metrics:** whether the rate is kept, latency, peak memory and cores; from the statistics of
+  `librdkafka`, the bytes received and the share of them that is thrown away.
+- **Benchmark:** `scenario load --checks compared --window 1 --load 300000 --keep-gib 5` (60 s) and
+  `scenario catch-up --checks compared`, and for the choice of settings the same load for 20 s with a
+  throwaway build that takes them from the environment. 3 partitions, 1 KiB records, engine on 4
+  cores, Kafka 3.9.0 with its data in memory on 5 others; Apple M2 Pro, Docker with 12 CPUs.
+  `tc netem delay 500us` on the traffic from the engine to the broker only.
+- **Result:** the broker has at most 258 KB under way, which holds the connection to 310 to 330 MB/s,
+  and in (a) 43% of that is the cut-off end of a fetch, so 181,000 records/s are left. (b) keeps up with
+  300,000 (p50 8 ms, 23 MiB, 0.43 cores) and 500,000 (10 ms, 26 MiB, 0.74 cores), throws away 1%, and
+  works off a backlog at about 660,000 instead of 270,000 records/s. With (c), 2 and 3 MiB fall behind;
+  4 MiB throws away 6% and keeps up, but at a p50 of 740 ms and 54 MiB, because the connection stays
+  full. Without a delay 4 MiB reads 12 partitions with windows of 100,000 records at 670,000 instead of
+  789,000 records/s, and takes 70 instead of 47 MiB with 3 partitions. (d) and (e) change nothing.
+- **Chosen:** (b), as advice in the [Kafka provider](../providers/kafka/docs/index.md#brokers-on-another-machine);
+  the consumer stays as it is, because larger fetches only ease the symptom and cost speed and memory
+  where there is no delay.
+
 ### Several workers on four cores: 1 to 6 workers, Tokio threads and allocators at a steady rate
 
 - **Date and version:** 2027-01-02, `0.1.0-rc.3` at commit `7cf7259` of the branch of issue
