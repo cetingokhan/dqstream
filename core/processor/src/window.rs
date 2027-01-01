@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     AlertCounter, Extractor, Footprint, ViolationSettings,
-    alerts::Alerts,
+    alerts::Counting,
     violations::{Judge, Judged},
 };
 
@@ -253,7 +253,7 @@ pub struct Processor {
     /// The open window of each lane seen so far.
     lanes: BTreeMap<u32, Lane>,
     /// Failing windows in a row, of the checks that alert only after several.
-    alerts: Alerts,
+    alerts: Counting,
     /// Completed windows that were not taken yet.
     closed: Vec<ClosedWindow>,
     /// The first error while handling a record; nothing is counted after it.
@@ -401,7 +401,7 @@ impl Processor {
             extractor,
             objects,
             lanes: BTreeMap::new(),
-            alerts: Alerts::default(),
+            alerts: Counting::default(),
             closed: Vec::new(),
             failure: None,
             revoked: Vec::new(),
@@ -459,8 +459,18 @@ impl Processor {
         self.alerts.committed(lane, position);
     }
 
+    /// Counts failing windows in a row together with another processor of the same pipeline, so
+    /// that a lane that goes from one to the other keeps its count. Call it before the first record.
+    ///
+    /// # Arguments
+    ///
+    /// * `other` - has the same fields, records and checks.
+    pub fn count_with(&mut self, other: &Self) {
+        self.alerts = other.alerts.join();
+    }
+
     /// The failing windows in a row of every check that alerts only after several, to be kept
-    /// across restarts.
+    /// across restarts. Processors that [count together](Self::count_with) all return the same.
     #[must_use]
     pub fn alert_counters(&self) -> Vec<AlertCounter> {
         self.alerts.save(&self.targets, &self.records)
@@ -506,7 +516,7 @@ impl Processor {
                     number,
                     lane,
                     CloseReason::Idle,
-                    &mut self.alerts,
+                    &self.alerts,
                 );
                 self.closed.push(closed);
             }
@@ -535,7 +545,9 @@ impl Processor {
         let lane = match self.lanes.entry(record.lane) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(Lane::new(&self.targets, &self.records)?)
+                let lane = entry.insert(Lane::new(&self.targets, &self.records)?);
+                self.alerts.begin(record.lane);
+                lane
             }
         };
 
@@ -562,7 +574,7 @@ impl Processor {
                 record.lane,
                 lane,
                 CloseReason::Duration,
-                &mut self.alerts,
+                &self.alerts,
             );
             self.closed.push(closed);
         }
@@ -622,7 +634,7 @@ impl Processor {
                 record.lane,
                 lane,
                 CloseReason::Count,
-                &mut self.alerts,
+                &self.alerts,
             );
             self.closed.push(closed);
         }
@@ -825,7 +837,7 @@ fn close(
     lane_number: u32,
     lane: &mut Lane,
     close_reason: CloseReason,
-    alerts: &mut Alerts,
+    alerts: &Counting,
 ) -> ClosedWindow {
     let (targets, records) = specs;
     let time = |ms: i64| {
@@ -897,7 +909,7 @@ struct Results<'a> {
     /// How many of them could be read.
     records: Records,
     /// Counts the window for the checks that alert only after several failing ones.
-    alerts: &'a mut Alerts,
+    alerts: &'a Counting,
     /// The results so far.
     list: Vec<CheckResult>,
 }
@@ -1396,6 +1408,63 @@ mod tests {
                 (alert.consecutive_failures, alert.firing)
             })
             .collect()
+    }
+
+    /// Two processors that count together.
+    fn counting_together() -> (Processor, Processor) {
+        let one = alerting(&[("x", Some(3))], counted(2));
+        let mut other = alerting(&[("x", Some(3))], counted(2));
+        other.count_with(&one);
+        (one, other)
+    }
+
+    #[test]
+    fn a_row_goes_on_when_a_lane_goes_to_a_processor_that_counts_along() {
+        for told in [true, false] {
+            let (mut one, mut other) = counting_together();
+            feed_windows(&mut one, 0, 0, &[BAD, BAD]);
+            assert_eq!(alerts(&mut one), [(1, false), (2, false)]);
+            one.committed(0, 1);
+
+            // Only the first window was committed, so the second one is read again. Whether the
+            // former reader knows by now that it lost the lane makes no difference.
+            if told {
+                one.revoked(&[0]);
+            }
+            feed_windows(&mut other, 0, 2, &[BAD, BAD]);
+            assert_eq!(alerts(&mut other), [(2, false), (3, true)], "told: {told}");
+        }
+    }
+
+    #[test]
+    fn a_processor_that_lost_a_lane_without_knowing_does_not_disturb_its_count() {
+        let (mut one, mut other) = counting_together();
+        feed_windows(&mut one, 0, 0, &[BAD]);
+        one.committed(0, 1);
+        feed_windows(&mut other, 0, 2, &[BAD, GOOD, BAD]);
+        assert_eq!(alerts(&mut other), [(2, false), (0, false), (1, false)]);
+        other.committed(0, 7);
+
+        // What it still completes counts as it does for the new reader, and changes nothing.
+        feed_windows(&mut one, 0, 2, &[BAD, GOOD, BAD, BAD]);
+        assert_eq!(
+            alerts(&mut one),
+            [(1, false), (2, false), (0, false), (1, false), (2, false)]
+        );
+        one.committed(0, 3);
+        one.revoked(&[0]);
+
+        feed_windows(&mut other, 0, 8, &[BAD, BAD]);
+        assert_eq!(alerts(&mut other), [(2, false), (3, true)]);
+        assert_eq!(one.alert_counters(), other.alert_counters());
+    }
+
+    #[test]
+    fn a_row_starts_again_if_windows_were_missed_while_a_lane_moved() {
+        let (mut one, mut other) = counting_together();
+        feed_windows(&mut one, 0, 0, &[BAD, BAD]);
+        feed_windows(&mut other, 0, 6, &[BAD]);
+        assert_eq!(alerts(&mut other), [(1, false)]);
     }
 
     #[test]

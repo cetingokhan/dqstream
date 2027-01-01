@@ -20,7 +20,10 @@
 //! [`MAX_TOTAL_WINDOWS`], which they share equally. The oldest are forgotten first, and a count
 //! that would have continued from one of them starts from zero.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
 
 use dqstream_sdk::Status;
 use serde::{Deserialize, Serialize};
@@ -77,16 +80,182 @@ struct History {
     interrupted: bool,
 }
 
+/// One of the processors of a pipeline, and its way to the counters they share.
+///
+/// The counters stay where they are when a lane goes from one processor to another, so nothing has
+/// to be handed over. What the new one reads again was counted already, and is counted again like
+/// after any rebalance. The former one may not know yet that it lost the lane, and then must not
+/// disturb the count: a lane belongs to the processor that began to read it last.
+#[derive(Default)]
+pub(crate) struct Counting {
+    /// Shared by all processors of the pipeline.
+    alerts: Arc<Mutex<Alerts>>,
+    /// Which of them this one is.
+    reader: usize,
+}
+
+impl Counting {
+    /// For one more processor that counts together with this one.
+    pub(crate) fn join(&self) -> Self {
+        let mut alerts = self.lock();
+        alerts.joined += 1;
+        Self {
+            alerts: Arc::clone(&self.alerts),
+            reader: alerts.joined,
+        }
+    }
+
+    /// The counters. A panic while they were locked leaves nothing half done that matters: the
+    /// pipeline stops, and what was saved last counts.
+    fn lock(&self) -> MutexGuard<'_, Alerts> {
+        self.alerts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Notes that this processor begins to read a lane, which takes it from any other.
+    ///
+    /// # Arguments
+    ///
+    /// * `lane` - the lane.
+    pub(crate) fn begin(&self, lane: u32) {
+        self.lock().begin(self.reader, lane);
+    }
+
+    /// See [`Alerts::count`]. A lane that another processor reads now is not changed: a window
+    /// that is still completed here only learns what it would count as.
+    ///
+    /// # Arguments
+    ///
+    /// * `lane` - the lane of the window.
+    /// * `check` - index of the check over all fields.
+    /// * `first` - first position of the window.
+    /// * `last` - last position of the window.
+    /// * `status` - what the check decided.
+    pub(crate) fn count(
+        &self,
+        lane: u32,
+        check: usize,
+        first: u128,
+        last: u128,
+        status: Status,
+    ) -> u32 {
+        let mut alerts = self.lock();
+        if alerts.reads(self.reader, lane) {
+            alerts.count(lane, check, first, last, status)
+        } else {
+            alerts.would_count(lane, check, first, status)
+        }
+    }
+
+    /// See [`Alerts::committed`].
+    ///
+    /// # Arguments
+    ///
+    /// * `lane` - the lane.
+    /// * `position` - the last committed record, inclusive.
+    pub(crate) fn committed(&self, lane: u32, position: u128) {
+        let mut alerts = self.lock();
+        if alerts.reads(self.reader, lane) {
+            alerts.committed(lane, position);
+        }
+    }
+
+    /// See [`Alerts::revoked`]. Lanes that another processor reads by now are left alone.
+    ///
+    /// # Arguments
+    ///
+    /// * `lanes` - the lanes that were taken away from this processor.
+    pub(crate) fn revoked(&self, lanes: &[u32]) {
+        let mut alerts = self.lock();
+        for &lane in lanes {
+            if alerts.reads(self.reader, lane) {
+                alerts.readers.remove(&lane);
+                alerts.revoked(lane);
+            }
+        }
+    }
+
+    /// See [`Alerts::save`]. It has the counts of all processors.
+    ///
+    /// # Arguments
+    ///
+    /// * `targets` - the fields, in the order the checks are indexed in.
+    /// * `records` - the records, whose checks are indexed after those of the fields.
+    pub(crate) fn save(&self, targets: &[TargetSpec], records: &[RecordSpec]) -> Vec<AlertCounter> {
+        self.lock().save(targets, records)
+    }
+
+    /// See [`Alerts::restore`].
+    ///
+    /// # Arguments
+    ///
+    /// * `targets` - the fields, in the order the checks are indexed in.
+    /// * `records` - the records, whose checks are indexed after those of the fields.
+    /// * `saved` - what [`Counting::save`] returned.
+    pub(crate) fn restore(
+        &self,
+        targets: &[TargetSpec],
+        records: &[RecordSpec],
+        saved: Vec<AlertCounter>,
+    ) {
+        self.lock().restore(targets, records, saved);
+    }
+}
+
 /// The counters of one pipeline.
 #[derive(Default)]
-pub(crate) struct Alerts {
+struct Alerts {
     /// By lane and by the index of the check over all fields.
     counters: BTreeMap<(u32, usize), History>,
     /// The position committed last in each lane. Windows up to it are not read again.
     committed: BTreeMap<u32, u128>,
+    /// Which processor reads each lane.
+    readers: BTreeMap<u32, usize>,
+    /// How many processors joined the first one.
+    joined: usize,
 }
 
 impl Alerts {
+    /// Whether a lane belongs to a processor.
+    ///
+    /// # Arguments
+    ///
+    /// * `reader` - the processor.
+    /// * `lane` - the lane.
+    fn reads(&self, reader: usize, lane: u32) -> bool {
+        self.readers.get(&lane) == Some(&reader)
+    }
+
+    /// Gives a lane to the processor that begins to read it. If another one had it, reading may
+    /// resume anywhere, as after [`Alerts::revoked`].
+    ///
+    /// # Arguments
+    ///
+    /// * `reader` - the processor.
+    /// * `lane` - the lane.
+    fn begin(&mut self, reader: usize, lane: u32) {
+        if self.readers.insert(lane, reader).is_some() {
+            self.revoked(lane);
+        }
+    }
+
+    /// What [`Alerts::count`] would return for a window of a lane that is read elsewhere, without
+    /// counting it. Only a window right behind a counted one continues its row.
+    ///
+    /// # Arguments
+    ///
+    /// * `lane` - the lane of the window.
+    /// * `check` - index of the check over all fields.
+    /// * `first` - first position of the window.
+    /// * `status` - what the check decided.
+    fn would_count(&self, lane: u32, check: usize, first: u128, status: Status) -> u32 {
+        let before = self.counters.get(&(lane, check)).and_then(|history| {
+            let behind = history.windows.partition_point(|&(end, _)| end < first);
+            let &(end, failures) = history.windows.get(behind.checked_sub(1)?)?;
+            (end.checked_add(1) == Some(first)).then_some(failures)
+        });
+        row(before.unwrap_or(0), status)
+    }
+
     /// Counts a window and returns the failing windows in a row, this one included.
     ///
     /// A window that passed ends the row. One that the check could not decide neither ends it
@@ -99,14 +268,7 @@ impl Alerts {
     /// * `first` - first position of the window.
     /// * `last` - last position of the window.
     /// * `status` - what the check decided.
-    pub(crate) fn count(
-        &mut self,
-        lane: u32,
-        check: usize,
-        first: u128,
-        last: u128,
-        status: Status,
-    ) -> u32 {
+    fn count(&mut self, lane: u32, check: usize, first: u128, last: u128, status: Status) -> u32 {
         let known = self.counters.len();
         let limit = share(known);
         let history = self.counters.entry((lane, check)).or_default();
@@ -127,11 +289,7 @@ impl Alerts {
             windows.clear();
         }
         let before = windows.back().map_or(0, |&(_, failures)| failures);
-        let failures = match status {
-            Status::Failed => before.saturating_add(1),
-            Status::Passed => 0,
-            Status::Error => before,
-        };
+        let failures = row(before, status);
         while windows.len() >= limit {
             windows.pop_front();
         }
@@ -167,22 +325,20 @@ impl Alerts {
     ///
     /// * `lane` - the lane.
     /// * `position` - the last committed record, inclusive.
-    pub(crate) fn committed(&mut self, lane: u32, position: u128) {
+    fn committed(&mut self, lane: u32, position: u128) {
         self.committed.insert(lane, position);
     }
 
-    /// Forgets what was committed in lanes that were taken away. The counts stay, for when the
-    /// lanes come back, to be continued if nothing was read in between.
+    /// Forgets what was committed in a lane that was taken away. The counts stay, for when the
+    /// lane comes back, to be continued if nothing was read in between.
     ///
     /// # Arguments
     ///
-    /// * `lanes` - the lanes that were taken away.
-    pub(crate) fn revoked(&mut self, lanes: &[u32]) {
-        for &lane in lanes {
-            self.committed.remove(&lane);
-            for (_, history) in self.counters.range_mut((lane, 0)..=(lane, usize::MAX)) {
-                history.interrupted = true;
-            }
+    /// * `lane` - the lane that was taken away.
+    fn revoked(&mut self, lane: u32) {
+        self.committed.remove(&lane);
+        for (_, history) in self.counters.range_mut((lane, 0)..=(lane, usize::MAX)) {
+            history.interrupted = true;
         }
     }
 
@@ -192,7 +348,7 @@ impl Alerts {
     ///
     /// * `targets` - the fields, in the order the checks are indexed in.
     /// * `records` - the records, whose checks are indexed after those of the fields.
-    pub(crate) fn save(&self, targets: &[TargetSpec], records: &[RecordSpec]) -> Vec<AlertCounter> {
+    fn save(&self, targets: &[TargetSpec], records: &[RecordSpec]) -> Vec<AlertCounter> {
         let names: Vec<_> = names(targets, records).collect();
         self.counters
             .iter()
@@ -217,7 +373,7 @@ impl Alerts {
     /// * `targets` - the fields, in the order the checks are indexed in.
     /// * `records` - the records, whose checks are indexed after those of the fields.
     /// * `saved` - what [`Alerts::save`] returned.
-    pub(crate) fn restore(
+    fn restore(
         &mut self,
         targets: &[TargetSpec],
         records: &[RecordSpec],
@@ -236,6 +392,20 @@ impl Alerts {
             }
         }
         self.share_out();
+    }
+}
+
+/// Failing windows in a row after one more.
+///
+/// # Arguments
+///
+/// * `before` - those before it.
+/// * `status` - what the check decided about it.
+fn row(before: u32, status: Status) -> u32 {
+    match status {
+        Status::Failed => before.saturating_add(1),
+        Status::Passed => 0,
+        Status::Error => before,
     }
 }
 
@@ -336,7 +506,7 @@ mod tests {
         alerts.count(0, 0, 10, 19, Failed);
         // A commit that did nothing, because the lane was gone already.
         alerts.committed(0, 19);
-        alerts.revoked(&[0]);
+        alerts.revoked(0);
 
         // The records are read again from the position that really was committed.
         assert_eq!(alerts.count(0, 0, 10, 19, Failed), 2);

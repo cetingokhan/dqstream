@@ -8,6 +8,10 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write as _},
     path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use dqstream_processor::AlertCounter;
@@ -79,6 +83,60 @@ pub trait StateStore: Send {
     fn save<'a>(&'a mut self, snapshot: &'a Snapshot) -> BoxFuture<'a, Result<(), Error>>;
 }
 
+/// The state of a pipeline as its workers share it: one of them saves it at a time, for all.
+pub(crate) struct State {
+    /// How often a worker asked for a save.
+    asked: AtomicU64,
+    /// Where the state goes, and how many of those who asked have their counts in there.
+    store: tokio::sync::Mutex<(Box<dyn StateStore>, u64)>,
+}
+
+/// The right to save the state, which nobody else has meanwhile.
+pub(crate) struct Turn<'a> {
+    /// As in [`State`].
+    store: tokio::sync::MutexGuard<'a, (Box<dyn StateStore>, u64)>,
+    /// Who asked before this, and so is served by this save.
+    serves: u64,
+}
+
+impl State {
+    /// A state that was loaded already.
+    ///
+    /// # Arguments
+    ///
+    /// * `store` - where it goes.
+    pub(crate) fn new(store: Box<dyn StateStore>) -> Self {
+        Self {
+            asked: AtomicU64::new(0),
+            store: tokio::sync::Mutex::new((store, 0)),
+        }
+    }
+
+    /// Waits until nobody else saves. Returns `None` if what the caller had counted before the
+    /// call was saved meanwhile. Else the caller takes its snapshot after this, so that it has the
+    /// counts of everyone who waits by then.
+    pub(crate) async fn turn(&self) -> Option<Turn<'_>> {
+        let own = self.asked.fetch_add(1, Ordering::AcqRel) + 1;
+        let store = self.store.lock().await;
+        (store.1 < own).then(|| Turn {
+            store,
+            serves: self.asked.load(Ordering::Acquire),
+        })
+    }
+}
+
+impl Turn<'_> {
+    /// Where to save the state.
+    pub(crate) fn store(&mut self) -> &mut dyn StateStore {
+        self.store.0.as_mut()
+    }
+
+    /// Notes that the state was saved.
+    pub(crate) fn done(mut self) {
+        self.store.1 = self.serves;
+    }
+}
+
 /// What the file holds: the snapshot and the version of the format.
 #[derive(Serialize, Deserialize)]
 struct Stored<S> {
@@ -102,6 +160,9 @@ struct Version {
 pub struct FileStateStore {
     /// The state file.
     path: PathBuf,
+    /// Held while the file is replaced. A save that is given up on goes on in its thread, and the
+    /// next one writes to the same temporary file.
+    writing: Arc<Mutex<()>>,
 }
 
 impl FileStateStore {
@@ -124,7 +185,10 @@ impl FileStateStore {
         if !folder(&path).is_dir() {
             return Err(refuse("its folder does not exist"));
         }
-        Ok(Self { path })
+        Ok(Self {
+            path,
+            writing: Arc::default(),
+        })
     }
 
     /// Reads and decodes the file.
@@ -194,7 +258,12 @@ impl StateStore for FileStateStore {
             .map_err(|e| Error::Permanent(format!("cannot encode the state: {e}")))?;
             let path = self.path.clone();
             // Waits for the disk, so not on a thread that other pipelines run on.
-            tokio::task::spawn_blocking(move || replace(&path, &bytes))
+            let writing = Arc::clone(&self.writing);
+            let replacing = move || {
+                let _alone = writing.lock().unwrap_or_else(PoisonError::into_inner);
+                replace(&path, &bytes)
+            };
+            tokio::task::spawn_blocking(replacing)
                 .await
                 .map_err(|e| Error::Permanent(format!("the save task failed: {e}")))?
                 .map_err(|e| {
@@ -269,7 +338,7 @@ mod tests {
     use dqstream_processor::AlertCounter;
     use dqstream_sdk::Error;
 
-    use super::{FileStateStore, Snapshot, StateStore};
+    use super::{FileStateStore, Snapshot, State, StateStore};
 
     /// An empty folder of its own, removed when dropped.
     struct Folder(PathBuf);
@@ -292,6 +361,23 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[tokio::test]
+    async fn one_save_serves_all_who_waited_for_it() {
+        let folder = Folder::new("turns");
+        let state = State::new(Box::new(folder.store()));
+        let first = state.turn().await.expect("nobody else saves");
+        // Both wait for the first one, whose snapshot may not have their counts.
+        tokio::join!(
+            async { state.turn().await.expect("not served yet").done() },
+            async { assert!(state.turn().await.is_none(), "served by the second") },
+            async { first.done() },
+        );
+
+        // One that could not save serves nobody.
+        drop(state.turn().await.expect("a turn"));
+        assert!(state.turn().await.is_some());
     }
 
     fn snapshot(failures: u32) -> Snapshot {

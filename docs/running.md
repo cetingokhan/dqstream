@@ -249,8 +249,8 @@ pipelines:
 - They stop and [start again](#when-a-pipeline-stops) together, and [`/readyz`](#health) shows one
   state for the pipeline: `retrying` while any of them is.
 - A `file` source has one lane and refuses more than one worker.
-- [`alert_after`](#alerts-after-several-failing-windows) is refused with more than one worker for now
-  ([#204](https://github.com/cetingokhan/dqstream/issues/204)).
+- [`alert_after`](#alerts-after-several-failing-windows) counts for the pipeline: a partition that goes
+  from one worker to another keeps its count, and so does a restart with another number of workers.
 
 ## Checks of several fields
 

@@ -805,10 +805,6 @@ fn state_store(config: &PipelineConfig) -> Result<Option<FileStateStore>, Error>
     });
     match (counting, &config.state_file) {
         (None, _) => Ok(None),
-        // A lane that moves to another worker would lose its count (#204).
-        (Some((place, check)), _) if config.workers.get() > 1 => Err(Error::Config(format!(
-            "{place}, check '{check}': alert_after does not work with several workers yet"
-        ))),
         (Some(_), Some(path)) => FileStateStore::new(path).map(Some),
         (Some((place, check)), None) => Err(Error::Config(format!(
             "{place}, check '{check}': alert_after needs the pipeline to set state_file"

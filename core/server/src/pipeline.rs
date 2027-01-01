@@ -25,7 +25,7 @@ use crate::{
     extras::{Extra, Extras},
     health::{Health, Reporter},
     publisher::{Batch, Publisher, Revoked},
-    state::{Snapshot, StateStore},
+    state::{Snapshot, State, StateStore},
 };
 
 /// Most records taken from the source before results are published.
@@ -67,7 +67,7 @@ pub struct PipelineRunner {
     cancel_token: CancellationToken,
     /// Says what the pipeline is doing; each part of it gets one of its own.
     reporter: Reporter,
-    /// Keeps what has to survive a restart, if anything has to. Only with one worker.
+    /// Keeps what has to survive a restart, if anything has to.
     state: Option<Box<dyn StateStore>>,
     /// Most lanes the estimate of the memory budget holds for.
     lanes_in_budget: Option<usize>,
@@ -121,12 +121,12 @@ struct Worker {
     reporter: Reporter,
     /// Takes the results.
     publisher: mpsc::Sender<Batch>,
-    /// Keeps what has to survive a restart, if anything has to.
-    state: Option<Box<dyn StateStore>>,
+    /// Keeps what has to survive a restart, if anything has to. Shared by the workers.
+    state: Option<Arc<State>>,
     /// Positions whose results are published and that wait to be committed, by lane.
     pending: BTreeMap<u32, u128>,
     /// When positions were last committed, or a commit was last tried; `None` until then.
-    committed_at: Option<Instant>,
+    committed_at: Option<tokio::time::Instant>,
     /// Commits that failed since the last one that worked.
     failed_commits: u32,
     /// Shared by the workers.
@@ -192,7 +192,10 @@ impl PipelineRunner {
     ///
     /// * `source` - built like that of the first worker, and all of them told to share.
     /// * `processor` - the same windows and checks.
-    pub(crate) fn with_worker(mut self, source: Box<dyn Source>, processor: Processor) -> Self {
+    pub(crate) fn with_worker(mut self, source: Box<dyn Source>, mut processor: Processor) -> Self {
+        if let Some((_, first)) = self.workers.first() {
+            processor.count_with(first);
+        }
         self.workers.push((source, processor));
         self
     }
@@ -251,6 +254,11 @@ impl PipelineRunner {
     /// whose results were published.
     pub async fn run(&mut self) -> Result<(), Error> {
         info!(pipeline = %self.name, workers = self.workers.len(), "Pipeline started");
+        if let Err(e) = self.restore().await {
+            error!(pipeline = %self.name, error = %e, "Pipeline stopping");
+            info!(pipeline = %self.name, "Pipeline stopped");
+            return Err(e);
+        }
         let (workers, publisher, batches) = self.start();
         let mut running = JoinSet::new();
         for worker in workers {
@@ -298,6 +306,27 @@ impl PipelineRunner {
         failures.into_iter().next().map_or(Ok(()), Err)
     }
 
+    /// Takes over the state an earlier run saved, for all workers.
+    async fn restore(&mut self) -> Result<(), Error> {
+        let (Some(state), Some((source, processor))) = (&mut self.state, self.workers.first_mut())
+        else {
+            return Ok(());
+        };
+        let Some(saved) = state.load().await? else {
+            return Ok(());
+        };
+        if saved.pipeline != self.name || saved.stream != source.stream() {
+            return Err(Error::Permanent(format!(
+                "{} was saved by pipeline '{}' reading '{}'; move it away to count from zero",
+                state.location(),
+                saved.pipeline,
+                saved.stream
+            )));
+        }
+        processor.restore_alert_counters(saved.alerts);
+        Ok(())
+    }
+
     /// Makes the workers and the publisher they send their results to.
     fn start(&mut self) -> (Vec<Worker>, Publisher, mpsc::Receiver<Batch>) {
         // One of its own, so that a failure stops this pipeline and no other.
@@ -309,6 +338,7 @@ impl PipelineRunner {
             fits: self.lanes_in_budget,
             warned: AtomicBool::new(false),
         });
+        let state = self.state.take().map(|store| Arc::new(State::new(store)));
         let workers = std::mem::take(&mut self.workers)
             .into_iter()
             .map(|(source, processor)| Worker {
@@ -318,7 +348,7 @@ impl PipelineRunner {
                 cancel_token: self.cancel_token.clone(),
                 reporter: self.reporter.part(),
                 publisher: sender.clone(),
-                state: self.state.take(),
+                state: state.clone(),
                 pending: BTreeMap::new(),
                 committed_at: None,
                 failed_commits: 0,
@@ -340,10 +370,7 @@ impl PipelineRunner {
 impl Worker {
     /// Works until cancelled or failed.
     async fn run(mut self) -> Ended {
-        let outcome = match self.restore().await {
-            Ok(()) => self.consume().await,
-            Err(e) => Err(e),
-        };
+        let outcome = self.consume().await;
         Ended {
             open: self.processor.open_records(),
             _source: self.source,
@@ -363,26 +390,6 @@ impl Worker {
                 "Reading more partitions than the memory budget holds by estimate"
             );
         }
-    }
-
-    /// Takes over the state an earlier run saved.
-    async fn restore(&mut self) -> Result<(), Error> {
-        let Some(state) = &mut self.state else {
-            return Ok(());
-        };
-        let Some(saved) = state.load().await? else {
-            return Ok(());
-        };
-        if saved.pipeline != self.name || saved.stream != self.source.stream() {
-            return Err(Error::Permanent(format!(
-                "{} was saved by pipeline '{}' reading '{}'; move it away to count from zero",
-                state.location(),
-                saved.pipeline,
-                saved.stream
-            )));
-        }
-        self.processor.restore_alert_counters(saved.alerts);
-        Ok(())
     }
 
     /// Reads and delivers until cancelled or failed, waiting longer after each source error in a row.
@@ -511,6 +518,9 @@ impl Worker {
 
     /// Saves the state, if any is kept. A save can be tried for a long time, so the source is
     /// told to stand by meanwhile, as while publishing. Returns `false` if cancelled first.
+    ///
+    /// The state has the counts of all workers. One that waited while another saved does not save
+    /// again if its own counts were in there.
     async fn save_state(&mut self) -> Result<bool, Error> {
         let Self {
             name,
@@ -524,14 +534,25 @@ impl Worker {
         let Some(state) = state else {
             return Ok(true);
         };
-        let snapshot = Snapshot::new(name.clone(), source.stream(), processor.alert_counters());
+        let stream = source.stream().to_string();
         let mut revoked = Vec::new();
         let mut note = |lanes: &[u32]| revoked.extend_from_slice(lanes);
         let stand_by = async {
             tokio::time::sleep(STAND_BY_AFTER).await;
             source.stand_by(&mut note).await
         };
-        let saving = save(name, state.as_mut(), cancel_token, reporter, &snapshot);
+        let counted = &mut *processor;
+        let saving = async move {
+            let Some(mut turn) = state.turn().await else {
+                return Ok(true);
+            };
+            let snapshot = Snapshot::new(name.clone(), stream, counted.alert_counters());
+            let saved = save(name, turn.store(), cancel_token, reporter, &snapshot).await?;
+            if saved {
+                turn.done();
+            }
+            Ok(saved)
+        };
         let saved = tokio::select! {
             biased;
             saved = saving => saved,
@@ -555,7 +576,7 @@ impl Worker {
         match self.source.commit(&positions).await {
             Ok(()) => {
                 self.pending.clear();
-                self.committed_at = Some(Instant::now());
+                self.committed_at = Some(tokio::time::Instant::now());
                 self.failed_commits = 0;
                 self.reporter.committing(false);
                 for (lane, position) in positions {
@@ -565,7 +586,7 @@ impl Worker {
             // The next commit covers these; at worst the windows are read again.
             Err(Error::Transient(e)) => {
                 // Spaced like the commits that work, so that the count is of attempts over time.
-                self.committed_at = Some(Instant::now());
+                self.committed_at = Some(tokio::time::Instant::now());
                 self.failed_commits = self.failed_commits.saturating_add(1);
                 warn!(
                     pipeline = %self.name,
@@ -2099,10 +2120,12 @@ mod tests {
                     records: Some(1),
                     ..WindowLimits::default()
                 };
+                let mut check = failing::spec();
+                check.alert_after = std::num::NonZeroU32::new(3);
                 let targets = vec![TargetSpec {
                     field: "a".into(),
                     path: "$.a".into(),
-                    checks: vec![counting::spec()],
+                    checks: vec![check],
                 }];
                 let source: Box<dyn Source> = Box::new(Share {
                     lane,
@@ -2185,6 +2208,31 @@ mod tests {
                 committed(&calls),
                 lanes(&[("0", "1"), ("1", "1"), ("2", "1")])
             );
+        }
+
+        #[tokio::test]
+        async fn the_state_that_any_worker_saves_has_the_counts_of_all() {
+            let stop = CancellationToken::new();
+            let (runner, _, mut stored) = pipeline(&[Then::Wait; 3], false, &stop);
+            let state = Memory::default();
+            let mut runner = runner.keeping(Box::new(state.clone()));
+            let stopping = async {
+                let _ = stored.wait_for(|stored| *stored == 6).await;
+                stop.cancel();
+            };
+            let both = async { tokio::join!(runner.run(), stopping) };
+            let (outcome, ()) = in_time(both).await;
+            outcome.expect("a clean end");
+
+            let saved = state.saved.lock().expect("no poisoned lock").clone();
+            let counts: Vec<_> = saved
+                .expect("a saved state")
+                .alerts
+                .into_iter()
+                .map(|counter| (counter.lane, counter.windows.last().copied()))
+                .collect();
+            let twice = Some((1, 2));
+            assert_eq!(counts, [(0, twice), (1, twice), (2, twice)]);
         }
 
         #[tokio::test]
