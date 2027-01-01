@@ -25,9 +25,33 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ## Entries
 
+### Several workers on four cores: 1 to 6 workers, Tokio threads and allocators at a steady rate
+
+- **Date and version:** 2027-01-02, `0.1.0-rc.3` at commit `7cf7259` of the branch of issue
+  [#203](https://github.com/cetingokhan/dqstream/issues/203) (also [#201](https://github.com/cetingokhan/dqstream/issues/201)
+  and [#205](https://github.com/cetingokhan/dqstream/issues/205))
+- **Goal:** to see whether the chosen design carries 700,000 records/s on four cores before it is
+  merged, and whether anything around it still makes it cheaper.
+- **Options:** 1, 2, 3, 4 and 6 workers on 3, 4 and 12 partitions; with 3 workers also 2 and 3 Tokio
+  threads instead of 4, and jemalloc 5 and mimalloc 3 preloaded instead of the system allocator.
+- **Metrics:** whether the rate is sustained, latency, peak memory and processor time.
+- **Benchmark:** the `load` scenario with `--checks compared`, 60 s a step, windows of 1 s, with a
+  temporary setting for the workers. Engine on 4 cores, Kafka 3.9.0 with its data in memory on 7 and
+  the generator on 5 others of an Intel Xeon 8452Y. Five runs of 3 workers at 700,000, one or two of
+  the rest.
+- **Result:** 3 workers sustained 700,000 records/s in five of five runs, with a median of 8 ms, a 99th
+  percentile of 12 to 17 ms, 26 to 28 MiB and 1.65 to 1.76 cores, and 1,000,000 in one run with 2.4
+  cores; one worker did not sustain 500,000. The other numbers of workers sustained 700,000 as well,
+  2 of them on 3 partitions with a 99th percentile of 82 ms. At 800,000, fewer threads or another
+  allocator took 1.90 to 1.95 cores against 1.96 to 2.04, which is about what runs of the same
+  settings differ by, and jemalloc and mimalloc more memory (36 and 53 MiB against 28 to 41). With a
+  delay of 0.5 ms on the network (`tc netem`), 3 workers on 12 partitions sustained 700,000, but on 3
+  partitions 300,000 and not 500,000, and one worker not 300,000, neither before this change.
+- **Chosen:** the design as it is, with the default threads and the system allocator.
+
 ### Required sinks of several workers: one task that publishes for all vs a producer each, one shared or a lock
 
-- **Date and version:** 2027-01-01, `0.1.0-rc.3` at commit `514b481` (issue [#203](https://github.com/cetingokhan/dqstream/issues/203))
+- **Date and version:** 2027-01-01, `0.1.0-rc.3` at commit `9d1f9c8` (issue [#203](https://github.com/cetingokhan/dqstream/issues/203))
 - **Goal:** to choose how the workers of a pipeline reach its required sinks: the highest rate first,
   then the least memory and processor time.
 - **Options:** (a) one sink behind a lock that is held for a publish; (b) a sink, and so a Kafka

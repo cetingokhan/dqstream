@@ -203,6 +203,15 @@ It takes every part at its worst at the same time, so a process usually holds le
 | 24 partitions, the same checks | 54 MiB | about 272 MiB |
 | 24 partitions, `null_ratio` | 64 MiB | about 74 MiB |
 
+With [several workers](#several-workers), on five fields with every check that suits them, the higher
+of two runs, as peak / estimate in MiB:
+
+| Partitions | 1 worker | 3 workers | 6 workers |
+|---|---|---|---|
+| 3 | 52 / 68 | 51 / 71 | 50 / 114 |
+| 12 | 81 / 156 | 81 / 160 | 92 / 173 |
+| 24 | 91 / 274 | 102 / 278 | 119 / 291 |
+
 A budget can therefore refuse settings that would run in less. The estimate does not cover
 everything:
 
@@ -242,8 +251,6 @@ pipelines:
 - Each worker is a consumer of the same group, so the broker gives it whole partitions. More workers
   than partitions gain nothing: those left over do nothing, and DQStream warns. With 3 partitions,
   2 workers are only as fast as the one that has two of them.
-- Each worker needs about one processor core to itself, so do not expect more workers than cores to
-  gain anything. Up to 6 workers on 6 cores were [measured](decisions.md).
 - The workers share the sinks and notifiers. What they have ready at the same time is published
   together, so a required sink that fails holds up all of them.
 - They stop and [start again](#when-a-pipeline-stops) together, and [`/readyz`](#health) shows one
@@ -251,6 +258,35 @@ pipelines:
 - A `file` source has one lane and refuses more than one worker.
 - [`alert_after`](#alerts-after-several-failing-windows) counts for the pipeline: a partition that goes
   from one worker to another keeps its count, and so does a restart with another number of workers.
+
+### How many workers
+
+Choose for the busiest time and leave it there:
+
+> `workers` = the partitions of the topic or the processor cores DQStream may use, whichever is less
+
+| Partitions | Cores | `workers` |
+|---|---|---|
+| 3 | 4 | 3 |
+| 12 | 4 | 4, so that each has three partitions |
+| 12 | 1 | 1 |
+
+- If one worker keeps up at the busiest time, stay with 1.
+- Prefer a number that divides the partitions evenly. The worker with the most partitions is the
+  first that falls behind.
+- Several instances with the same `group_id` share the partitions, so count the workers of all of
+  them against the partitions, and the cores of each against its own workers.
+- The number is read at the start and does not follow the load. It need not: a worker without work
+  waits and takes next to nothing. At 100,000 records/s, 3 workers took 20 MiB and 0.38 to 0.39
+  cores, and 1 took 17 to 18 MiB and 0.35 to 0.37.
+- To change it, restart DQStream. It goes on from the last commit.
+- In a container, the processor limit counts as the cores. With a request below the limit, quiet
+  times reserve no more than they need.
+
+As a guide, with the checks of the [comparison](comparison.md) and 3 partitions, one worker fell behind
+at 500,000 records/s, and 3 workers kept up with 1,000,000 on 4 cores, using 2.4 of them
+([measurement](decisions.md#several-workers-on-four-cores-1-to-6-workers-tokio-threads-and-allocators-at-a-steady-rate)).
+Other checks, fields and record sizes give other figures, so try yours.
 
 ## Checks of several fields
 
