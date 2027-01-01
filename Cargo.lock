@@ -283,6 +283,7 @@ dependencies = [
  "oneyaml",
  "oneyaml-core",
  "oneyaml-syntax",
+ "proptest",
  "serde",
  "serde_json",
  "tokio",

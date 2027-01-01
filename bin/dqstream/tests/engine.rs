@@ -9,10 +9,14 @@ use std::{
     collections::BTreeMap,
     env, fs,
     io::{BufRead, BufReader, Read, Write},
-    net::TcpStream,
+    net::{TcpListener, TcpStream},
     path::Path,
     process::{Child, Command, Stdio},
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -23,6 +27,7 @@ use rdkafka::{
     client::DefaultClientContext,
     consumer::{BaseConsumer, CommitMode, Consumer},
     producer::{BaseProducer, BaseRecord, Producer},
+    topic_partition_list::TopicPartitionListElem,
 };
 
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -356,15 +361,21 @@ fn create(topic: &str, partitions: i32) {
     assert!(created.iter().all(Result::is_ok), "{created:?}");
 }
 
-/// Produces `count` records into one partition.
+/// Produces `count` records into one partition, a tenth of a second apart by their timestamps.
 fn produce_into(topic: &str, partition: i32, count: u32) {
     let producer: BaseProducer = ClientConfig::new()
         .set("bootstrap.servers", brokers())
         .create()
         .expect("a producer");
-    for _ in 0..count {
+    let now = std::time::UNIX_EPOCH
+        .elapsed()
+        .expect("a clock")
+        .as_millis();
+    let now = i64::try_from(now).expect("a time of today");
+    for at in 0..count {
         let record = BaseRecord::<(), str>::to(topic)
             .partition(partition)
+            .timestamp(now + i64::from(at) * 100)
             .payload(r#"{"payload":{"amount":1}}"#);
         producer.send(record).expect("the message is queued");
     }
@@ -593,30 +604,79 @@ fn stops_when_the_result_topic_is_not_there() {
     let _ = fs::remove_dir_all(directory);
 }
 
-/// Writes a pipeline of so many workers into a folder of its own, which is returned.
-fn with_workers(topic: &str, group: &str, workers: usize, sink: &str) -> std::path::PathBuf {
+/// Writes a pipeline of so many workers into the folder.
+fn with_workers(
+    directory: &std::path::Path,
+    (topic, group): (&str, &str),
+    workers: usize,
+    (processing, sink): (&str, &str),
+    alerts: bool,
+) {
     let brokers = brokers();
+    // A field that is never there, so that the failing windows in a row are those of the lane.
+    let (state, counted) = if alerts {
+        (
+            "state_file: state.json",
+            r"
+      - field: missing
+        extract: { mode: json_root, rule: $.payload.missing }
+        checks:
+          - kind: null_ratio
+            alert_after: 3
+            config: { max_null_ratio: 0.5 }",
+        )
+    } else {
+        ("", "")
+    };
     let pipelines = format!(
         r#"
 version: 1
 pipelines:
   - name: "shared"
     workers: {workers}
+    {state}
     source: {{ kind: kafka, connection: "{brokers}", topic: "{topic}", group_id: "{group}" }}
     sinks: [{sink}]
-    processing: {{ window_size: 10 }}
+    processing: {{ {processing} }}
     targets:
       - field: amount
         extract: {{ mode: json_root, rule: $.payload.amount }}
         checks:
           - kind: null_ratio
-            config: {{ max_null_ratio: 0.5 }}
+            config: {{ max_null_ratio: 0.5 }}{counted}
 "#
     );
-    let directory = env::temp_dir().join(unique(&format!("{topic}-{workers}")));
-    fs::create_dir_all(&directory).expect("a temporary directory");
+    fs::create_dir_all(directory).expect("a temporary directory");
     fs::write(directory.join("pipelines.yaml"), pipelines).expect("the pipeline file");
-    directory
+}
+
+/// Where the tests with a file as the sink write their results.
+const INTO_FILE: &str = "{ kind: file, path: results.jsonl }";
+
+/// The results in the file of [`INTO_FILE`] by ID, once there are `count` different ones. One that
+/// is there again has to be the same.
+fn in_file(directory: &std::path::Path, count: usize) -> BTreeMap<String, serde_json::Value> {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let text = fs::read_to_string(directory.join("results.jsonl")).unwrap_or_default();
+        // The last line may be half written.
+        let whole = text.rsplit_once('\n').map_or("", |(whole, _)| whole);
+        let mut results = BTreeMap::new();
+        for line in whole.lines() {
+            let result: serde_json::Value =
+                serde_json::from_str(line).expect("a line is a whole result");
+            let id = result["id"].as_str().expect("an id").to_string();
+            if let Some(before) = results.insert(id, result.clone()) {
+                assert_eq!(before, result);
+            }
+        }
+        if results.len() == count {
+            return results;
+        }
+        let found = results.len();
+        assert!(Instant::now() < deadline, "{found} of {count} results");
+        thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// Reads results until there are `count` different ones, and returns them by ID. One that is
@@ -654,39 +714,61 @@ fn any_number_of_workers_gives_the_same_results() {
     for partition in 0..3 {
         produce_into(&topic, partition, 200);
     }
-    let mut all = Vec::new();
-    // Five are more than there are partitions.
-    for workers in [1, 3, 5] {
-        let sink = "{ kind: file, path: results.jsonl }";
-        let directory = with_workers(&topic, &format!("{topic}-{workers}"), workers, sink);
-        let engine = Engine::start(&directory);
-        if workers == 5 {
-            engine.wait_for("No partition for a worker");
-        }
-        let deadline = Instant::now() + PATIENCE;
-        let results = loop {
-            let text = fs::read_to_string(directory.join("results.jsonl")).unwrap_or_default();
-            // The last line may be half written.
-            let whole = text.rsplit_once('\n').map_or("", |(whole, _)| whole);
-            let results: BTreeMap<String, serde_json::Value> = whole
-                .lines()
-                .map(|line| serde_json::from_str(line).expect("a line is a whole result"))
-                .map(|result: serde_json::Value| {
-                    (result["id"].as_str().expect("an id").to_string(), result)
-                })
-                .collect();
-            if results.len() == 60 {
-                break results;
+    let windows = [
+        ("window_size: 10", 60),
+        // The last window of a partition stays open.
+        ("window_size: 1000, window_duration: 1s", 57),
+    ];
+    for (processing, windows) in windows {
+        let mut all = Vec::new();
+        // Five are more than there are partitions.
+        for workers in [1, 3, 5] {
+            let group = unique(&format!("{topic}-{workers}"));
+            let directory = env::temp_dir().join(&group);
+            let into = (processing, INTO_FILE);
+            with_workers(&directory, (&topic, &group), workers, into, true);
+            let engine = Engine::start(&directory);
+            if workers == 5 {
+                engine.wait_for("No partition for a worker");
             }
-            assert!(Instant::now() < deadline, "{} results", results.len());
-            thread::sleep(Duration::from_millis(50));
-        };
-        engine.stop();
-        let _ = fs::remove_dir_all(directory);
-        all.push(results);
+            // Two checks for each window.
+            all.push(in_file(&directory, 2 * windows));
+            engine.stop();
+            let _ = fs::remove_dir_all(directory);
+        }
+        assert_eq!(all[0], all[1]);
+        assert_eq!(all[0], all[2]);
     }
-    assert_eq!(all[0], all[1]);
-    assert_eq!(all[0], all[2]);
+}
+
+#[test]
+#[ignore = "needs Kafka: run with ./dqdev it"]
+fn a_restart_with_another_number_of_workers_goes_on_from_there() {
+    let topic = unique("it-restarts");
+    create(&topic, 3);
+    let run = |name: &str, workers: usize, windows: usize| {
+        let group = format!("{topic}-{name}");
+        let directory = env::temp_dir().join(&group);
+        let into = ("window_size: 10", INTO_FILE);
+        with_workers(&directory, (&topic, &group), workers, into, true);
+        let engine = Engine::start(&directory);
+        let results = in_file(&directory, 2 * windows);
+        engine.stop();
+        (results, directory)
+    };
+    let mut restarted = None;
+    for (workers, windows) in [(3, 30), (1, 60), (2, 90), (4, 120)] {
+        for partition in 0..3 {
+            produce_into(&topic, partition, 100);
+        }
+        restarted = Some(run("restarted", workers, windows));
+    }
+    let (restarted, directory) = restarted.expect("four runs");
+    let (at_once, other) = run("at-once", 1, 120);
+    assert_eq!(restarted, at_once);
+    for directory in [directory, other] {
+        let _ = fs::remove_dir_all(directory);
+    }
 }
 
 #[test]
@@ -694,10 +776,10 @@ fn any_number_of_workers_gives_the_same_results() {
 fn a_second_instance_with_several_workers_joins_and_leaves() {
     let topic = unique("it-instances");
     let results_topic = format!("{topic}-results");
-    create(&topic, 4);
+    create(&topic, 6);
     create(&results_topic, 1);
     let more = || {
-        for partition in 0..4 {
+        for partition in 0..6 {
             produce_into(&topic, partition, 100);
         }
     };
@@ -706,21 +788,24 @@ fn a_second_instance_with_several_workers_joins_and_leaves() {
         brokers()
     );
     let start = || {
-        let directory = with_workers(&topic, &topic, 2, &sink);
+        let directory = env::temp_dir().join(unique(&topic));
+        // The state is not shared by instances, so what alerts could differ.
+        let into = ("window_size: 10", sink.as_str());
+        with_workers(&directory, (&topic, &topic), 3, into, false);
         let debug = [("RUST_LOG", "info,dqstream_server=debug")];
         (Engine::start_with(&directory, &debug), directory)
     };
 
     more();
     let (first, first_directory) = start();
-    distinct(&results_topic, 40);
+    distinct(&results_topic, 60);
     let (second, second_directory) = start();
     more();
-    // Four consumers for four partitions, so the second instance gets some.
+    // Six consumers for six partitions, so the second instance gets some.
     produce_until(&second, "Window complete", more);
     second.stop();
     more();
-    let windows = end_offsets(&topic, 4) / 10;
+    let windows = end_offsets(&topic, 6) / 10;
     let found = distinct(&results_topic, windows);
     first.stop();
 
@@ -741,6 +826,100 @@ fn a_second_instance_with_several_workers_joins_and_leaves() {
     for directory in [first_directory, second_directory] {
         let _ = fs::remove_dir_all(directory);
     }
+}
+
+/// Answers every request on the address with 503 until `works`, and with 200 from then on. Gives
+/// the results it took, and `None` for each request it refused.
+fn flaky_server(
+    listener: TcpListener,
+    works: Arc<AtomicBool>,
+) -> mpsc::Receiver<Option<serde_json::Value>> {
+    let (sender, requests) = mpsc::channel();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut reader = BufReader::new(stream.expect("a connection"));
+            let mut length = 0;
+            let mut line = String::new();
+            while reader.read_line(&mut line).expect("a header") > 2 {
+                let header = line.to_ascii_lowercase();
+                if let Some(value) = header.strip_prefix("content-length:") {
+                    length = value.trim().parse().expect("a length");
+                }
+                line.clear();
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).expect("the body");
+            let status = if works.load(Ordering::SeqCst) {
+                let _ = sender.send(Some(serde_json::from_slice(&body).expect("JSON")));
+                "200 OK"
+            } else {
+                let _ = sender.send(None);
+                "503 Service Unavailable"
+            };
+            let answer =
+                format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+            let _ = reader.get_mut().write_all(answer.as_bytes());
+        }
+    });
+    requests
+}
+
+#[test]
+#[ignore = "needs Kafka: run with ./dqdev it"]
+fn no_worker_commits_while_a_sink_fails_and_nothing_is_lost() {
+    let topic = unique("it-sink-down");
+    create(&topic, 3);
+    for partition in 0..3 {
+        produce_into(&topic, partition, 100);
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let address = listener.local_addr().expect("an address");
+    let works = Arc::new(AtomicBool::new(false));
+    let requests = flaky_server(listener, Arc::clone(&works));
+    let directory = env::temp_dir().join(&topic);
+    let sinks = format!("{INTO_FILE}, {{ kind: http, url: \"http://{address}/\" }}");
+    let into = ("window_size: 10", sinks.as_str());
+    with_workers(&directory, (&topic, &topic), 3, into, true);
+    let committed = || -> Vec<Offset> {
+        let consumer: BaseConsumer = ClientConfig::new()
+            .set("bootstrap.servers", brokers())
+            .set("group.id", &topic)
+            .create()
+            .expect("a consumer");
+        let mut list = TopicPartitionList::new();
+        list.add_partition_range(&topic, 0, 2);
+        let list = consumer
+            .committed_offsets(list, Duration::from_secs(30))
+            .expect("the committed offsets");
+        list.elements()
+            .iter()
+            .map(TopicPartitionListElem::offset)
+            .collect()
+    };
+
+    let engine = Engine::start(&directory);
+    for _ in 0..3 {
+        let request = requests.recv_timeout(PATIENCE).expect("an attempt");
+        assert_eq!(request, None);
+    }
+    assert_eq!(committed(), [Offset::Invalid; 3]);
+    works.store(true, Ordering::SeqCst);
+    // Two checks for each of ten windows in three partitions.
+    let mut taken = BTreeMap::new();
+    while taken.len() < 60 {
+        let request = requests.recv_timeout(PATIENCE).expect("a request");
+        for result in request
+            .iter()
+            .flat_map(|body| body.as_array().expect("a list"))
+        {
+            let id = result["id"].as_str().expect("an id").to_string();
+            taken.insert(id, result.clone());
+        }
+    }
+    assert_eq!(taken, in_file(&directory, 60));
+    engine.stop();
+    assert_eq!(committed(), [Offset::Offset(100); 3]);
+    let _ = fs::remove_dir_all(directory);
 }
 
 /// Produces with `more` until the engine logs `needle`.

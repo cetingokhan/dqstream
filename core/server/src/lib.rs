@@ -24,6 +24,8 @@ mod engine;
 pub mod extras;
 mod filter;
 pub mod health;
+#[cfg(test)]
+mod moves;
 pub mod pipeline;
 mod profile;
 mod publisher;

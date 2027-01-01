@@ -24,6 +24,7 @@ oneyaml-syntax = { workspace = true }
 tokio-util = { workspace = true }
 
 [dev-dependencies]
+proptest = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 figment = { workspace = true, features = ["test"] }
 
