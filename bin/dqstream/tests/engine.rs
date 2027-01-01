@@ -367,10 +367,7 @@ fn produce_into(topic: &str, partition: i32, count: u32) {
         .set("bootstrap.servers", brokers())
         .create()
         .expect("a producer");
-    let now = std::time::UNIX_EPOCH
-        .elapsed()
-        .expect("a clock")
-        .as_millis();
+    let now = UNIX_EPOCH.elapsed().expect("a clock").as_millis();
     let now = i64::try_from(now).expect("a time of today");
     for at in 0..count {
         let record = BaseRecord::<(), str>::to(topic)
@@ -606,7 +603,7 @@ fn stops_when_the_result_topic_is_not_there() {
 
 /// Writes a pipeline of so many workers into the folder.
 fn with_workers(
-    directory: &std::path::Path,
+    directory: &Path,
     (topic, group): (&str, &str),
     workers: usize,
     (processing, sink): (&str, &str),
@@ -655,7 +652,7 @@ const INTO_FILE: &str = "{ kind: file, path: results.jsonl }";
 
 /// The results in the file of [`INTO_FILE`] by ID, once there are `count` different ones. One that
 /// is there again has to be the same.
-fn in_file(directory: &std::path::Path, count: usize) -> BTreeMap<String, serde_json::Value> {
+fn in_file(directory: &Path, count: usize) -> BTreeMap<String, serde_json::Value> {
     let deadline = Instant::now() + PATIENCE;
     loop {
         let text = fs::read_to_string(directory.join("results.jsonl")).unwrap_or_default();

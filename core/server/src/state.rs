@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -87,6 +87,9 @@ pub trait StateStore: Send {
 pub(crate) struct State {
     /// How often a worker asked for a save.
     asked: AtomicU64,
+    /// A save failed until the pipeline was stopped. Stopping waits for that one, not for one more
+    /// of each worker.
+    gave_up: AtomicBool,
     /// Where the state goes, and how many of those who asked have their counts in there.
     store: tokio::sync::Mutex<(Box<dyn StateStore>, u64)>,
 }
@@ -108,6 +111,7 @@ impl State {
     pub(crate) fn new(store: Box<dyn StateStore>) -> Self {
         Self {
             asked: AtomicU64::new(0),
+            gave_up: AtomicBool::new(false),
             store: tokio::sync::Mutex::new((store, 0)),
         }
     }
@@ -122,6 +126,16 @@ impl State {
             store,
             serves: self.asked.load(Ordering::Acquire),
         })
+    }
+
+    /// Whether nothing is saved any more.
+    pub(crate) fn gave_up(&self) -> bool {
+        self.gave_up.load(Ordering::Acquire)
+    }
+
+    /// Notes that nothing will be saved any more.
+    pub(crate) fn give_up(&self) {
+        self.gave_up.store(true, Ordering::Release);
     }
 }
 

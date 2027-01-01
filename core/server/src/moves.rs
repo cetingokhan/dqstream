@@ -6,7 +6,7 @@
 //! time, and the sink fails now and then.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry},
     num::NonZeroU32,
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
@@ -75,6 +75,11 @@ struct Plan {
     polls: Vec<usize>,
     /// Whether each publish works, over and over; after these, all do.
     publishes: Vec<bool>,
+    /// The same for saving the state.
+    saves: Vec<bool>,
+    /// For each poll, over and over and with a `false` at the end, whether a worker that lost a lane
+    /// does not hear of it yet, and goes on with what it had fetched.
+    late: Vec<bool>,
 }
 
 fn plans() -> impl Strategy<Value = Plan> {
@@ -91,16 +96,22 @@ fn plans() -> impl Strategy<Value = Plan> {
             vec(moves, 0..12),
             vec(1..8_usize, 1..5),
             vec(prop::bool::weighted(0.7), 0..12),
+            vec(prop::bool::weighted(0.7), 0..12),
+            vec(prop::bool::weighted(0.3), 0..4),
         )
-            .prop_map(move |(size, span, moves, polls, publishes)| Plan {
-                workers,
-                lanes: lanes.clone(),
-                size,
-                span,
-                moves,
-                polls,
-                publishes,
-            })
+            .prop_map(
+                move |(size, span, moves, polls, publishes, saves, late)| Plan {
+                    workers,
+                    lanes: lanes.clone(),
+                    size,
+                    span,
+                    moves,
+                    polls,
+                    publishes,
+                    saves,
+                    late,
+                },
+            )
     })
 }
 
@@ -116,8 +127,8 @@ struct Broker {
     untold: BTreeSet<(usize, usize)>,
     /// The next record of each lane to commit.
     committed: Vec<u128>,
-    /// Lanes read to their end by their owner, whose results are stored.
-    done: BTreeSet<usize>,
+    /// What `committed` comes to when all windows of the lanes are.
+    ends: Vec<u128>,
     /// Every result, in the order they were stored.
     stored: Vec<CheckResult>,
     stop: CancellationToken,
@@ -142,7 +153,6 @@ impl Broker {
             let from = std::mem::replace(&mut self.owners[lane], to);
             if from != to {
                 self.untold.insert((from, lane));
-                self.done.remove(&lane);
             }
         }
     }
@@ -155,6 +165,14 @@ struct Member {
     next: BTreeMap<usize, u128>,
     polls: usize,
     broker: Shared,
+    state: Memory,
+}
+
+impl Member {
+    /// Whether the next poll does not say yet which lanes are lost.
+    fn late(&self, plan: &Plan) -> bool {
+        plan.late.get(self.polls % (plan.late.len() + 1)) == Some(&true)
+    }
 }
 
 impl Source for Member {
@@ -171,22 +189,14 @@ impl Source for Member {
             // Time passes, so that some of the positions are committed between two moves.
             tokio::time::sleep(Duration::from_millis(120)).await;
             let mut broker = lock(&self.broker);
-            // What the previous polls handed over is stored by now.
-            for (&lane, &next) in &self.next {
-                if broker.owners[lane] == self.number
-                    && !broker.untold.contains(&(self.number, lane))
-                    && next == broker.plan.lanes[lane].len() as u128
-                {
-                    broker.done.insert(lane);
-                }
-            }
             broker.polled();
-            if broker.moves.is_empty() && broker.done.len() == broker.owners.len() {
+            if broker.moves.is_empty() && broker.committed == broker.ends {
                 broker.stop.cancel();
             }
+            let late = self.late(&broker.plan);
             let lost: Vec<u32> = (0_u32..)
                 .zip(0..broker.owners.len())
-                .filter(|&(_, lane)| broker.untold.remove(&(self.number, lane)))
+                .filter(|&(_, lane)| !late && broker.untold.remove(&(self.number, lane)))
                 .map(|(lane, _)| lane)
                 .collect();
             if !lost.is_empty() {
@@ -197,9 +207,15 @@ impl Source for Member {
             let most = broker.plan.polls[self.polls % broker.plan.polls.len()];
             self.polls += 1;
             let mut count = 0;
-            for lane in (0..broker.owners.len()).filter(|&lane| broker.owners[lane] == self.number)
-            {
-                let next = self.next.entry(lane).or_insert(broker.committed[lane]);
+            for lane in 0..broker.owners.len() {
+                let untold = broker.untold.contains(&(self.number, lane));
+                let next = match self.next.entry(lane) {
+                    Entry::Occupied(next) => next.into_mut(),
+                    Entry::Vacant(next) if broker.owners[lane] == self.number && !untold => {
+                        next.insert(broker.committed[lane])
+                    }
+                    Entry::Vacant(_) => continue,
+                };
                 for &there in broker.plan.lanes[lane]
                     .iter()
                     .skip(usize::try_from(*next).expect("small"))
@@ -220,6 +236,12 @@ impl Source for Member {
 
     fn commit<'a>(&'a mut self, positions: &'a [(u32, u128)]) -> BoxFuture<'a, Result<(), Error>> {
         let mut broker = lock(&self.broker);
+        // Like Kafka, which refuses the whole request of a member that does not know of a loss. One
+        // that knows leaves the lane out, and says so before it hands over more of it.
+        let lost = |&(lane, _): &(u32, u128)| broker.untold.contains(&(self.number, lane as usize));
+        if self.late(&broker.plan) && positions.iter().any(lost) {
+            return Box::pin(async { Err(Error::Transient("not your lane".into())) });
+        }
         for &(number, position) in positions {
             let lane = number as usize;
             assert!(
@@ -235,6 +257,13 @@ impl Source for Member {
             );
             // The broker takes it from the owner only.
             if broker.owners[lane] == self.number && !broker.untold.contains(&(self.number, lane)) {
+                let saved = self.state.saved.lock().expect("no poisoned lock");
+                let counters = saved.as_ref().map_or(&[][..], |saved| &saved.alerts);
+                assert!(
+                    counters.iter().any(|counter| counter.lane == number
+                        && counter.windows.iter().any(|&(end, _)| end == position)),
+                    "commits {position} of lane {lane} before its count is saved"
+                );
                 broker.committed[lane] = position + 1;
             }
         }
@@ -279,9 +308,12 @@ impl Output for Sink {
     }
 }
 
-/// Takes a while to save, so that workers wait for each other.
+/// Takes a while to save, so that workers wait for each other, and fails as planned.
 #[derive(Clone, Default)]
-struct Memory(Arc<Mutex<Option<Snapshot>>>);
+struct Memory {
+    saves: VecDeque<bool>,
+    saved: Arc<Mutex<Option<Snapshot>>>,
+}
 
 impl StateStore for Memory {
     fn location(&self) -> String {
@@ -295,7 +327,10 @@ impl StateStore for Memory {
     fn save<'a>(&'a mut self, snapshot: &'a Snapshot) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(async move {
             tokio::time::sleep(Duration::from_millis(30)).await;
-            *self.0.lock().expect("no poisoned lock") = Some(snapshot.clone());
+            if !self.saves.pop_front().unwrap_or(true) {
+                return Err(Error::Transient("not now".into()));
+            }
+            *self.saved.lock().expect("no poisoned lock") = Some(snapshot.clone());
             Ok(())
         })
     }
@@ -350,16 +385,28 @@ fn run(plan: &Plan) -> (Shared, Option<Snapshot>) {
             .collect(),
         untold: BTreeSet::new(),
         committed: vec![0; plan.lanes.len()],
-        done: BTreeSet::new(),
+        ends: undisturbed(plan)
+            .values()
+            .map(|results| {
+                results
+                    .last()
+                    .map_or(0, |last| last.window.last_position + 1)
+            })
+            .collect(),
         stored: Vec::new(),
         stop: stop.clone(),
     }));
+    let state = Memory {
+        saves: plan.saves.iter().copied().collect(),
+        saved: Arc::default(),
+    };
     let member = |number| -> Box<dyn Source> {
         Box::new(Member {
             number,
             next: BTreeMap::new(),
             polls: 0,
             broker: Arc::clone(&broker),
+            state: state.clone(),
         })
     };
     let sink = Sink {
@@ -367,7 +414,6 @@ fn run(plan: &Plan) -> (Shared, Option<Snapshot>) {
         broker: Arc::clone(&broker),
     };
     let outputs: Vec<(String, Box<dyn Output>)> = vec![("sink".into(), Box::new(sink))];
-    let state = Memory::default();
     let runner = PipelineRunner::new("p".into(), member(0), outputs, processor(plan), stop)
         .keeping(Box::new(state.clone()));
     let mut runner = (1..plan.workers).fold(runner, |runner, number| {
@@ -384,7 +430,7 @@ fn run(plan: &Plan) -> (Shared, Option<Snapshot>) {
                 .expect("an end")
                 .expect("a clean end");
         });
-    let saved = state.0.lock().expect("no poisoned lock").take();
+    let saved = state.saved.lock().expect("no poisoned lock").take();
     (broker, saved)
 }
 
@@ -395,18 +441,37 @@ proptest! {
         let (broker, saved) = run(&plan);
         let broker = lock(&broker);
 
-        let mut first_time: BTreeMap<u32, Vec<CheckResult>> =
+        let right: BTreeMap<&str, &CheckResult> =
+            expected.values().flatten().map(|result| (result.id.as_str(), result)).collect();
+        let mut first_time: BTreeMap<u32, Vec<&str>> =
             expected.keys().map(|&lane| (lane, Vec::new())).collect();
-        let mut seen: BTreeMap<&str, &CheckResult> = BTreeMap::new();
+        let (mut seen, mut exact) = (BTreeSet::new(), BTreeSet::new());
         for result in &broker.stored {
-            if let Some(before) = seen.insert(&result.id, result) {
-                prop_assert_eq!(before, result, "the same again");
-            } else {
-                first_time.entry(result.window.lane).or_default().push(result.clone());
+            let id = result.id.as_str();
+            if seen.insert(id) {
+                first_time.entry(result.window.lane).or_default().push(id);
             }
+            let Some(&right) = right.get(id) else {
+                return Err(TestCaseError::fail(format!("a new result: {result:?}")));
+            };
+            if result == right {
+                exact.insert(id);
+                continue;
+            }
+            // Who reads on in a lane that it lost may know less of the row: late, never false.
+            prop_assert!(plan.late.contains(&true), "{:?} instead of {:?}", result, right);
+            let row = |result: &CheckResult| result.alert.map(|alert| alert.consecutive_failures);
+            prop_assert!(row(result) < row(right), "{:?} instead of {:?}", result, right);
+            let mut same = result.clone();
+            same.alert = right.alert;
+            prop_assert_eq!(&same, right);
         }
-        // None is missing, none is new, and those of a lane came in order.
-        prop_assert_eq!(&first_time, &expected);
+        // None is missing, those of a lane came in order, and each came as it should be.
+        let ids = |results: &Vec<CheckResult>| results.iter().map(|r| r.id.clone()).collect();
+        let in_order: BTreeMap<u32, Vec<String>> =
+            expected.iter().map(|(&lane, results)| (lane, ids(results))).collect();
+        prop_assert_eq!(format!("{first_time:?}"), format!("{in_order:?}"));
+        prop_assert_eq!(exact.len(), right.len());
 
         let mut counters = saved.map_or_default(|saved| saved.alerts).into_iter();
         for (lane, results) in &expected {

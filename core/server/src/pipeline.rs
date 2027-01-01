@@ -546,10 +546,15 @@ impl Worker {
             let Some(mut turn) = state.turn().await else {
                 return Ok(true);
             };
+            if state.gave_up() {
+                return Ok(false);
+            }
             let snapshot = Snapshot::new(name.clone(), stream, counted.alert_counters());
             let saved = save(name, turn.store(), cancel_token, reporter, &snapshot).await?;
             if saved {
                 turn.done();
+            } else {
+                state.give_up();
             }
             Ok(saved)
         };
@@ -2233,6 +2238,36 @@ mod tests {
                 .collect();
             let twice = Some((1, 2));
             assert_eq!(counts, [(0, twice), (1, twice), (2, twice)]);
+        }
+
+        /// Never saves anything, and stops the run at the first attempt.
+        struct Full(Arc<Mutex<u32>>, CancellationToken);
+
+        impl StateStore for Full {
+            fn location(&self) -> String {
+                "a full disk".into()
+            }
+
+            fn load(&mut self) -> BoxFuture<'_, Result<Option<Snapshot>, Error>> {
+                Box::pin(async { Ok(None) })
+            }
+
+            fn save<'a>(&'a mut self, _: &'a Snapshot) -> BoxFuture<'a, Result<(), Error>> {
+                *self.0.lock().expect("no poisoned lock") += 1;
+                self.1.cancel();
+                Box::pin(async { Err(Error::Transient("no space".into())) })
+            }
+        }
+
+        #[tokio::test]
+        async fn stopping_waits_for_one_failed_save_and_commits_nothing() {
+            let stop = CancellationToken::new();
+            let (runner, calls, _) = pipeline(&[Then::Wait; 3], false, &stop);
+            let saves = Arc::default();
+            let mut runner = runner.keeping(Box::new(Full(Arc::clone(&saves), stop)));
+            in_time(runner.run()).await.expect("a clean end");
+            assert_eq!(*saves.lock().expect("no poisoned lock"), 1);
+            assert_eq!(committed(&calls), lanes(&[]));
         }
 
         #[tokio::test]

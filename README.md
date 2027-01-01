@@ -49,7 +49,7 @@ and the [conformance tests](sdk/src/conformance.rs) every source and output must
 | Area | State |
 |---|---|
 | Several pipelines, each with its own source and one or more outputs | Works |
-| [Several workers](docs/running.md#several-workers) for one pipeline, to use several processor cores | Works with Kafka; not yet together with `alert_after` |
+| [Several workers](docs/running.md#several-workers) for one pipeline, to use several processor cores | Works with Kafka |
 | Stream brokers as source and output, through [providers](#providers) | Works with Kafka |
 | File source and output (newline delimited JSON), without any external system | Works |
 | [Results](providers/standard/docs/index.md#output-http) and [alerts](providers/standard/docs/index.md#notifier-http) over HTTP, to a program of your own | Works |

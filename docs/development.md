@@ -151,6 +151,7 @@ A property test says what has to hold for any input and tries it on random ones,
 |---|---|
 | `providers/standard/tests/windows.rs` | Windows of several lanes, with rewinds, revocations and idle time |
 | `providers/standard/tests/ratios.rs` | The ratios and violation counts of the built-in checks |
+| `core/server/src/moves.rs` | Lanes that move between the workers of a pipeline while its sink fails now and then: no result is lost or changed, and nothing is committed too early |
 | `core/processor/tests/extraction.rs` | Field extraction finds what a document tree holds |
 | `bin/dqstream/tests/configuration_properties.rs` | A damaged pipeline file is accepted or refused, without a panic |
 
