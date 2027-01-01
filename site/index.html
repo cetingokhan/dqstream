@@ -673,6 +673,7 @@ pipelines:
       <ul>
         <li>Stream brokers as source and output, with Apache Kafka as the first</li>
         <li>Several pipelines, with one or more outputs each</li>
+        <li>Several workers for one pipeline that reads Kafka, to use several processor cores</li>
         <li>File source and output</li>
         <li>Results and alerts over HTTP, to a program of your own</li>
         <li>Checks: <code>null_ratio</code>, <code>duplicate_ratio</code>, <code>text_pattern</code>,

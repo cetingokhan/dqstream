@@ -201,6 +201,12 @@ fn says_what_does_not_go_with_several_workers() {
         .expect_err("a refusal");
     assert_eq!(checked.to_string(), message, "check says the same as run");
 
+    let message = refusal("name: orders", "name: orders\n    workers: 257");
+    assert!(
+        message.contains("workers: 257 are more than the 256"),
+        "{message}"
+    );
+
     let none = valid().replace("name: orders", "name: orders\n    workers: 0");
     let error = oneyaml::from_str::<PipelinesFile>(&none).expect_err("a refusal");
     assert!(error.to_string().contains("nonzero"), "{error}");

@@ -46,6 +46,10 @@ use crate::{
 /// wait doubles. One that ran for the longest wait begins with the first again.
 const RESTART: (Duration, Duration) = (Duration::from_secs(10), Duration::from_secs(300));
 
+/// Most workers of a pipeline. Each has clients and threads of its own, and all are made before the
+/// memory budget is looked at, so a slip of the keyboard could take down every pipeline.
+const MOST_WORKERS: usize = 256;
+
 /// Collects the providers of a DQStream binary.
 #[derive(Debug, Default)]
 pub struct EngineBuilder {
@@ -366,6 +370,36 @@ impl Engine {
             .collect())
     }
 
+    /// Makes the source of each worker.
+    ///
+    /// # Arguments
+    ///
+    /// * `config` - the pipeline.
+    /// * `connections` - the named connections of the file.
+    fn sources(
+        &self,
+        config: &PipelineConfig,
+        connections: &Mapping,
+    ) -> Result<Vec<Box<dyn Source>>, Error> {
+        if config.workers.get() > MOST_WORKERS {
+            return Err(Error::Config(format!(
+                "workers: {} are more than the {MOST_WORKERS} a pipeline can have",
+                config.workers
+            )));
+        }
+        let source = || {
+            self.component(connections, &config.source.settings, |own| {
+                let mut source = self.registry.create_source(&config.source.kind, own)?;
+                if config.workers.get() > 1 {
+                    source.share(config.workers)?;
+                }
+                Ok(source)
+            })
+            .map_err(|e| within("source", e))
+        };
+        (0..config.workers.get()).map(|_| source()).collect()
+    }
+
     /// Builds the source, output and checks of one configured pipeline, without starting it.
     ///
     /// # Arguments
@@ -373,24 +407,14 @@ impl Engine {
     /// * `config` - one pipeline of the pipeline file.
     /// * `connections` - the connections of that file.
     fn assemble(&self, config: &PipelineConfig, connections: &Mapping) -> Result<Parts, Error> {
-        let mut sources = Vec::new();
+        let sources = self.sources(config, connections)?;
         let mut writes = Vec::new();
-        for at in 0..config.workers.get() {
-            let source = self
-                .component(connections, &config.source.settings, |own| {
-                    let mut source = self.registry.create_source(&config.source.kind, own)?;
-                    if config.workers.get() > 1 {
-                        source.share(config.workers)?;
-                    }
-                    Ok(source)
-                })
-                .map_err(|e| within("source", e))?;
+        for (at, source) in sources.iter().enumerate() {
             let place = match at {
                 0 => "source".to_string(),
                 _ => format!("source (worker {})", at + 1),
             };
             writes.extend(named(&place, source.writes()));
-            sources.push(source);
         }
         let reads_from = sources.first().and_then(|source| source.reads_from());
         let mut outputs = Vec::new();

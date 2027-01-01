@@ -36,6 +36,7 @@ Data and platform engineers whose messages are individually valid but drift over
 - Checks: `null_ratio`, type/schema, range and set, volume and freshness, duplicates, unreadable records, text pattern and length, conditions across fields, deviation from a reference average, PSI drift
 - `profile` command: samples a stream, proposes YAML and writes a baseline
 - YAML configuration, multiple isolated pipelines
+- Several workers for one pipeline, to use several processor cores ([#201](https://github.com/cetingokhan/dqstream/issues/201))
 
 ### Not in v0.1
 Anything that is not listed above waits until after v0.1, among it:

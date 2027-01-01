@@ -36,6 +36,7 @@ Mesajları tek tek geçerli olduğu halde zamanla bozulan (null oranı artan, da
 - Kontroller: `null_ratio`, tip/şema, aralık ve küme, hacim ve tazelik, tekrar eden kayıt, okunamayan kayıt, metin deseni ve uzunluk, alanlar arası koşullar, referans ortalamasından sapma, PSI drift
 - `profile` komutu: akışı örnekler, YAML önerir ve baseline dosyası yazar
 - YAML konfigürasyonu, birbirinden yalıtılmış birden fazla pipeline
+- Birden çok işlemci çekirdeği kullanabilsin diye bir pipeline için birkaç worker ([#201](https://github.com/cetingokhan/dqstream/issues/201))
 
 ### v0.1 dışında
 Yukarıda olmayan her şey v0.1 sonrasını bekler, örneğin:

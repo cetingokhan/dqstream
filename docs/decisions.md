@@ -29,8 +29,7 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 - **Date and version:** 2027-01-01, `0.1.0-rc.3` at commit `514b481` (issue [#203](https://github.com/cetingokhan/dqstream/issues/203))
 - **Goal:** to choose how the workers of a pipeline reach its required sinks: the highest rate first,
-  then the least memory and processor time. The [earlier entry](#required-sinks-of-several-workers-one-behind-a-lock-vs-a-producer-each-vs-one-producer-without-a-lock)
-  had chosen (c) for Kafka and (a) for the rest, without having tried (d).
+  then the least memory and processor time.
 - **Options:** (a) one sink behind a lock that is held for a publish; (b) a sink, and so a Kafka
   producer, for each worker; (c) a sink for each worker on one Kafka producer or HTTP client; (d) one
   task that owns the sinks, is handed the results over a bounded queue and publishes together what
@@ -42,14 +41,17 @@ How and when to add an entry is in the [project standards](standards.md#comparis
   Xeon 8452Y; an HTTP server that answers after 5 ms. Three or five runs in alternation, medians.
 - **Result:** the rates are in the table; with one worker, publishing in a task of its own costs
   nothing (442,000 against 443,000 records/s). With windows of 300 or 1,000 records (d) is the
-  fastest or within the noise of it, and with 100 it is 11 to 22% slower than (b), probably because
+  fastest or within the noise of it, and with 100 it is 11 to 20% slower than (b), probably because
   one task writes all the results. Memory is level except with windows of 100, where the lock peaks at
   119 MiB against 84 to 90 with 3 workers, and (d) at 166 against 140 for (b) with 6; processor time
   for each record is the same within 5%. The latency with three workers is the same for all, a median
   of 6 ms and a 99th percentile of 9 to 10. With a round trip of 0.5 ms (`tc netem`) the runs vary
   by up to a factor of two, and only the lock is clearly slower.
 - **Chosen:** (d): the fastest or level at the usual window sizes, for every sink and without a change
-  to the SDK. A sink for each worker stays possible where small windows make it worth it.
+  to the SDK. It replaces (c) for Kafka and (a) for the rest, which the
+  [earlier entry](#required-sinks-of-several-workers-one-behind-a-lock-vs-a-producer-each-vs-one-producer-without-a-lock)
+  chose without having tried (d). A sink for each worker stays possible where small windows make it
+  worth it.
 
 | Thousand records/s | (a) lock | (b) each | (c) shared | (d) one task |
 |---|---|---|---|---|

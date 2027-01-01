@@ -237,13 +237,13 @@ pipelines:
         checks: [{ kind: null_ratio, config: { max_null_ratio: 0.05 } }]
 ```
 
-- The default is 1, and 0 is refused. The results are the same with any number, with the same `id`;
+- The default is 1 and the most is 256. The results are the same with any number, with the same `id`;
   only their order between partitions differs.
 - Each worker is a consumer of the same group, so the broker gives it whole partitions. More workers
   than partitions gain nothing: those left over do nothing, and DQStream warns. With 3 partitions,
   2 workers are only as fast as the one that has two of them.
-- More workers than processor cores gain nothing either. What a number of them gains is
-  [measured](decisions.md).
+- Each worker needs about one processor core to itself, so do not expect more workers than cores to
+  gain anything. Up to 6 workers on 6 cores were [measured](decisions.md).
 - The workers share the sinks and notifiers. What they have ready at the same time is published
   together, so a required sink that fails holds up all of them.
 - They stop and [start again](#when-a-pipeline-stops) together, and [`/readyz`](#health) shows one

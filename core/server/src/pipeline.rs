@@ -85,6 +85,28 @@ struct Lanes {
     warned: AtomicBool,
 }
 
+impl Lanes {
+    /// Counts what one worker reads now. Returns how many all of them read and how many fit, the
+    /// first time that those are too many.
+    ///
+    /// # Arguments
+    ///
+    /// * `before` - what the worker read when it was last counted.
+    /// * `now` - what it reads now.
+    fn changed(&self, before: usize, now: usize) -> Option<(usize, usize)> {
+        let fits = self.fits?;
+        if before == now {
+            return None;
+        }
+        // In one step, so that no other worker sees the lanes of this one twice. It wraps, as an
+        // atomic addition does, if there are fewer now.
+        let change = now.wrapping_sub(before);
+        let read = self.read.fetch_add(change, Ordering::Relaxed);
+        let read = read.wrapping_add(change);
+        (read > fits && !self.warned.swap(true, Ordering::Relaxed)).then_some((read, fits))
+    }
+}
+
 /// Reads a share of the lanes, checks the records, hands the results over and commits.
 struct Worker {
     /// Name of the pipeline.
@@ -332,16 +354,11 @@ impl Worker {
     /// Counts the lanes this worker reads now, and warns, once for the pipeline, if all workers
     /// together read more than the memory budget holds.
     fn count_lanes(&mut self) {
-        let Some(fits) = self.lanes.fits else {
-            return;
-        };
         let before = std::mem::replace(&mut self.own_lanes, self.processor.lanes());
-        self.lanes.read.fetch_add(self.own_lanes, Ordering::Relaxed);
-        let read = self.lanes.read.fetch_sub(before, Ordering::Relaxed) - before;
-        if read > fits && !self.lanes.warned.swap(true, Ordering::Relaxed) {
+        if let Some((lanes, fits)) = self.lanes.changed(before, self.own_lanes) {
             warn!(
                 pipeline = %self.name,
-                lanes = read,
+                lanes,
                 fits,
                 "Reading more partitions than the memory budget holds by estimate"
             );
@@ -1976,6 +1993,8 @@ mod tests {
 
     /// Pipelines with several workers.
     mod several {
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+
         use tokio::sync::watch;
 
         use super::*;
@@ -2126,14 +2145,40 @@ mod tests {
                 .collect()
         }
 
+        /// Waits for `run`, and fails instead of hanging.
+        async fn in_time<T>(run: impl Future<Output = T>) -> T {
+            tokio::time::timeout(Duration::from_secs(60), run)
+                .await
+                .expect("an end in time")
+        }
+
+        #[test]
+        fn lanes_of_all_workers_are_held_against_the_budget_once() {
+            let lanes = crate::pipeline::Lanes {
+                read: AtomicUsize::new(0),
+                fits: Some(4),
+                warned: AtomicBool::new(false),
+            };
+            assert_eq!(lanes.changed(0, 3), None);
+            assert_eq!(lanes.changed(0, 1), None);
+            // Two lanes move from the first worker to the second.
+            assert_eq!(lanes.changed(3, 1), None);
+            assert_eq!(lanes.changed(1, 3), None);
+            assert_eq!(lanes.changed(3, 3), None);
+            assert_eq!(lanes.changed(1, 2), Some((5, 4)));
+            assert_eq!(lanes.changed(2, 3), None, "said once");
+        }
+
         #[tokio::test]
         async fn each_worker_commits_what_the_shared_sink_has_stored() {
             let stop = CancellationToken::new();
             let (mut runner, calls, mut stored) = pipeline(&[Then::Wait; 3], false, &stop);
-            let (outcome, ()) = tokio::join!(runner.run(), async {
+            let stopping = async {
                 let _ = stored.wait_for(|stored| *stored == 6).await;
                 stop.cancel();
-            });
+            };
+            let both = async { tokio::join!(runner.run(), stopping) };
+            let (outcome, ()) = in_time(both).await;
             outcome.expect("a clean end");
             assert_eq!(*stored.borrow(), 6);
             assert_eq!(
@@ -2150,7 +2195,8 @@ mod tests {
             ] {
                 let stop = CancellationToken::new();
                 let (mut runner, calls, _) = pipeline(&[then, Then::Wait], false, &stop);
-                let error = runner.run().await.expect_err("a failure").to_string();
+                let outcome = in_time(runner.run()).await;
+                let error = outcome.expect_err("a failure").to_string();
                 assert!(error.contains(expected), "{error}");
                 // Its second window is published, but it does not get to commit it.
                 assert_eq!(committed(&calls), lanes(&[("0", "0"), ("1", "1")]));
@@ -2162,7 +2208,8 @@ mod tests {
         async fn a_sink_that_fails_for_good_stops_every_worker_and_nothing_is_committed() {
             let stop = CancellationToken::new();
             let (mut runner, calls, _) = pipeline(&[Then::Wait; 3], true, &stop);
-            let error = runner.run().await.expect_err("a failure").to_string();
+            let outcome = in_time(runner.run()).await;
+            let error = outcome.expect_err("a failure").to_string();
             assert!(error.contains("no such sink"), "{error}");
             assert_eq!(committed(&calls), lanes(&[]));
         }
@@ -2181,9 +2228,7 @@ mod tests {
                 stop.cancel();
             };
             let both = async { tokio::join!(runner.run(), watching) };
-            let (outcome, ()) = tokio::time::timeout(Duration::from_secs(60), both)
-                .await
-                .expect("the state is reported");
+            let (outcome, ()) = in_time(both).await;
             outcome.expect("a clean end");
             drop(runner);
             assert_eq!(health.state("p"), Some(State::Stopped));

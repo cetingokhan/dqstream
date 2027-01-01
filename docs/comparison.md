@@ -76,10 +76,11 @@ The highest rate at which latency does not keep growing, by the
 
 > **Where DQStream is behind, and what comes next.** One pipeline uses little more than one processor.
 > With six checks, one process of DQStream therefore sustains about as much as Flink, which uses
-> almost all four processors. With [one check](#one-check) Arroyo and Flink sustain more. Workers,
-> which let one pipeline use several processors within one process, are described in
-> [issue #201](https://github.com/cetingokhan/dqstream/issues/201), and we plan to add them soon. The
-> comparison will be measured again with them. Until then, run several processes in one consumer group.
+> almost all four processors. With [one check](#one-check) Arroyo and Flink sustain more. These
+> figures were measured before a pipeline could have [several workers](running.md#several-workers),
+> which let it use several processors within one process
+> ([issue #201](https://github.com/cetingokhan/dqstream/issues/201)). The comparison will be measured
+> again with them.
 
 ## Load test
 

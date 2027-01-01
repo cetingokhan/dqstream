@@ -71,6 +71,8 @@ impl Publisher {
     /// notice, and none of them is told that its results are stored.
     pub(crate) async fn run(mut self, mut batches: mpsc::Receiver<Batch>) -> Result<(), Error> {
         let mut outcome = Ok(());
+        // Stopping waits for one failed attempt, not for one more with each batch that waited.
+        let mut gave_up = false;
         while let Some(first) = batches.recv().await {
             let mut results = first.results;
             let mut parts = vec![Part {
@@ -86,8 +88,14 @@ impl Publisher {
                 });
                 results.extend(next.results);
             }
-            match self.store(&mut results, &mut parts).await {
+            let stored = if gave_up {
+                Ok(false)
+            } else {
+                self.store(&mut results, &mut parts).await
+            };
+            match stored {
                 Ok(stored) => {
+                    gave_up = !stored;
                     if stored {
                         // A lane may have been taken away during the last attempt.
                         drop_revoked(&mut results, &mut parts);
@@ -235,6 +243,16 @@ mod tests {
         .expect("a result")
     }
 
+    fn publisher(sink: Sink, cancel_token: &CancellationToken) -> Publisher {
+        Publisher {
+            pipeline: "p".into(),
+            outputs: vec![("sinks[0]".into(), Box::new(sink))],
+            extras: Extras::start("p", Vec::new()),
+            cancel_token: cancel_token.clone(),
+            reporter: Health::default().reporter("p"),
+        }
+    }
+
     /// Queues the batches, publishes them, and returns the end of the publisher, the reply to
     /// each batch and whether the pipeline was cancelled.
     async fn publish(
@@ -255,14 +273,7 @@ mod tests {
         }
         drop(sender);
         let cancel_token = CancellationToken::new();
-        let publisher = Publisher {
-            pipeline: "p".into(),
-            outputs: vec![("sinks[0]".into(), Box::new(sink))],
-            extras: Extras::start("p", Vec::new()),
-            cancel_token: cancel_token.clone(),
-            reporter: Health::default().reporter("p"),
-        };
-        let outcome = publisher.run(receiver).await;
+        let outcome = publisher(sink, &cancel_token).run(receiver).await;
         let mut told = Vec::new();
         for reply in replies {
             told.push(reply.await.ok());
@@ -311,5 +322,36 @@ mod tests {
         assert!(matches!(outcome, Err(Error::Permanent(_))), "{outcome:?}");
         assert_eq!(told, [None, None]);
         assert!(cancelled);
+    }
+
+    #[tokio::test]
+    async fn stopping_waits_for_one_failed_attempt_and_not_for_one_of_each_worker() {
+        let published = Published::default();
+        let sink = Sink {
+            errors: vec![
+                Error::Transient("not now".into()),
+                Error::Transient("not now".into()),
+            ],
+            published: Arc::clone(&published),
+            loses: None,
+        };
+        let cancel_token = CancellationToken::new();
+        cancel_token.cancel();
+        let (sender, receiver) = mpsc::channel(1);
+        let workers = async move {
+            for id in ["a", "b"] {
+                let (reply, stored) = oneshot::channel();
+                let batch = Batch {
+                    results: vec![result(id, 1)],
+                    revoked: Revoked::default(),
+                    reply,
+                };
+                assert!(sender.send(batch).await.is_ok());
+                assert_eq!(stored.await, Ok(false));
+            }
+        };
+        let (outcome, ()) = tokio::join!(publisher(sink, &cancel_token).run(receiver), workers);
+        outcome.expect("a clean end");
+        assert_eq!(*published.lock().expect("no poisoned lock"), [vec!["a"]]);
     }
 }
