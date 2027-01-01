@@ -27,9 +27,9 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 
 ### One Kafka consumer with a network delay: the broker's send buffer vs larger fetches
 
-- **Date and version:** 2027-01-02, `0.1.0-rc.3` at commit `1533c52` of
-  [#227](https://github.com/cetingokhan/dqstream/pull/227), where a single consumer has the settings it
-  has without that change
+- **Date and version:** 2027-01-02, `0.1.0-rc.3` at commit `1533c52`, which is on `main` as
+  part of `d306d7c` ([#227](https://github.com/cetingokhan/dqstream/pull/227)); a single consumer has
+  the same settings before and after it
 - **Goal:** to find out why one consumer does not keep up with 300,000 records/s once the round trip
   is 0.5 ms, and what to change.
 - **Options:** (a) as it is: 1 MiB for each partition in a fetch, and a broker with its default
