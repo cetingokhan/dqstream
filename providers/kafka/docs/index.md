@@ -50,6 +50,24 @@ not depend on how long the brokers were away. The same holds while a commit or a
 and the consumer is only kept in its group. Permanent errors still stop the
 pipeline, as [below](#when-the-pipeline-stops).
 
+### Brokers on another machine
+
+A source reads over one connection to each broker. How much a broker sends before it hears back is
+limited by its setting `socket.send.buffer.bytes`, 100 KiB by default, so one connection gets slower
+as the round trip gets longer. With a round trip of 0.5 ms it carried about 320 MB/s in our
+measurement, where the same connection needs 320 MB/s for 300,000 records/s of 1 KiB. If you run
+the brokers and expect more than about 200 MB/s from one of them, let the operating system choose:
+
+```properties
+# server.properties of each broker; takes effect after a restart
+socket.send.buffer.bytes=-1
+```
+
+With it, one source kept up with 500,000 records/s at the same round trip. Without it, a source that
+falls behind can stay behind: each fetch then brings 1 MiB of a partition, the last batch in it is cut
+off, and the client throws that part away and fetches it again. With batches of about 0.6 MB that was
+43% of what arrived. The measurements are in [decisions](../../../docs/decisions.md).
+
 ## Output: `kafka`
 
 Writes one message per result, in the format of the
