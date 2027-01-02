@@ -6,8 +6,14 @@
 use std::{
     cell::Cell,
     fs,
+    io::{Read, Write},
+    net::{SocketAddr, TcpStream},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -24,6 +30,137 @@ const GROUP: &str = "/sys/fs/cgroup/tool";
 /// How often the memory of a limited tool is read: finding the shared pages of a large process
 /// takes the kernel a few milliseconds.
 const MEMORY_EVERY: Duration = Duration::from_millis(500);
+/// Where a measured engine serves its metrics. Fixed, so that the driver knows it without
+/// reading the log; only one engine runs at a time.
+const METRICS_ADDRESS: &str = "127.0.0.1:9464";
+/// How often the metrics are scraped.
+const SCRAPE_EVERY: Duration = Duration::from_secs(1);
+/// How long one scrape may take, which is how long the engine allows.
+const SCRAPE_PATIENCE: Duration = Duration::from_secs(5);
+/// How long the engine has to answer its first scrape.
+const FIRST_SCRAPE: Duration = Duration::from_secs(10);
+
+/// Whether the measured engine serves metrics.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Metrics {
+    /// No address is set, as in a default installation.
+    #[default]
+    Off,
+    /// The address is set and nothing scrapes it.
+    On,
+    /// The address is set and scraped once a second.
+    Scraped,
+}
+
+impl Metrics {
+    /// The mode with this name on the command line.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - `off`, `on` or `scraped`.
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        match name {
+            "off" => Some(Self::Off),
+            "on" => Some(Self::On),
+            "scraped" => Some(Self::Scraped),
+            _ => None,
+        }
+    }
+
+    /// The name on the command line and in the report.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::On => "on",
+            Self::Scraped => "scraped",
+        }
+    }
+}
+
+/// Scrapes the metrics of the engine from a thread of its own until it is dropped.
+#[derive(Debug)]
+struct Scraper {
+    /// Set when the engine is dropped.
+    stop: Arc<AtomicBool>,
+    /// What the scrapes gave so far.
+    seen: Arc<Scrapes>,
+    /// When the scraping began.
+    since: Instant,
+}
+
+/// What the scrapes of one engine gave.
+#[derive(Debug, Default)]
+struct Scrapes {
+    /// Scrapes that were answered with all the text.
+    answered: AtomicU64,
+    /// Scrapes that were not, after the first one that was.
+    failed: AtomicU64,
+    /// Bytes of the last answer.
+    bytes: AtomicU64,
+}
+
+impl Scraper {
+    /// Starts scraping.
+    fn start() -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let seen = Arc::new(Scrapes::default());
+        let (stopped, scrapes) = (Arc::clone(&stop), Arc::clone(&seen));
+        thread::spawn(move || {
+            // From one start to the next, so that the time a scrape takes does not add up.
+            let mut due = Instant::now();
+            while !stopped.load(Ordering::Relaxed) {
+                match scrape() {
+                    Some(bytes) => {
+                        scrapes.answered.fetch_add(1, Ordering::Relaxed);
+                        scrapes.bytes.store(bytes, Ordering::Relaxed);
+                    }
+                    // Before the first answer the engine may not listen yet.
+                    None if scrapes.answered.load(Ordering::Relaxed) > 0
+                        && !stopped.load(Ordering::Relaxed) =>
+                    {
+                        scrapes.failed.fetch_add(1, Ordering::Relaxed);
+                    }
+                    None => {}
+                }
+                due += SCRAPE_EVERY;
+                thread::sleep(due.saturating_duration_since(Instant::now()));
+            }
+        });
+        Self {
+            stop,
+            seen,
+            since: Instant::now(),
+        }
+    }
+}
+
+impl Drop for Scraper {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        println!(
+            "  metrics: {} scrapes answered, the last with {} bytes",
+            self.seen.answered.load(Ordering::Relaxed),
+            self.seen.bytes.load(Ordering::Relaxed)
+        );
+    }
+}
+
+/// Asks the engine for its metrics once and reads all of the answer: its length in bytes, or
+/// `None` if it did not answer with them.
+fn scrape() -> Option<u64> {
+    let address: SocketAddr = METRICS_ADDRESS.parse().ok()?;
+    let mut stream = TcpStream::connect_timeout(&address, SCRAPE_PATIENCE).ok()?;
+    stream.set_read_timeout(Some(SCRAPE_PATIENCE)).ok()?;
+    stream.set_write_timeout(Some(SCRAPE_PATIENCE)).ok()?;
+    stream
+        .write_all(b"GET /metrics HTTP/1.1\r\nHost: bench\r\n\r\n")
+        .ok()?;
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).ok()?;
+    answer
+        .starts_with(b"HTTP/1.1 200")
+        .then_some(answer.len() as u64)
+}
 
 /// What the process has used so far.
 #[derive(Debug, Clone, Copy, Default)]
@@ -45,6 +182,8 @@ pub(crate) struct Engine {
     child: Child,
     /// The control group of a limited tool.
     group: Option<Group>,
+    /// What scrapes its metrics, if anything does.
+    scraper: Option<Scraper>,
 }
 
 impl Drop for Engine {
@@ -174,6 +313,7 @@ impl Engine {
     /// * `cores` - hold the process to this many processor cores (Linux, with `taskset`).
     /// * `limits` - run it in a control group with these limits instead.
     /// * `processes` - how many of them share the work, as members of one consumer group.
+    /// * `metrics` - whether it serves metrics, and whether they are scraped.
     pub(crate) fn start(
         binary: &Path,
         directory: &Path,
@@ -181,6 +321,7 @@ impl Engine {
         cores: Option<usize>,
         limits: Option<Limits>,
         processes: usize,
+        metrics: Metrics,
     ) -> Result<Self> {
         fs::write(directory.join("pipelines.yaml"), pipelines)?;
         let mut command = match cores {
@@ -210,8 +351,16 @@ impl Engine {
             .env("RUST_LOG", "warn")
             .env_remove("DQSTREAM_PIPELINES_PATH")
             .env_remove("DQSTREAM_HEALTH_ADDRESS")
+            .env_remove("DQSTREAM_METRICS_ADDRESS")
             .stderr(Stdio::null());
-        Self::spawn(command, directory, limits)
+        if metrics != Metrics::Off {
+            command.env("DQSTREAM_METRICS_ADDRESS", METRICS_ADDRESS);
+        }
+        let mut engine = Self::spawn(command, directory, limits)?;
+        if metrics == Metrics::Scraped {
+            engine.scraper = Some(Scraper::start());
+        }
+        Ok(engine)
     }
 
     /// Starts the adapter of another tool.
@@ -270,7 +419,11 @@ impl Engine {
             .stdout(log)
             .spawn()
             .context("cannot start the engine")?;
-        Ok(Self { child, group })
+        Ok(Self {
+            child,
+            group,
+            scraper: None,
+        })
     }
 
     /// Fails if the engine has stopped.
@@ -282,6 +435,17 @@ impl Engine {
             .map_or(Ok(0), |group| group.number("memory.events", "oom_kill"))?;
         ensure!(killed == 0, "the engine needed more memory than its limit");
         ensure!(status.is_none(), "the engine stopped: {status:?}");
+        if let Some(scraper) = &self.scraper {
+            // A run that is meant to be scraped and is not would be measured as something else.
+            let late = scraper.since.elapsed() > FIRST_SCRAPE;
+            let answered = scraper.seen.answered.load(Ordering::Relaxed);
+            ensure!(
+                answered > 0 || !late,
+                "the engine does not answer on {METRICS_ADDRESS}"
+            );
+            let failed = scraper.seen.failed.load(Ordering::Relaxed);
+            ensure!(failed == 0, "{failed} scrapes of {METRICS_ADDRESS} failed");
+        }
         Ok(())
     }
 
@@ -347,4 +511,18 @@ fn ps_usage(process: u32) -> Result<Usage> {
         charged_kib: None,
         cpu_seconds,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Metrics;
+
+    #[test]
+    fn knows_the_ways_to_measure_metrics_by_name() {
+        for metrics in [Metrics::Off, Metrics::On, Metrics::Scraped] {
+            assert_eq!(Metrics::parse(metrics.name()), Some(metrics));
+        }
+        assert_eq!(Metrics::parse("yes"), None);
+        assert_eq!(Metrics::default(), Metrics::Off);
+    }
 }

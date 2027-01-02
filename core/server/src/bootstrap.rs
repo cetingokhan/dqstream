@@ -19,14 +19,19 @@ use tracing_subscriber::{EnvFilter, fmt};
 
 use crate::{
     config::{AppConfig, CONFIG_VERSION, PipelinesFile, SourceConfig},
-    connections,
+    connections, metrics,
 };
 
 /// Prefix of the environment variables that override `config.toml`.
 const ENV_PREFIX: &str = "DQSTREAM_";
 
 /// The settings that the environment may override, as `config.toml` names them.
-const ENV_KEYS: [&str; 3] = ["pipelines_path", "health_address", "memory_budget_mib"];
+const ENV_KEYS: [&str; 4] = [
+    "pipelines_path",
+    "health_address",
+    "metrics_address",
+    "memory_budget_mib",
+];
 
 /// Separator for nested keys, so that `_` stays part of a key name.
 const ENV_NESTING_SEPARATOR: &str = "__";
@@ -80,6 +85,14 @@ pub fn load_config(file: Option<&Path>) -> Result<AppConfig, Error> {
         )
         .extract()
         .map_err(|e| Error::Config(e.to_string()))?;
+    if let (Some(health), Some(metrics)) = (config.health_address, config.metrics_address)
+        && metrics::clash(health, metrics)
+    {
+        return Err(Error::Config(format!(
+            "metrics_address {metrics} and health_address {health} cannot both be listened on: \
+             give them different ports"
+        )));
+    }
 
     info!("Configuration loaded successfully");
     Ok(config)
@@ -729,6 +742,58 @@ mod tests {
             let config = load_config(None).map_err(|e| e.to_string())?;
 
             assert_eq!(config.pipelines_path, "a.yaml");
+            Ok(())
+        });
+    }
+
+    #[test]
+    #[expect(
+        clippy::result_large_err,
+        reason = "the closure signature is fixed by figment::Jail"
+    )]
+    fn the_metrics_address_is_read_from_the_file_and_the_environment() {
+        Jail::expect_with(|jail| {
+            assert_eq!(
+                load_config(None)
+                    .map_err(|e| e.to_string())?
+                    .metrics_address,
+                None
+            );
+
+            jail.create_file("config.toml", r#"metrics_address = "127.0.0.1:9100""#)?;
+            let config = load_config(None).map_err(|e| e.to_string())?;
+            assert_eq!(config.metrics_address, "127.0.0.1:9100".parse().ok());
+
+            jail.set_env("DQSTREAM_METRICS_ADDRESS", "127.0.0.1:9200");
+            let config = load_config(None).map_err(|e| e.to_string())?;
+            assert_eq!(config.metrics_address, "127.0.0.1:9200".parse().ok());
+            Ok(())
+        });
+    }
+
+    #[test]
+    #[expect(
+        clippy::result_large_err,
+        reason = "the closure signature is fixed by figment::Jail"
+    )]
+    fn refuses_metrics_on_the_address_of_the_health_probes() {
+        Jail::expect_with(|jail| {
+            jail.create_file(
+                "config.toml",
+                "health_address = \"0.0.0.0:9000\"\nmetrics_address = \"127.0.0.1:9000\"\n",
+            )?;
+            let error = load_config(None).expect_err("a refusal").to_string();
+            assert!(
+                error.contains("metrics_address") && error.contains("health_address"),
+                "{error}"
+            );
+
+            // The system picks a port for each.
+            jail.create_file(
+                "config.toml",
+                "health_address = \"127.0.0.1:0\"\nmetrics_address = \"127.0.0.1:0\"\n",
+            )?;
+            assert!(load_config(None).is_ok());
             Ok(())
         });
     }

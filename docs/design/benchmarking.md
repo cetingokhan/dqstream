@@ -24,7 +24,9 @@ experiments from two papers:
 ## Principles
 
 1. **Measure from outside.** The driver generates, observes and measures; `dqstream` runs
-   unchanged and reports nothing about itself.
+   unchanged, and nothing it reports about itself is used. With `--metrics scraped` the driver
+   reads its [metrics](../running.md#metrics) once a second, only to measure what serving them
+   costs.
 2. **A wrong result voids the run.** The driver knows what every window must say.
 3. **Time counts from when a record was due,** not from when it was sent or read, so that waiting
    is not left out (coordinated omission).

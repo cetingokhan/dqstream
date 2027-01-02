@@ -15,7 +15,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
-use crate::{extras::Extras, health::Reporter, pipeline::RETRY};
+use crate::{extras::Extras, health::Reporter, metrics::Meter, pipeline::RETRY};
 
 /// Lanes taken away from a worker while its batch waits: written by the worker, and read before
 /// each attempt to publish.
@@ -24,6 +24,8 @@ pub(crate) type Revoked = Arc<Mutex<Vec<u32>>>;
 /// The results of the windows that one worker completed together. A worker waits for its reply
 /// before it sends another, so there is one for each worker at most.
 pub(crate) struct Batch {
+    /// The number of the worker, which the metrics keep for each lane.
+    pub worker: usize,
     /// What to publish.
     pub results: Vec<CheckResult>,
     /// Lanes whose results are not to be published any more. It is kept for each batch, because
@@ -36,6 +38,8 @@ pub(crate) struct Batch {
 
 /// A batch whose results were put together with those of others, in order.
 struct Part {
+    /// As in [`Batch`].
+    worker: usize,
     /// How many of the results are its own.
     count: usize,
     /// As in [`Batch`].
@@ -56,6 +60,8 @@ pub(crate) struct Publisher {
     pub cancel_token: CancellationToken,
     /// Told when publishing fails and when it works again.
     pub reporter: Reporter,
+    /// Counts what was stored and the attempts that failed, if metrics are served.
+    pub meter: Option<Arc<Meter>>,
 }
 
 impl Publisher {
@@ -76,12 +82,14 @@ impl Publisher {
         while let Some(first) = batches.recv().await {
             let mut results = first.results;
             let mut parts = vec![Part {
+                worker: first.worker,
                 count: results.len(),
                 revoked: first.revoked,
                 reply: first.reply,
             }];
             while let Ok(next) = batches.try_recv() {
                 parts.push(Part {
+                    worker: next.worker,
                     count: next.results.len(),
                     revoked: next.revoked,
                     reply: next.reply,
@@ -99,6 +107,16 @@ impl Publisher {
                     if stored {
                         // A lane may have been taken away during the last attempt.
                         drop_revoked(&mut results, &mut parts);
+                        if let Some(meter) = &self.meter {
+                            // Those of each worker on their own: the metrics keep which worker
+                            // has a lane.
+                            let mut rest = results.as_slice();
+                            for part in &parts {
+                                let (own, others) = rest.split_at(part.count.min(rest.len()));
+                                meter.add(part.worker, own);
+                                rest = others;
+                            }
+                        }
                         self.extras.offer(results);
                     }
                     for part in parts {
@@ -142,13 +160,17 @@ impl Publisher {
                 self.reporter.publishing(false);
                 return Ok(true);
             }
-            for ((name, output), stored) in self.outputs.iter_mut().zip(&mut stored) {
+            let outputs = self.outputs.iter_mut().zip(&mut stored).enumerate();
+            for (at, ((name, output), stored)) in outputs {
                 if *stored {
                     continue;
                 }
                 match output.publish(results).await {
                     Ok(()) => *stored = true,
                     Err(Error::Transient(e)) => {
+                        if let Some(meter) = &self.meter {
+                            meter.failed(at);
+                        }
                         warn!(%pipeline, sink = %name, error = %e, "Publish failed, trying again");
                     }
                     Err(e) => return Err(e),
@@ -247,9 +269,10 @@ mod tests {
         Publisher {
             pipeline: "p".into(),
             outputs: vec![("sinks[0]".into(), Box::new(sink))],
-            extras: Extras::start("p", Vec::new()),
+            extras: Extras::start("p", Vec::new(), None),
             cancel_token: cancel_token.clone(),
             reporter: Health::default().reporter("p"),
+            meter: None,
         }
     }
 
@@ -264,6 +287,7 @@ mod tests {
         for (results, revoked) in batches {
             let (reply, stored) = oneshot::channel();
             let batch = Batch {
+                worker: 0,
                 results,
                 revoked,
                 reply,
@@ -342,6 +366,7 @@ mod tests {
             for id in ["a", "b"] {
                 let (reply, stored) = oneshot::channel();
                 let batch = Batch {
+                    worker: 0,
                     results: vec![result(id, 1)],
                     revoked: Revoked::default(),
                     reply,

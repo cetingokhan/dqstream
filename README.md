@@ -78,7 +78,8 @@ and the [conformance tests](sdk/src/conformance.rs) every source and output must
 | [Container image, and archives for Linux and macOS](docs/running.md#installing) | Release candidate |
 | [Helm chart](deploy/helm/dqstream/README.md) for Kubernetes | Release candidate |
 | YAML configuration, refused with a message when it cannot work | Works |
-| Checks for ranges, volume and freshness; baselines for text categories; metrics; ready-made alerts for services such as Slack | [Planned](docs/projectplan.en.md#8-milestones) |
+| [Metrics for Prometheus](docs/running.md#metrics), served by the engine | Works, names may change |
+| Checks for ranges, volume and freshness; baselines for text categories; ready-made alerts for services such as Slack | [Planned](docs/projectplan.en.md#8-milestones) |
 
 ## Getting started
 
@@ -123,6 +124,7 @@ override it.
 |---|---|
 | `DQSTREAM_PIPELINES_PATH` | Path of the pipeline definitions file (default `pipelines.yaml`) |
 | `DQSTREAM_HEALTH_ADDRESS` | Where to answer health probes, such as `0.0.0.0:9000` |
+| `DQSTREAM_METRICS_ADDRESS` | Where to serve [metrics for Prometheus](docs/running.md#metrics), such as `0.0.0.0:9464` |
 | `DQSTREAM_MEMORY_BUDGET_MIB` | Refuse to start if the pipelines can need more memory by [estimate](docs/running.md#memory-budget) |
 | `RUST_LOG` | Log filter, for example `info` or `debug` |
 

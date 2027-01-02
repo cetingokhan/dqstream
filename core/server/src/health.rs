@@ -94,6 +94,16 @@ impl Health {
             .copied()
     }
 
+    /// A copy of the state of every pipeline, in the order of their names.
+    pub(crate) fn states(&self) -> Vec<(String, State)> {
+        self.pipelines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(pipeline, state)| (pipeline.clone(), *state))
+            .collect()
+    }
+
     /// The status line and body that answer a request.
     ///
     /// # Arguments

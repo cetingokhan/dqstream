@@ -98,6 +98,7 @@ Two files: the settings of the process, and the pipelines.
 |---|---|---|---|
 | `pipelines_path` | `DQSTREAM_PIPELINES_PATH` | `pipelines.yaml` | The [pipeline file](contracts.md#configuration-version) |
 | `health_address` | `DQSTREAM_HEALTH_ADDRESS` | not set | Where to answer [health probes](#health) |
+| `metrics_address` | `DQSTREAM_METRICS_ADDRESS` | not set | Where to serve [metrics](#metrics) |
 | `memory_budget_mib` | `DQSTREAM_MEMORY_BUDGET_MIB` | not set | The [memory budget](#memory-budget), in MiB |
 
 `config.toml` is read from the working directory if it is there; a file named with `--config` has
@@ -189,6 +190,7 @@ The estimate adds up:
 | `schema_drift` | For each partition and check, the listed names with 32 bytes more for each, and 136 bytes for each of `max_names`; three times as much for each of its results, on top of the usual |
 | [Listed records](#records-that-break-a-rule) | `violations.max_records` of them, or `window_size` if less, for each partition and check |
 | [Alert counters](#alerts-after-several-failing-windows) | As many windows as they can remember, and the copy that is saved |
+| [Metrics](#metrics) | With `metrics_address` set, for each series 96 bytes and its labels as one line of the response text, nine times: the text that is served, the one being written with room to grow and its copy that is served next, and an older one for each of 4 connections. That is about 1.4 KiB for each series, where the text of one is about 100 bytes. The numbers behind it are counted three times |
 | Results | For each worker, those of the windows that 10,000 records can complete, and one more window of each partition, at 4 KiB a result, 1 KiB more for each field if it is about a record, and its listed records; twice, for the copy a sink writes, and 9 times more for each optional sink and notifier, which may have that many batches waiting |
 
 Small windows cost the most in results: with `window_size: 1`, one batch gives 10,000 results for
@@ -586,3 +588,110 @@ A broker that cannot be reached shows as `retrying` only once the client reports
 few seconds; after a read error, a pipeline counts as `running` again when records arrive or a
 minute passes without another error. The endpoint has no authentication: keep it off public
 networks.
+
+## Metrics
+
+With `metrics_address` set, for example `0.0.0.0:9464`, DQStream answers `GET /metrics` on that
+address in the Prometheus text format (version 0.0.4). Prometheus, or any other tool that reads
+that format, can collect it. Without the setting no port is opened and nothing is counted.
+
+```toml
+metrics_address = "0.0.0.0:9464"
+```
+
+It needs a port of its own: with the port of `health_address`, DQStream refuses to start and
+`dqstream check` fails, unless the two have different IP addresses and neither is `0.0.0.0` or
+`::`. Port 0, which lets the system choose, may be given to both. The endpoint has no
+authentication and no TLS, and it shows the names of your pipelines, fields and checks: keep it
+off public networks. It shows no value of a record and no text of a message.
+
+| Name | Type | Labels | Meaning |
+|---|---|---|---|
+| `dqstream_build_info` | gauge, always 1 | `version` | The version that runs |
+| `dqstream_windows_total` | counter | `pipeline` | Windows whose results were stored |
+| `dqstream_records_total` | counter | `pipeline` | Records of those windows |
+| `dqstream_malformed_records_total` | counter | `pipeline` | Records of those windows that could not be read |
+| `dqstream_check_results_total` | counter | `pipeline`, `target`, `check`, `status` | Stored results of a check, for each `status`: `passed`, `failed`, `error` |
+| `dqstream_check_violations_total` | counter | `pipeline`, `target`, `check` | Records that broke the rule of the check |
+| `dqstream_check_failed` | gauge, 0 or 1 | `pipeline`, `target`, `check`, `lane` | Whether the last stored window of the lane failed |
+| `dqstream_check_observed` | gauge | `pipeline`, `target`, `check`, `lane` | What the check measured in that window |
+| `dqstream_check_threshold` | gauge | `pipeline`, `target`, `check` | The limit the check last compared with |
+| `dqstream_check_alert_firing` | gauge, 0 or 1 | `pipeline`, `target`, `check`, `lane` | Whether a check with [`alert_after`](#alerts-after-several-failing-windows) alerts |
+| `dqstream_last_result_timestamp_seconds` | gauge | `pipeline`, `lane` | When results of the lane were last stored |
+| `dqstream_pipeline_state` | gauge, 0 or 1 | `pipeline`, `state` | 1 for the state of the pipeline as `/readyz` names it, 0 for the two others |
+| `dqstream_sink_failures_total` | counter | `pipeline`, `sink` | Failed attempts to give results to a sink or a notifier |
+| `dqstream_sink_dropped_results_total` | counter | `pipeline`, `sink` | Results an optional sink or a notifier asked for and did not get |
+| `dqstream_pipeline_restarts_total` | counter | `pipeline` | Times the pipeline was [started again](#when-a-pipeline-stops) after it had stopped |
+
+The names and labels may change before 1.0.
+
+What is counted, and when:
+
+- A window is counted once every required sink has stored its results, and before its positions
+  are committed. If its partition was taken away while the results were stored, it is not
+  counted. A window that is read again after a restart or a rebalance is counted again, as
+  its results are published again.
+- The series and counters are those of the whole pipeline, whatever the number of its
+  [workers](#several-workers): nothing is counted for each worker, and a partition has its
+  series once, whichever worker reads it.
+- `lane` is the partition of a Kafka topic. The series with a `lane` are removed when the
+  partition is taken away from this process, and the counters stay. A partition that only
+  moves from one worker to another keeps them.
+- The series with a `lane` and `dqstream_check_threshold` describe the last stored window. They
+  are there from the first window that is stored, and they are removed when the pipeline stops
+  or holds no partition any more. After a pipeline is
+  [started again](#when-a-pipeline-stops) they are missing until a window closes. While a
+  pipeline is `retrying` they keep their last values.
+- Counters start from zero when the process starts. They go on when a single pipeline is
+  started again.
+- The gauges show the last window only: what closed between two scrapes is seen in the counters
+  and not in `dqstream_check_observed` or `dqstream_check_alert_firing`. The exact figures of
+  every window are in the [results](contracts.md), which have ids.
+- `sink` is the place in the pipeline file, such as `sinks[0]` or `notifiers[1]`, so it can be a
+  notifier. In a query that matches with `=~`, escape the bracket: `sink=~"sinks\\[.*"`.
+- `dqstream_sink_failures_total` counts each attempt that failed: every retry of a required sink,
+  and every delivery an optional sink or a notifier refused.
+  `dqstream_sink_dropped_results_total` counts results that are lost for an optional sink or a
+  notifier: its queue was full, a delivery failed, or the pipeline stopped before they were
+  given. Only results its `publish` setting asks for are counted, and for a notifier only
+  results whose alert is firing. A required sink has no such series: it is tried until it has
+  stored the results, and what a pipeline that stops or a partition that is taken away leaves
+  unstored is read again. When a pipeline stops, the batch that was
+  being given is counted as dropped, though the receiver may have taken part of it.
+- `dqstream_check_violations_total` stays 0 for a check that does not judge single records, such
+  as `psi_drift` and `numeric_statistics`, even when it fails.
+- `dqstream_check_observed` and `dqstream_check_threshold` have the unit of the check: a ratio
+  for most, a PSI for `psi_drift`. A check without a single measure or limit has no such series.
+  The limit is the one of the last result that had one, whatever its lane; the built-in checks
+  take it from their settings, so it is the same for every lane.
+
+For alerts:
+
+- `dqstream_check_failed` has no series while the last result of the lane is an `error`, so an
+  alert on `== 1` ends when a failing check starts to give errors. Watch
+  `dqstream_check_results_total{status="error"}` next to it. `psi_drift` gives `error` for every
+  window with fewer than `min_samples` values.
+- An alert on `dqstream_check_failed == 1` or `dqstream_check_alert_firing == 1` ends and
+  begins again when its pipeline is started again, as their series are missing in between.
+- `dqstream_last_result_timestamp_seconds` has no series while this process holds no partition
+  of the topic, and before the first window of a partition is stored. An alert on its age needs
+  `absent()` or `dqstream_pipeline_state` next to it. `max by (pipeline)` gives the newest
+  result among the partitions this process holds.
+- A pipeline that stops is started again after 10 seconds at first, so its `stopped` state
+  often falls between two scrapes. `increase(dqstream_pipeline_restarts_total[15m]) > 0` shows
+  it; an attempt to start it that fails is not counted, and leaves the state `stopped`.
+- Once no pipeline is running the process exits, and the endpoint goes with it: alert on `up`
+  as well.
+
+A pipeline does not wait for a scrape or for its client: the numbers are updated once for each
+batch of windows, and the text is written from a copy of them on a thread of its own, at most
+once a second. The copy is made while the pipeline cannot add to its numbers, which takes the
+time of copying them. Four scrapes are answered at a time and a fifth waits. A client that takes
+more than 5 seconds to ask and to read the answer is cut off, and one that sends more than
+16 KiB gets no answer.
+
+With C checks, L lanes and S sinks and notifiers, R of them required sinks, a pipeline has at
+most `7 + 5C + 3CL + L + 2S - R` series, and the process has one more for its version: 81 for
+5 checks, 3 lanes and 1 sink, and 6,210 for 20 checks, 100 lanes and 2 sinks, one of them
+optional. A series takes about 100 bytes of the response; what
+the [memory budget](#memory-budget) counts for it is more.

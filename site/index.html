@@ -376,7 +376,8 @@ pipelines:
     <li><h3>Checked before it runs</h3><p>Unknown settings are refused with a message that names them, and
     <code>dqstream check</code> validates a file without reading a record.</p></li>
     <li><h3>Observable</h3><p><code>/livez</code> and <code>/readyz</code> report every pipeline as
-    running, retrying or stopped.</p></li>
+    running, retrying or stopped, and <code>/metrics</code> serves counts and last values of every
+    check for Prometheus.</p></li>
     <li><h3>Light</h3><p>Memory stays bounded and is <a href="docs/benchmarks.html">measured and
     published</a>. Payloads are borrowed from the broker client without a copy.</p></li>
     <li><h3>Not tied to one broker</h3><p>The engine knows no external system. Each broker is a
@@ -685,7 +686,7 @@ pipelines:
         <li>Records that break a rule, by position</li>
         <li><code>alert_after</code>, kept across restarts</li>
         <li>At-least-once delivery, rebalances, TLS and SASL</li>
-        <li>Health probes, <code>dqstream check</code>, a memory budget</li>
+        <li>Health probes, metrics for Prometheus, <code>dqstream check</code>, a memory budget</li>
         <li>Container image, Helm chart, Linux and macOS archives, as release candidates</li>
       </ul>
     </div>
@@ -696,7 +697,7 @@ pipelines:
         <li>More brokers, Apache Iggy first</li>
         <li>Formats other than JSON</li>
         <li>Kerberos and OAuth logins for Kafka</li>
-        <li>Metrics, and ready-made alerts for services such as Slack</li>
+        <li>Ready-made alerts for services such as Slack</li>
       </ul>
       <p><a href="https://github.com/cetingokhan/dqstream#what-works-today">The full table</a> and the
       <a href="https://github.com/cetingokhan/dqstream/blob/main/docs/projectplan.en.md">plan</a>.</p>

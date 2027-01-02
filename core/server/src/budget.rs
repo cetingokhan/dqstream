@@ -13,7 +13,10 @@ use dqstream_processor::Footprint;
 use dqstream_sdk::{Error, Output, Source};
 use tracing::{info, warn};
 
-use crate::extras::{Extra, QUEUE, Receiver};
+use crate::{
+    extras::{Extra, QUEUE, Receiver},
+    metrics::Shape,
+};
 
 /// What the program takes before the pipelines hold anything: code, threads and idle clients.
 /// Not derived but rounded up from measured peaks of one pipeline at a steady load, 12 to 19 MiB,
@@ -38,6 +41,8 @@ pub(crate) struct Pipeline<'a> {
     pub extras: &'a [Extra],
     /// What the processor of a worker can hold.
     pub footprint: Footprint,
+    /// Its series, if metrics are served.
+    pub metrics: Option<&'a Shape>,
 }
 
 /// What a pipeline can need, in bytes, by what holds it.
@@ -50,6 +55,8 @@ struct Needs {
     windows: u64,
     /// Results on their way to the sinks, queued ones included.
     results: u64,
+    /// The series of `/metrics` and the copies of the response text.
+    metrics: u64,
 }
 
 impl Needs {
@@ -59,6 +66,7 @@ impl Needs {
             .saturating_add(self.sinks)
             .saturating_add(self.windows)
             .saturating_add(self.results)
+            .saturating_add(self.metrics)
     }
 }
 
@@ -104,6 +112,8 @@ impl Pipeline<'_> {
             sinks: sinks as u64,
             windows: self.footprint.open_windows(lanes),
             results: results.saturating_mul(batches),
+            // Once for the pipeline: its workers share the series.
+            metrics: self.metrics.map_or(0, |shape| shape.bytes(lanes)),
         }
     }
 
@@ -181,13 +191,15 @@ pub(crate) fn check(budget_mib: NonZeroU64, pipelines: &[Pipeline<'_>]) -> Resul
             // Writing to a `String` cannot fail.
             let _ = write!(
                 parts,
-                "; pipeline '{}' {} MiB (source {}, sinks {}, open windows {}, results {})",
+                "; pipeline '{}' {} MiB (source {}, sinks {}, open windows {}, results {}, \
+                 metrics {})",
                 pipeline.name,
                 mib(needs.total()),
                 mib(needs.source),
                 mib(needs.sinks),
                 mib(needs.windows),
                 mib(needs.results),
+                mib(needs.metrics),
             );
         }
         return Err(Error::Config(format!(
@@ -240,6 +252,7 @@ mod tests {
     };
 
     use super::{MIB, Pipeline, check, total};
+    use crate::metrics::Shape;
 
     /// A check that says it holds 1 MiB.
     struct Heavy;
@@ -333,10 +346,53 @@ mod tests {
             outputs: &outputs,
             extras: &[],
             footprint: processor.footprint(10_000).expect("the check builds"),
+            metrics: None,
         }];
 
         assert!(total(&pipelines, 1) >= usize::MAX as u64);
         assert!(check(NonZeroU64::new(1024).expect("not zero"), &pipelines).is_err());
+    }
+
+    /// The series of a pipeline with this many checks.
+    fn series(checks: usize) -> Shape {
+        let mut shape = Shape::new("budget");
+        for check in 0..checks {
+            shape.check("amount", &format!("check_{check}"));
+        }
+        shape
+    }
+
+    #[test]
+    fn counts_the_series_when_metrics_are_served() {
+        let processor = heavy();
+        let pipeline = |metrics| {
+            [Pipeline {
+                name: "budget",
+                sources: vec![&Silent],
+                outputs: &[],
+                extras: &[],
+                footprint: processor.footprint(10_000).expect("the check builds"),
+                metrics,
+            }]
+        };
+        let mib = |n| NonZeroU64::new(n).expect("not zero");
+
+        // Fewer partitions fit: each takes its series as well.
+        let few = series(200);
+        let without = check(mib(64), &pipeline(None)).expect("it fits");
+        let with = check(mib(64), &pipeline(Some(&few))).expect("it fits");
+        assert!(with < without, "{with} and {without}");
+        assert!(total(&pipeline(Some(&few)), with) <= 64 * MIB);
+        assert!(total(&pipeline(Some(&few)), with + 1) > 64 * MIB);
+
+        // What fits without them is refused with them, and the message says why.
+        let many = series(5000);
+        assert!(check(mib(24), &pipeline(None)).is_ok());
+        let refused = check(mib(24), &pipeline(Some(&many))).map_err(|e| e.to_string());
+        assert!(
+            matches!(&refused, Err(e) if e.contains("metrics")),
+            "{refused:?}"
+        );
     }
 
     #[test]
@@ -348,6 +404,7 @@ mod tests {
             outputs: &[],
             extras: &[],
             footprint: processor.footprint(10_000).expect("the check builds"),
+            metrics: None,
         }];
         let mib = |n| NonZeroU64::new(n).expect("not zero");
 
@@ -399,6 +456,7 @@ mod tests {
                 outputs: &[],
                 extras: &[],
                 footprint: processor.footprint(10_000).expect("the check builds"),
+                metrics: None,
             };
             pipeline.needs(lanes)
         };

@@ -24,6 +24,9 @@ pub struct AppConfig {
     pub pipelines_path: String,
     /// Where to answer health probes, such as `0.0.0.0:9000`; nowhere if not set.
     pub health_address: Option<SocketAddr>,
+    /// Where to serve metrics in the Prometheus text format, such as `0.0.0.0:9464`. Nothing is
+    /// served and nothing is counted if not set.
+    pub metrics_address: Option<SocketAddr>,
     /// Memory in MiB that the settings of the pipelines have to fit in by estimate, or DQStream
     /// does not start. Nothing is estimated if not set, and nothing is limited either way.
     pub memory_budget_mib: Option<NonZeroU64>,
@@ -34,6 +37,7 @@ impl Default for AppConfig {
         Self {
             pipelines_path: "pipelines.yaml".to_string(),
             health_address: None,
+            metrics_address: None,
             memory_budget_mib: None,
         }
     }

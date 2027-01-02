@@ -19,7 +19,7 @@ use serde::Serialize;
 
 use crate::{
     checks::{Checks, DRIFT, RECORD},
-    engine::{Engine, Usage},
+    engine::{Engine, Metrics, Usage},
     expect::{Expectation, Seen, Window},
     kafka::{self, Broker, Feed},
     records::{Records, field_name},
@@ -178,6 +178,8 @@ pub(crate) struct Setup {
     pub limits: Option<Limits>,
     /// Processes of `dqstream` that share the work.
     pub processes: usize,
+    /// Whether `dqstream` serves metrics, and whether they are scraped.
+    pub metrics: Metrics,
 }
 
 /// The topics of one run.
@@ -452,6 +454,7 @@ impl Setup {
             load.cores,
             self.limits,
             self.processes,
+            self.metrics,
         )
     }
 

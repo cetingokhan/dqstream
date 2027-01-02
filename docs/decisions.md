@@ -157,6 +157,50 @@ How and when to add an entry is in the [project standards](standards.md#comparis
 - **Chosen:** (a): two to three times as fast as one worker for about the same memory, and the loop of
   a pipeline stays as it is.
 
+### Metrics for Prometheus: not set vs set vs set and scraped
+
+- **Date and version:** 2026-12-30, `0.1.0-rc.3` on top of commit `ef1ada6` (issue [#50](https://github.com/cetingokhan/dqstream/issues/50))
+- **Goal:** to find out what serving [metrics](running.md#metrics) costs a pipeline.
+- **Options:** `main`; the change with `metrics_address` not set; set and never scraped; set and
+  scraped once a second.
+- **Metrics:** CPU seconds per million records, latency, peak memory; size of the release binary.
+  Not measured: the catch-up rate, more than one pipeline, and a scraper that is slow or stops.
+- **Benchmark:** `./dqdev bench -- scenario reference --runs 2 --keep-gib 4`, with `--metrics on`
+  and `--metrics scraped` for the last two; the four in turn, four times, so 8 runs each. Once
+  each, not set and scraped: `scenario skew --checks all` (12 partitions) and
+  `scenario reference --window-records 10 --load 20000 --runs 3` (20 times the windows). Docker
+  Desktop (WSL2) on Windows, 20 cores, broker, driver and engine on one machine. Every one of
+  the 164 scrapes of each scraped run was answered.
+- **Result:** CPU seconds per million records, median of 8 runs (lowest to highest): `main` 1.70
+  (1.52 to 1.75), not set 1.76 (1.49 to 1.81), set 1.75 (1.63 to 1.78), scraped 1.78 (1.60 to
+  1.82); the same code measured 12% lower two hours before, so this machine cannot show a
+  difference under about a tenth, and none was found. p99 was 7 ms in all four, the largest
+  latency 9 to 68 ms with no order among them, and peak memory 15 to 16 MiB. With windows of 10
+  records, where a window costs most, scraped took 12.4 (12.1 to 12.8) against 11.6 (10.4 to
+  11.7) not set, 7% more over 3 runs. With 12 partitions and every check the text was 53 KiB
+  and peak memory 30 MiB against 26 MiB, in one run each. The binary grows by 119,048 bytes
+  (17,633,752 to 17,752,800), 97,568 stripped.
+- **Chosen:** the setting stays off unless given, as for the health probes: it opens a port
+  without authentication. Its cost is a few MiB with many series and some CPU time with very
+  small windows.
+
+### Text of the metrics: written by the engine vs a metrics library
+
+- **Date and version:** 2026-12-30, `0.1.0-rc.3` on top of commit `ef1ada6` (issue [#50](https://github.com/cetingokhan/dqstream/issues/50))
+- **Goal:** to serve the Prometheus text format without making the binary or the list of
+  dependencies larger than the feature needs.
+- **Options:** writing the text and answering the one request in the engine, as the health
+  probes do; the `prometheus` or `metrics` crates with an HTTP server, which were
+  judged and not built.
+- **Metrics:** new dependencies, what is formatted while a pipeline runs, control over memory.
+- **Benchmark:** none; `promtool check metrics` of Prometheus 3.5.0 accepts what the engine
+  writes for a pipeline with escaped label values.
+- **Result:** the format is lines of a name, labels and a number, and 15 names are served. Written
+  by the engine, the labels that come from the configuration are formatted once at start, a
+  pipeline only adds to numbers, and every copy of the text is counted in the memory budget. A library would add
+  dependencies and its own registry, whose memory the budget could not count.
+- **Chosen:** written by the engine, with no new dependency.
+
 ### Comparing the keys of an object with a list: expected order and a hash table vs other searches
 
 - **Date and version:** 2026-12-26, `0.1.0-rc.2` at commit `a541ee0` (issues [#221](https://github.com/cetingokhan/dqstream/issues/221)

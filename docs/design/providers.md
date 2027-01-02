@@ -4,9 +4,9 @@ The extension model, providers compiled in, is [enforced](../standards.md#extens
 interfaces are in [`sdk/`](../../sdk/src/lib.rs), and how to implement them is in
 [writing a check or a provider](../writing-a-check.md). This page explains why they are as they are.
 
-**Telemetry is not part of the SDK**, so a provider cannot register it. The engine will serve
-Prometheus metrics itself ([#50](https://github.com/cetingokhan/dqstream/issues/50)): they are
-only read from it, so it connects to nothing. An extension point is added once a system needs
+**Telemetry is not part of the SDK**, so a provider cannot register it. The engine serves
+[Prometheus metrics](../running.md#metrics) itself: they are only read from it, so it connects
+to nothing. An extension point is added once a system needs
 measurements sent to it, such as OpenTelemetry.
 
 ## Goal

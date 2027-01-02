@@ -30,6 +30,7 @@ use serde_json::{Value, json};
 
 use crate::{
     checks::Checks,
+    engine::Metrics,
     expect::Window,
     kafka::Broker,
     run::{KEPT_GIB, Setup},
@@ -45,8 +46,9 @@ const USAGE: &str = "usage: cargo xtask bench [-- <command>]
              each other check added to it, and with all of them
   scenario <name>... [--runs <n>] [--rate <records/s>] [--checks <set>] [--report <file>]
              [--max-rss-mib <n>] [--keep-gib <n>] [--commit <hash>]
-             [--window <seconds>] [--load <records/s>] [--most <records/s>]
+             [--window <seconds>] [--window-records <n>] [--load <records/s>] [--most <records/s>]
              [--tool <name> --cores <n> --memory-mib <n>] [--processes <n>]
+             [--metrics <off|on|scraped>]
              measure the dqstream binary against the Kafka at KAFKA_BOOTSTRAP_SERVERS
              (default localhost:9092); names: core, all, smoke, load, reference, soak,
              catch-up, sustainable, windows, skew, fluctuating, overload, dense, scaling
@@ -54,11 +56,14 @@ const USAGE: &str = "usage: cargo xtask bench [-- <command>]
              null_ratio plus one of duplicate_ratio, text_pattern, numeric_statistics, psi_drift,
              value_type, schema_drift, on every field the check reads; compared is all with a limit on each statistic
              --window: windows of this many seconds instead of 1,000 records
+             --window-records: windows of this many records instead of 1,000
              --load: rate of reference and windows instead of 100,000, or the one step of load
              --most: sustainable searches below this rate, not below what a backlog shows
              --tool: dqstream (default), deequ, streamdaq, flink or arroyo, held to --cores processors and
              --memory-mib of memory; needs the container of ./dqdev compare
              --processes: that many of dqstream in one consumer group, all within the limits
+             --metrics: on sets the metrics address of dqstream, scraped also reads it once a
+             second; off (default) leaves it unset. Not with --processes or another tool
              --max-rss-mib: fail a scenario in which dqstream reaches more than n MiB of resident
              memory in a run (core has no engine to measure)
              --keep-gib: the broker keeps about n GiB of the input topics in a paced run
@@ -90,6 +95,8 @@ struct Request {
     memory_mib: Option<u64>,
     /// Processes of `dqstream` that share the work; one if not given.
     processes: Option<usize>,
+    /// Whether `dqstream` serves metrics, and whether they are scraped.
+    metrics: Metrics,
 }
 
 /// Reads the command line; `None` if it is not understood.
@@ -126,6 +133,7 @@ fn parse(args: &[String]) -> Option<Request> {
             "--processes" => {
                 request.processes = Some(args.next()?.parse().ok().filter(|n| *n > 0)?);
             }
+            "--metrics" => request.metrics = Metrics::parse(args.next()?)?,
             "--load" => request.options.load = Some(args.next()?.parse().ok()?),
             "--most" => {
                 request.options.most = Some(args.next()?.parse().ok().filter(|n| *n > 0)?);
@@ -133,6 +141,10 @@ fn parse(args: &[String]) -> Option<Request> {
             "--window" => {
                 let seconds: u64 = args.next()?.parse().ok().filter(|n| *n > 0)?;
                 request.options.window = Some(Window::Duration(seconds * 1000));
+            }
+            "--window-records" => {
+                let records: u64 = args.next()?.parse().ok().filter(|n| *n > 0)?;
+                request.options.window = Some(Window::Count(records));
             }
             "--commit" => request.commit = Some(args.next()?.clone()),
             "all" => {
@@ -151,6 +163,9 @@ fn parse(args: &[String]) -> Option<Request> {
         && (limited || request.tool == Tool::Dqstream)
         // Only a control group measures several processes together.
         && (request.processes.is_none() || limited && request.tool == Tool::Dqstream)
+        // One address serves the metrics, and only of dqstream.
+        && (request.metrics == Metrics::Off
+            || request.processes.is_none() && request.tool == Tool::Dqstream)
         && !request.scenarios.is_empty();
     sound.then_some(request)
 }
@@ -197,6 +212,7 @@ fn machine() -> Value {
 /// * `tool` - what is measured.
 /// * `limits` - what it may use.
 /// * `processes` - of `dqstream` that share the work.
+/// * `metrics` - whether `dqstream` serves metrics, and whether they are scraped.
 fn setup(
     checks: Checks,
     max_rss_mib: Option<u64>,
@@ -204,6 +220,7 @@ fn setup(
     tool: Tool,
     limits: Option<Limits>,
     processes: usize,
+    metrics: Metrics,
 ) -> Result<Setup> {
     let address =
         std::env::var("KAFKA_BOOTSTRAP_SERVERS").unwrap_or_else(|_| "localhost:9092".into());
@@ -228,6 +245,7 @@ fn setup(
         tool,
         limits,
         processes,
+        metrics,
     })
 }
 
@@ -250,6 +268,7 @@ fn measure(request: Request) -> Result<()> {
         cores,
         memory_mib,
         processes,
+        metrics,
     } = request;
     let processes = processes.unwrap_or(1);
     let kept_gib = kept_gib.unwrap_or(KEPT_GIB);
@@ -266,6 +285,7 @@ fn measure(request: Request) -> Result<()> {
         "kept_gib": kept_gib,
         "tool": tool.name(),
         "processes": processes,
+        "metrics": metrics.name(),
         "limits": limits.map(|limits| {
             json!({ "cores": limits.cores, "memory_mib": limits.memory_mib })
         }),
@@ -286,6 +306,7 @@ fn measure(request: Request) -> Result<()> {
                     tool,
                     limits,
                     processes,
+                    metrics,
                 )?);
             }
             let setup = started.as_ref().context("no setup")?;
@@ -328,7 +349,7 @@ fn write(file: &Path, document: &Value) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Checks, Tool, Window, parse};
+    use super::{Checks, Metrics, Tool, Window, parse};
 
     fn line(text: &str) -> Vec<String> {
         text.split_whitespace().map(String::from).collect()
@@ -401,6 +422,27 @@ mod tests {
             "scenario load --cores 4",
             "scenario load --tool other --cores 4 --memory-mib 6144",
             "scenario load --window 0",
+        ] {
+            assert!(parse(&line(text)).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn serves_metrics_only_from_one_process_of_dqstream() {
+        let request = parse(&line("scenario reference")).expect("valid");
+        assert_eq!(request.metrics, Metrics::Off);
+        let request = parse(&line("scenario reference --metrics on")).expect("valid");
+        assert_eq!(request.metrics, Metrics::On);
+        let request = parse(&line(
+            "scenario load --metrics scraped --cores 2 --memory-mib 512",
+        ))
+        .expect("valid");
+        assert_eq!(request.metrics, Metrics::Scraped);
+        for text in [
+            "scenario reference --metrics",
+            "scenario reference --metrics yes",
+            "scenario load --metrics on --cores 2 --memory-mib 512 --processes 2",
+            "scenario load --metrics on --tool flink --cores 2 --memory-mib 512",
         ] {
             assert!(parse(&line(text)).is_none(), "{text}");
         }

@@ -738,6 +738,85 @@ fn any_number_of_workers_gives_the_same_results() {
     }
 }
 
+/// What `/metrics` answers on the address in the line the engine logs when it serves them.
+fn metrics_at(line: &str) -> String {
+    let port: String = line
+        .split("127.0.0.1:")
+        .nth(1)
+        .expect("an address in the line")
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    let mut stream = TcpStream::connect(format!("127.0.0.1:{port}")).expect("the endpoint");
+    write!(stream, "GET /metrics HTTP/1.1\r\nHost: x\r\n\r\n").expect("sent");
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).expect("an answer");
+    answer
+}
+
+#[test]
+#[ignore = "needs Kafka: run with ./dqdev it"]
+fn the_metrics_of_several_workers_are_those_of_the_pipeline() {
+    let topic = unique("it-metered");
+    create(&topic, 3);
+    for partition in 0..3 {
+        produce_into(&topic, partition, 200);
+    }
+    let group = unique(&topic);
+    let directory = env::temp_dir().join(&group);
+    let into = ("window_size: 10", INTO_FILE);
+    with_workers(&directory, (&topic, &group), 3, into, false);
+    let engine = Engine::start_with(&directory, &[("DQSTREAM_METRICS_ADDRESS", "127.0.0.1:0")]);
+    let address = engine.wait_for("Serving metrics");
+    // One check and 20 windows for each partition.
+    let stored = in_file(&directory, 60);
+    assert_eq!(stored.len(), 60);
+
+    // A number that `/metrics` gives for the pipeline.
+    let number = |text: &str, series: &str| -> Option<usize> {
+        let (_, rest) = text.split_once(series)?;
+        rest.lines().next()?.trim().parse().ok()
+    };
+    let results = r#"dqstream_check_results_total{pipeline="shared",target="amount",check="null_ratio",status="passed"}"#;
+    // What the sink received, also what it received twice while the workers joined, and no
+    // more: nothing is counted for each worker. The text is written again after a second at most.
+    let deadline = Instant::now() + PATIENCE;
+    let text = loop {
+        let text = metrics_at(&address);
+        let written = fs::read_to_string(directory.join("results.jsonl")).unwrap_or_default();
+        let counted = number(&text, results).unwrap_or_default();
+        if counted >= 60 && counted == written.lines().count() {
+            break text;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{} lines and:\n{text}",
+            written.lines().count()
+        );
+        thread::sleep(Duration::from_millis(100));
+    };
+    let counted = number(&text, results).expect("counted above");
+    let windows = number(&text, r#"dqstream_windows_total{pipeline="shared"}"#);
+    assert_eq!(windows, Some(counted), "{text}");
+    let records = number(&text, r#"dqstream_records_total{pipeline="shared"}"#);
+    assert_eq!(records, Some(10 * counted), "{text}");
+    // Each partition once, whichever worker reads it.
+    for lane in 0..3 {
+        let series = format!(
+            r#"dqstream_last_result_timestamp_seconds{{pipeline="shared",lane="{lane}"}} "#
+        );
+        assert_eq!(text.matches(&series).count(), 1, "{series} in:\n{text}");
+    }
+    assert_eq!(
+        text.matches("dqstream_last_result_timestamp_seconds{")
+            .count(),
+        3,
+        "{text}"
+    );
+    engine.stop();
+    let _ = fs::remove_dir_all(directory);
+}
+
 #[test]
 #[ignore = "needs Kafka: run with ./dqdev it"]
 fn a_restart_with_another_number_of_workers_goes_on_from_there() {

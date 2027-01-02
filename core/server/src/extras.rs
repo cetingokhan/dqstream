@@ -20,6 +20,8 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
+use crate::metrics::Meter;
+
 /// Batches that wait for one receiver. Each holds the results of the windows that closed
 /// together, which are shared between the receivers, so a stuck one holds back this many
 /// batches at most.
@@ -72,6 +74,10 @@ struct Queue {
     dropped: u64,
     /// When that was.
     warned_at: Option<Instant>,
+    /// Counts what the receiver did not get, if metrics are served.
+    meter: Option<Arc<Meter>>,
+    /// The place of the receiver among those of the pipeline.
+    at: usize,
 }
 
 /// The started receivers of one pipeline.
@@ -91,11 +97,13 @@ impl Extras {
     ///
     /// * `pipeline` - name of the pipeline, for logs.
     /// * `extras` - the receivers.
-    pub(crate) fn start(pipeline: &str, extras: Vec<Extra>) -> Self {
+    /// * `meter` - counts what each receiver did not get; `None` if metrics are not served.
+    pub(crate) fn start(pipeline: &str, extras: Vec<Extra>, meter: Option<&Arc<Meter>>) -> Self {
         let cancel = CancellationToken::new();
         let queues = extras
             .into_iter()
-            .map(|Extra { label, receiver }| {
+            .enumerate()
+            .map(|(at, Extra { label, receiver })| {
                 let (sender, batches) = mpsc::channel(QUEUE);
                 let alerts_only = matches!(receiver, Receiver::Notifier(_));
                 let task = tokio::spawn(serve(
@@ -104,6 +112,7 @@ impl Extras {
                     receiver,
                     batches,
                     cancel.clone(),
+                    meter.cloned().map(|meter| (meter, at)),
                 ));
                 Queue {
                     label,
@@ -112,6 +121,8 @@ impl Extras {
                     task,
                     dropped: 0,
                     warned_at: None,
+                    meter: meter.cloned(),
+                    at,
                 }
             })
             .collect();
@@ -156,6 +167,9 @@ impl Extras {
                 // Only a task that ended, after a panic, closes its queue meanwhile.
                 Err(TrySendError::Closed(lost) | TrySendError::Full(lost)) => {
                     queue.dropped += lost.len() as u64;
+                    if let Some(meter) = &queue.meter {
+                        meter.dropped(queue.at, &lost);
+                    }
                     if queue.warned_at.is_none_or(|at| at.elapsed() >= WARN_EVERY) {
                         warn!(
                             pipeline = %self.pipeline,
@@ -209,7 +223,9 @@ impl Extras {
     }
 }
 
-/// Gives the batches to one receiver until its queue is closed or `cancel` is.
+/// Gives the batches to one receiver until its queue is closed or `cancel` is. What it is given
+/// up on then is counted as dropped: the batch of the call, which may have arrived in part, and
+/// what is still queued.
 ///
 /// # Arguments
 ///
@@ -218,23 +234,32 @@ impl Extras {
 /// * `receiver` - takes the results.
 /// * `batches` - the queue.
 /// * `cancel` - cancel it to stop, also during a call.
+/// * `counts` - where to count what the receiver did not get, and its place among the receivers
+///   of the pipeline; `None` if metrics are not served.
 async fn serve(
     pipeline: String,
     label: String,
     mut receiver: Receiver,
-    mut batches: mpsc::Receiver<Arc<[CheckResult]>>,
+    batches: mpsc::Receiver<Arc<[CheckResult]>>,
     cancel: CancellationToken,
+    counts: Option<(Arc<Meter>, usize)>,
 ) {
+    let mut waiting = Waiting {
+        batches,
+        given: None,
+        counts,
+    };
     loop {
         // Until its queue is closed and empty, which is when the pipeline stops.
         let batch = tokio::select! {
             biased;
             () = cancel.cancelled() => return,
-            batch = batches.recv() => match batch {
+            batch = waiting.batches.recv() => match batch {
                 Some(batch) => batch,
                 None => return,
             },
         };
+        waiting.given = Some(Arc::clone(&batch));
         let delivered = async {
             match &mut receiver {
                 Receiver::Output(output) => output.publish(&batch).await,
@@ -243,12 +268,52 @@ async fn serve(
         };
         let outcome = tokio::select! {
             biased;
+            // Given up on: the batch and what is still queued are lost.
             () = cancel.cancelled() => return,
             outcome = delivered => outcome,
         };
         if let Err(error) = outcome {
             warn!(pipeline = %pipeline, target = %label, %error,
                   results = batch.len(), "Not delivered, results dropped");
+            if let Some((meter, at)) = &waiting.counts {
+                meter.extra_failed(*at);
+            }
+            waiting.lose_given();
+        }
+        waiting.given = None;
+    }
+}
+
+/// What a receiver has not taken yet. Dropping it counts all of that as lost: when the pipeline
+/// gives up on the receiver, and when the receiver panics.
+struct Waiting {
+    /// The queue of the receiver.
+    batches: mpsc::Receiver<Arc<[CheckResult]>>,
+    /// The batch the receiver is being given.
+    given: Option<Arc<[CheckResult]>>,
+    /// Where to count, and the place of the receiver among those of the pipeline; `None` if
+    /// metrics are not served.
+    counts: Option<(Arc<Meter>, usize)>,
+}
+
+impl Waiting {
+    /// Counts the batch that is being given as lost.
+    fn lose_given(&mut self) {
+        if let (Some(batch), Some((meter, at))) = (self.given.take(), &self.counts) {
+            meter.dropped(*at, &batch);
+        }
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        // Closed first, so that what is offered from now on is counted where it is offered.
+        self.batches.close();
+        self.lose_given();
+        while let Ok(batch) = self.batches.try_recv() {
+            if let Some((meter, at)) = &self.counts {
+                meter.dropped(*at, &batch);
+            }
         }
     }
 }
@@ -327,6 +392,12 @@ mod tests {
         }
     }
 
+    impl Notifier for Stuck {
+        fn notify<'a>(&'a mut self, alerts: &'a [CheckResult]) -> BoxFuture<'a, Result<(), Error>> {
+            self.publish(alerts)
+        }
+    }
+
     fn extra(label: &str, receiver: Receiver) -> Extra {
         Extra {
             label: label.to_string(),
@@ -363,6 +434,7 @@ mod tests {
                     Receiver::Notifier(Box::new(Taking(Arc::clone(&notified), None))),
                 ),
             ],
+            None,
         );
 
         extras.offer(vec![
@@ -390,6 +462,7 @@ mod tests {
                 ),
                 extra("marker", output(&marker)),
             ],
+            None,
         );
 
         extras.offer(vec![result("a", None), result("b", Some(false))]);
@@ -410,6 +483,7 @@ mod tests {
                 extra("stuck", Receiver::Output(Box::new(Stuck(release)))),
                 extra("fine", output(&taken)),
             ],
+            None,
         );
 
         // More than the queue holds, none of it waited for.
@@ -445,6 +519,7 @@ mod tests {
                         Receiver::Notifier(Box::new(Taking(Arc::clone(&tried), Some(error)))),
                     ),
                 ],
+                None,
             );
 
             extras.offer(vec![result("a", Some(true))]);
@@ -461,7 +536,7 @@ mod tests {
     #[tokio::test]
     async fn gives_the_receivers_what_is_queued_when_the_pipeline_stops() {
         let taken = Ids::default();
-        let mut extras = Extras::start("p", vec![extra("sink", output(&taken))]);
+        let mut extras = Extras::start("p", vec![extra("sink", output(&taken))], None);
 
         extras.offer(vec![result("a", None)]);
         extras.offer(vec![result("b", None)]);
@@ -471,11 +546,133 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn counts_what_a_receiver_did_not_get_however_it_was_lost() {
+        use crate::{
+            config::Publish,
+            metrics::{Metrics, Shape},
+        };
+
+        let metrics = Metrics::default();
+        let mut shape = Shape::new("p");
+        shape.sink("sinks[0]", Publish::All, true);
+        shape.sink("sinks[1]", Publish::Failed, false);
+        shape.sink("sinks[2]", Publish::All, false);
+        let metered = metrics.meter(shape);
+        let failing: fn() -> Error = || Error::Transient("gone".to_string());
+        let stuck = Stuck(Arc::new(Notify::new()));
+        let mut extras = Extras::start(
+            "p",
+            vec![
+                // Asks only for failures, and never takes anything.
+                extra("stuck", Receiver::Output(Box::new(stuck))),
+                extra(
+                    "failing",
+                    Receiver::Output(Box::new(Taking(Ids::default(), Some(failing)))),
+                ),
+            ],
+            Some(metered.meter()),
+        );
+        // One failed result and one that passed, more often than the queue is long: the first
+        // batch is cut off in its call, some wait in the queue, and the rest find it full.
+        let offered = QUEUE as u64 + 2;
+        for _ in 0..offered {
+            let mut passed = result("b", None);
+            passed.status = dqstream_sdk::Status::Passed;
+            extras.offer(vec![result("a", None), passed]);
+            tokio::task::yield_now().await;
+        }
+        extras.finish().await;
+
+        let text = metrics.render(0);
+        let lines = [
+            ("dropped_results", "sinks[1]", offered),
+            ("failures", "sinks[1]", 0),
+            ("dropped_results", "sinks[2]", 2 * offered),
+            ("failures", "sinks[2]", offered),
+        ];
+        for (what, sink, count) in lines {
+            let line =
+                format!(r#"dqstream_sink_{what}_total{{pipeline="p",sink="{sink}"}} {count}"#);
+            assert!(text.contains(&line), "{line} is not in:\n{text}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn counts_for_a_notifier_only_the_alerts_it_did_not_get() {
+        use crate::{
+            config::Publish,
+            metrics::{Metrics, Shape},
+        };
+
+        let metrics = Metrics::default();
+        let mut shape = Shape::new("p");
+        shape.sink("notifiers[0]", Publish::All, false);
+        let metered = metrics.meter(shape);
+        let stuck = Stuck(Arc::new(Notify::new()));
+        let mut extras = Extras::start(
+            "p",
+            vec![extra("stuck", Receiver::Notifier(Box::new(stuck)))],
+            Some(metered.meter()),
+        );
+        // Of each batch one result alerts. One batch is cut off in its call, some wait in the
+        // queue and the rest find it full; a batch without an alert is not offered at all.
+        let offered = QUEUE as u64 + 2;
+        for _ in 0..offered {
+            extras.offer(vec![result("a", Some(true)), result("b", Some(false))]);
+            extras.offer(vec![result("c", None)]);
+            tokio::task::yield_now().await;
+        }
+        extras.finish().await;
+
+        let text = metrics.render(0);
+        let line = format!(
+            r#"dqstream_sink_dropped_results_total{{pipeline="p",sink="notifiers[0]"}} {offered}"#
+        );
+        assert!(text.contains(&line), "{line} is not in:\n{text}");
+    }
+
+    /// Panics when it is given anything.
+    struct Panicking;
+
+    impl Output for Panicking {
+        fn publish<'a>(&'a mut self, _: &'a [CheckResult]) -> BoxFuture<'a, Result<(), Error>> {
+            Box::pin(async { panic!("a receiver that panics, for a test") })
+        }
+    }
+
+    #[tokio::test]
+    async fn counts_what_a_receiver_that_panicked_did_not_get() {
+        use crate::{
+            config::Publish,
+            metrics::{Metrics, Shape},
+        };
+
+        let metrics = Metrics::default();
+        let mut shape = Shape::new("p");
+        shape.sink("sinks[0]", Publish::All, false);
+        let metered = metrics.meter(shape);
+        let mut extras = Extras::start(
+            "p",
+            vec![extra("panicking", Receiver::Output(Box::new(Panicking)))],
+            Some(metered.meter()),
+        );
+        // The first is lost in the call, the second in the queue.
+        extras.offer(vec![result("a", None)]);
+        extras.offer(vec![result("b", None), result("c", None)]);
+        extras.finish().await;
+
+        let text = metrics.render(0);
+        let line = r#"dqstream_sink_dropped_results_total{pipeline="p",sink="sinks[0]"} 3"#;
+        assert!(text.contains(line), "{text}");
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn gives_up_on_a_call_that_does_not_end_when_the_pipeline_stops() {
         let release = Arc::new(Notify::new());
         let mut extras = Extras::start(
             "p",
             vec![extra("stuck", Receiver::Output(Box::new(Stuck(release))))],
+            None,
         );
         extras.offer(vec![result("a", None)]);
         tokio::task::yield_now().await;

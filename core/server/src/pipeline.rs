@@ -24,6 +24,7 @@ use tracing::{debug, error, info, warn};
 use crate::{
     extras::{Extra, Extras},
     health::{Health, Reporter},
+    metrics::{Meter, Metered},
     publisher::{Batch, Publisher, Revoked},
     state::{Snapshot, State, StateStore},
 };
@@ -71,6 +72,10 @@ pub struct PipelineRunner {
     state: Option<Box<dyn StateStore>>,
     /// Most lanes the estimate of the memory budget holds for.
     lanes_in_budget: Option<usize>,
+    /// What `/metrics` says of the pipeline, if metrics are served. One for the whole pipeline:
+    /// its workers and its publisher count in it, and the series of its lanes go when it is
+    /// dropped.
+    metered: Option<Metered>,
 }
 
 /// How many lanes the workers of a pipeline read, held against the memory budget.
@@ -111,6 +116,10 @@ impl Lanes {
 struct Worker {
     /// Name of the pipeline.
     name: String,
+    /// Its number among the workers of the pipeline, from 0.
+    number: usize,
+    /// Told which lanes this worker lost, if metrics are served.
+    meter: Option<Arc<Meter>>,
     /// Where the records come from.
     source: Box<dyn Source>,
     /// Windows and checks of the lanes it reads.
@@ -183,6 +192,7 @@ impl PipelineRunner {
             reporter,
             state: None,
             lanes_in_budget: None,
+            metered: None,
         }
     }
 
@@ -243,6 +253,16 @@ impl PipelineRunner {
     #[must_use]
     pub fn keeping(mut self, state: Box<dyn StateStore>) -> Self {
         self.state = Some(state);
+        self
+    }
+
+    /// Counts what the pipeline stores, for `/metrics`.
+    ///
+    /// # Arguments
+    ///
+    /// * `metered` - where it counts; `None` if metrics are not served.
+    pub(crate) fn measured(mut self, metered: Option<Metered>) -> Self {
+        self.metered = metered;
         self
     }
 
@@ -339,10 +359,14 @@ impl PipelineRunner {
             warned: AtomicBool::new(false),
         });
         let state = self.state.take().map(|store| Arc::new(State::new(store)));
+        let meter = self.metered.as_ref().map(Metered::meter);
         let workers = std::mem::take(&mut self.workers)
             .into_iter()
-            .map(|(source, processor)| Worker {
+            .enumerate()
+            .map(|(number, (source, processor))| Worker {
                 name: self.name.clone(),
+                number,
+                meter: meter.cloned(),
                 source,
                 processor,
                 cancel_token: self.cancel_token.clone(),
@@ -359,9 +383,10 @@ impl PipelineRunner {
         let publisher = Publisher {
             pipeline: self.name.clone(),
             outputs: std::mem::take(&mut self.outputs),
-            extras: Extras::start(&self.name, std::mem::take(&mut self.extras)),
+            extras: Extras::start(&self.name, std::mem::take(&mut self.extras), meter),
             cancel_token: self.cancel_token.clone(),
             reporter: self.reporter.part(),
+            meter: meter.cloned(),
         };
         (workers, publisher, batches)
     }
@@ -469,6 +494,9 @@ impl Worker {
                 positions.insert(lane, last_position);
                 results.extend(window_results);
             }
+            // Before the publisher counts the new windows: the series of a lane that was taken
+            // away and given back would go with those of before.
+            self.drop_taken_away();
             if !results.is_empty() && !self.publish(results, &mut positions).await? {
                 return Ok(());
             }
@@ -508,6 +536,9 @@ impl Worker {
     /// Forgets the positions of lanes that were taken away.
     fn drop_taken_away(&mut self) {
         for lane in self.processor.take_revoked() {
+            if let Some(meter) = &self.meter {
+                meter.forget(self.number, lane);
+            }
             // Nothing is left to commit, so nothing is failing.
             if self.pending.remove(&lane).is_some() && self.pending.is_empty() {
                 self.failed_commits = 0;
@@ -627,6 +658,7 @@ impl Worker {
         let revoked = Revoked::default();
         let (reply, stored) = oneshot::channel();
         let batch = Batch {
+            worker: self.number,
             results,
             revoked: Arc::clone(&revoked),
             reply,
@@ -1270,6 +1302,232 @@ mod tests {
 
         let calls = calls.lock().expect("no poisoned lock").clone();
         assert_eq!(calls, ["published", "commit 3 20"]);
+    }
+
+    /// A pipeline `p` with a check `nothing` of the field `a`, windows of one record and metrics,
+    /// whose workers are driven by hand. The sink fails with `errors` first.
+    fn metered(workers: usize, errors: Vec<Error>) -> (PipelineRunner, crate::metrics::Metrics) {
+        use crate::{
+            config::Publish,
+            metrics::{Metrics, Shape},
+        };
+
+        let stop = CancellationToken::new();
+        let limits = WindowLimits {
+            records: Some(1),
+            ..WindowLimits::default()
+        };
+        let parts = || {
+            let targets = vec![TargetSpec {
+                field: "a".into(),
+                path: "$.a".into(),
+                checks: vec![counting::spec()],
+            }];
+            let source = Box::new(Stepped {
+                script: Vec::new(),
+                calls: Calls::default(),
+                stop: stop.clone(),
+            });
+            let processor =
+                Processor::new("p", "s", limits, targets).expect("a valid configuration");
+            (source, processor)
+        };
+        let metrics = Metrics::default();
+        let mut shape = Shape::new("p");
+        shape.check("a", "nothing");
+        shape.sink("sinks[0]", Publish::All, true);
+        let (source, processor) = parts();
+        let sink = Flaky {
+            errors,
+            calls: Calls::default(),
+        };
+        let mut runner =
+            PipelineRunner::new("p".into(), source, only(sink), processor, stop.clone())
+                .measured(Some(metrics.meter(shape)));
+        for _ in 1..workers {
+            let (source, processor) = parts();
+            runner = runner.with_worker(source, processor);
+        }
+        (runner, metrics)
+    }
+
+    /// The series that says when results of lane 3 were last stored.
+    const LANE_3: &str = r#"dqstream_last_result_timestamp_seconds{pipeline="p",lane="3"}"#;
+
+    #[tokio::test(start_paused = true)]
+    async fn counts_a_failed_attempt_and_removes_the_series_when_the_pipeline_is_gone() {
+        // The first attempt to publish fails and is tried again.
+        let (mut runner, metrics) = metered(1, vec![Error::Transient("busy".into())]);
+        let (mut workers, publisher, batches) = runner.start();
+        tokio::spawn(publisher.run(batches));
+        let mut worker = workers.remove(0);
+
+        let _ = worker.processor.record(Record::new(3, 10, Some(b"{}")));
+        worker.deliver().await.expect("delivered");
+        let text = metrics.render(0);
+        assert!(text.contains(LANE_3), "{text}");
+        assert!(text.contains(r#"dqstream_sink_failures_total{pipeline="p",sink="sinks[0]"} 1"#));
+
+        // When the pipeline is gone, so is what described its last windows.
+        drop(worker);
+        assert!(metrics.render(0).contains(LANE_3));
+        drop(runner);
+        assert!(!metrics.render(0).contains("lane="));
+    }
+
+    #[tokio::test]
+    async fn keeps_the_series_of_a_lane_that_moved_to_another_worker() {
+        let (mut runner, metrics) = metered(2, Vec::new());
+        let (mut workers, publisher, batches) = runner.start();
+        tokio::spawn(publisher.run(batches));
+        let mut second = workers.remove(1);
+        let mut first = workers.remove(0);
+        let windows = |count: u32| format!(r#"dqstream_windows_total{{pipeline="p"}} {count}"#);
+
+        let _ = first.processor.record(Record::new(3, 10, Some(b"{}")));
+        first.deliver().await.expect("delivered");
+        // The lane moves: the second worker stores a window of it before the first hears that
+        // it lost the lane.
+        let _ = second.processor.record(Record::new(3, 11, Some(b"{}")));
+        second.deliver().await.expect("delivered");
+        first.processor.revoked(&[3]);
+        first.deliver().await.expect("delivered");
+        let text = metrics.render(0);
+        assert!(text.contains(LANE_3), "{text}");
+        assert!(text.contains(&windows(2)), "{text}");
+
+        // Taken away from the worker that has it, the series go and the counters stay.
+        second.processor.revoked(&[3]);
+        second.deliver().await.expect("delivered");
+        let text = metrics.render(0);
+        assert!(!text.contains("lane="), "{text}");
+        assert!(text.contains(&windows(2)), "{text}");
+    }
+
+    /// Hands over, in each poll, the next round of `script` in lane 3: `Some(position)` is a
+    /// record, `None` takes the lane away. At the start of each poll it notes the metrics text,
+    /// which is as the rounds before left it, and after the script it ends the run.
+    struct Watching {
+        script: std::collections::VecDeque<Vec<Option<u128>>>,
+        metrics: crate::metrics::Metrics,
+        seen: Calls,
+        stop: CancellationToken,
+    }
+
+    impl Source for Watching {
+        fn stream(&self) -> &'static str {
+            "s"
+        }
+
+        fn poll<'a>(
+            &'a mut self,
+            _: usize,
+            handler: &'a mut dyn RecordHandler,
+        ) -> BoxFuture<'a, Result<usize, Error>> {
+            Box::pin(async move {
+                // What the poll before handed over is delivered and counted by now.
+                note(&self.seen, self.metrics.render(0));
+                let Some(round) = self.script.pop_front() else {
+                    self.stop.cancel();
+                    return Ok(0);
+                };
+                let mut count = 0;
+                for event in round {
+                    match event {
+                        Some(position) => {
+                            assert_eq!(
+                                handler.record(Record::new(3, position, Some(b"{}"))),
+                                Flow::Continue
+                            );
+                            count += 1;
+                        }
+                        None => handler.revoked(&[3]),
+                    }
+                }
+                Ok(count)
+            })
+        }
+
+        fn commit<'a>(&'a mut self, _: &'a [(u32, u128)]) -> BoxFuture<'a, Result<(), Error>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn keeps_the_series_of_a_lane_that_one_poll_takes_away_and_gives_back() {
+        use crate::{
+            config::Publish,
+            metrics::{Metrics, Shape},
+        };
+
+        let seen = Calls::default();
+        let stop = CancellationToken::new();
+        let targets = vec![TargetSpec {
+            field: "a".into(),
+            path: "$.a".into(),
+            checks: vec![counting::spec()],
+        }];
+        let limits = WindowLimits {
+            records: Some(1),
+            ..WindowLimits::default()
+        };
+        let metrics = Metrics::default();
+        let mut shape = Shape::new("p");
+        shape.check("a", "nothing");
+        shape.sink("sinks[0]", Publish::All, true);
+        let script = [
+            vec![Some(10)],
+            // As Kafka reports a rebalance within one poll: the record that was handed over is
+            // lost with the lane, and read again once the lane is back.
+            vec![Some(11), None, Some(11)],
+            vec![None],
+        ];
+        let mut runner = PipelineRunner::new(
+            "p".into(),
+            Box::new(Watching {
+                script: script.into(),
+                metrics: metrics.clone(),
+                seen: Arc::clone(&seen),
+                stop: stop.clone(),
+            }),
+            only(Flaky {
+                errors: Vec::new(),
+                calls: Calls::default(),
+            }),
+            Processor::new("p", "s", limits, targets).expect("a valid configuration"),
+            stop,
+        )
+        .measured(Some(metrics.meter(shape)));
+
+        runner.run().await.expect("a clean end");
+
+        let seen = seen.lock().expect("no poisoned lock").clone();
+        let [before, first, back, gone] = seen.as_slice() else {
+            panic!(
+                "a poll for each round and one to end the run, not {}",
+                seen.len()
+            );
+        };
+        let series = r#"dqstream_last_result_timestamp_seconds{pipeline="p",lane="3"}"#;
+        assert!(!before.contains("lane="), "{before}");
+        assert!(first.contains(series), "{first}");
+        assert!(
+            first.contains(r#"dqstream_windows_total{pipeline="p"} 1"#),
+            "{first}"
+        );
+        // Taken away and given back in one poll: the window of before the loss is not counted,
+        // the one after it is, and its series are not removed with those of before.
+        assert!(back.contains(series), "{back}");
+        assert!(
+            back.contains(r#"dqstream_windows_total{pipeline="p"} 2"#),
+            "{back}"
+        );
+        // Taken away for good: the series go, the counters stay.
+        assert!(!gone.contains("lane="), "{gone}");
+        assert!(
+            gone.contains(r#"dqstream_windows_total{pipeline="p"} 2"#),
+            "{gone}"
+        );
     }
 
     /// Takes this long to save.

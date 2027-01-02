@@ -5,8 +5,12 @@
 
 use std::{
     env, fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpStream,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::{Child, Command, Output, Stdio},
+    sync::mpsc,
+    time::{Duration, Instant},
 };
 
 /// An empty folder of its own for a test.
@@ -23,6 +27,7 @@ fn run(directory: &Path, arguments: &[&str]) -> Output {
         .current_dir(directory)
         .env_remove("DQSTREAM_PIPELINES_PATH")
         .env_remove("DQSTREAM_HEALTH_ADDRESS")
+        .env_remove("DQSTREAM_METRICS_ADDRESS")
         .env_remove("DQSTREAM_MEMORY_BUDGET_MIB")
         .env_remove("MISSING_VARIABLE")
         .output()
@@ -229,4 +234,160 @@ fn proposes_a_pipeline_that_can_be_run() {
     assert_eq!(output.status.code(), Some(1));
     let error = text(&output.stderr);
     assert!(error.contains("exists already"), "{error}");
+}
+
+/// The program while it runs; killed when dropped.
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Asks the address for `/metrics` and returns the body, or nothing if it did not answer.
+fn scrape(address: &str) -> Option<String> {
+    let mut stream = TcpStream::connect(address).ok()?;
+    write!(stream, "GET /metrics HTTP/1.1\r\nHost: x\r\n\r\n").ok()?;
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).ok()?;
+    let (head, body) = answer.split_once("\r\n\r\n")?;
+    assert!(head.starts_with("HTTP/1.1 200 OK"), "{head}");
+    assert!(
+        head.contains("Content-Type: text/plain; version=0.0.4; charset=utf-8"),
+        "{head}"
+    );
+    Some(body.to_string())
+}
+
+#[test]
+fn serves_what_a_pipeline_stored_on_the_metrics_address() {
+    let directory = folder("metrics");
+    // The last record breaks the rule, so the last window of the record check fails.
+    fs::write(
+        directory.join("orders.ndjson"),
+        "{\"amount\":1,\"limit\":2}\n{\"amount\":1,\"limit\":2}\n{\"amount\":5,\"limit\":2}\n",
+    )
+    .expect("the input");
+    // The record comes first in the file; its results still come after those of the field.
+    let pipelines = r#"
+version: 1
+pipelines:
+  - name: "cli"
+    source: { kind: file, path: orders.ndjson }
+    sinks:
+      - { kind: file, path: failures.ndjson, required: false, publish: failed }
+      - { kind: file, path: results.ndjson }
+    processing: { window_size: 1 }
+    targets:
+      - record: order
+        fields:
+          amount: { mode: json_root, rule: $.amount }
+          limit: { mode: json_root, rule: $.limit }
+        checks:
+          - kind: rule
+            config: { expect: amount <= limit, max_violation_ratio: 0 }
+      - field: amount
+        extract: { mode: json_root, rule: $.amount }
+        checks:
+          - kind: null_ratio
+            config: { max_null_ratio: 0.5 }
+"#;
+    fs::write(directory.join("pipelines.yaml"), pipelines).expect("the pipeline file");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dqstream"))
+        .current_dir(&directory)
+        .env_remove("DQSTREAM_PIPELINES_PATH")
+        .env_remove("DQSTREAM_HEALTH_ADDRESS")
+        .env_remove("DQSTREAM_MEMORY_BUDGET_MIB")
+        .env("DQSTREAM_METRICS_ADDRESS", "127.0.0.1:0")
+        .env("NO_COLOR", "1")
+        .env("RUST_LOG", "info")
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("the program starts");
+    let output = child.stdout.take().expect("its output");
+    let _running = Running(child);
+    // The log says which port the system picked.
+    let (found, address) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(output).lines().map_while(Result::ok) {
+            if line.contains("Serving metrics")
+                && let Some(rest) = line.split("127.0.0.1:").nth(1)
+            {
+                let port: String = rest.chars().take_while(char::is_ascii_digit).collect();
+                let _ = found.send(format!("127.0.0.1:{port}"));
+            }
+        }
+    });
+    let address = address
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the address in the log");
+
+    let wanted = [
+        r#"dqstream_windows_total{pipeline="cli"} 3"#,
+        r#"dqstream_records_total{pipeline="cli"} 3"#,
+        r#"dqstream_malformed_records_total{pipeline="cli"} 0"#,
+        r#"dqstream_check_results_total{pipeline="cli",target="amount",check="null_ratio",status="passed"} 3"#,
+        r#"dqstream_check_results_total{pipeline="cli",target="order",check="rule",status="passed"} 2"#,
+        r#"dqstream_check_results_total{pipeline="cli",target="order",check="rule",status="failed"} 1"#,
+        r#"dqstream_check_violations_total{pipeline="cli",target="order",check="rule"} 1"#,
+        r#"dqstream_check_failed{pipeline="cli",target="order",check="rule",lane="0"} 1"#,
+        r#"dqstream_check_failed{pipeline="cli",target="amount",check="null_ratio",lane="0"} 0"#,
+        r#"dqstream_check_observed{pipeline="cli",target="amount",check="null_ratio",lane="0"} 0"#,
+        r#"dqstream_check_threshold{pipeline="cli",target="amount",check="null_ratio"} 0.5"#,
+        r#"dqstream_pipeline_state{pipeline="cli",state="running"} 1"#,
+        r#"dqstream_sink_failures_total{pipeline="cli",sink="sinks[0]"} 0"#,
+        r#"dqstream_sink_failures_total{pipeline="cli",sink="sinks[1]"} 0"#,
+        r#"dqstream_sink_dropped_results_total{pipeline="cli",sink="sinks[0]"} 0"#,
+        r#"dqstream_last_result_timestamp_seconds{pipeline="cli",lane="0"} "#,
+    ];
+    // The text is written again at most once a second, so the numbers arrive a little later.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let body = scrape(&address).unwrap_or_default();
+        let missing: Vec<_> = wanted
+            .iter()
+            .filter(|line| !body.contains(**line))
+            .collect();
+        if missing.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "missing {missing:?} in:\n{body}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // The required sink has no series for lost results.
+    let body = scrape(&address).unwrap_or_default();
+    let required = r#"dqstream_sink_dropped_results_total{pipeline="cli",sink="sinks[1]"}"#;
+    assert!(!body.contains(required), "{body}");
+    assert!(
+        body.contains(r#"dqstream_pipeline_restarts_total{pipeline="cli"} 0"#),
+        "{body}"
+    );
+}
+
+#[test]
+fn says_which_address_it_cannot_serve_metrics_on() {
+    let directory = folder("metrics-taken");
+    write_pipeline(&directory, "{ kind: file, path: results.ndjson }");
+    // Taken for as long as the program tries.
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let address = taken.local_addr().expect("its address").to_string();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_dqstream"))
+        .current_dir(&directory)
+        .env_remove("DQSTREAM_PIPELINES_PATH")
+        .env_remove("DQSTREAM_HEALTH_ADDRESS")
+        .env_remove("DQSTREAM_MEMORY_BUDGET_MIB")
+        .env("DQSTREAM_METRICS_ADDRESS", &address)
+        .output()
+        .expect("the program runs");
+
+    assert!(!output.status.success());
+    let said = text(&output.stderr) + &text(&output.stdout);
+    assert!(
+        said.contains(&format!("metrics_address {address}")),
+        "{said}"
+    );
 }

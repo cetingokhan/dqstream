@@ -80,3 +80,7 @@ relative paths end up on it. Uninstalling the chart deletes a claim that the cha
 
 `/livez` is the liveness probe and `/readyz` the readiness probe, so the pod is ready only while
 every pipeline is running. There is no `Service`: the endpoint has no authentication.
+
+The chart has no value for [metrics](../../../docs/running.md#metrics) yet. Setting
+`DQSTREAM_METRICS_ADDRESS` with the `env` value serves them; nothing in the chart tells
+Prometheus to collect them.
